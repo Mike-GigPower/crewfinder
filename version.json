@@ -1,6 +1,6 @@
 {
-  "version": "5.130.0",
-  "release_date": "2026-11-29",
-  "dmg_url": "https://github.com/Mike-GigPower/crewfinder/releases/download/v5.130.0/TheGOAT.dmg",
-  "release_notes": "Travel calls from the Estimator: priced at Standard Crew rates with no minimum, no overtime and never double, filled with + Add Crew, and no longer shown as unfilled or flagged by the long-shift rest gap rule."
+  "version": "5.130.1",
+  "release_date": "2026-11-30",
+  "dmg_url": "https://github.com/Mike-GigPower/crewfinder/releases/download/v5.130.1/TheGOAT.dmg",
+  "release_notes": "Expected invoice figures now match the Estimator inside the Christmas and New Year windows: at least double the public holiday rate, not double whatever rate the hour had earned."
 }
