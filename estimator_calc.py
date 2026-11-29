@@ -644,6 +644,18 @@ def resolve_role(call_name, cfg, index=None):
 # One labour line
 # ──────────────────────────────────────────────────────────────────────────────
 
+# D35 (calc.ts f860e9e, 42fd92e): a line with the call name "Travel" bills the
+# hours entered at its role's day, night, Sunday and public holiday rates. No
+# minimum, no 8/10-hour tiers, and inside a D31 window the PH rate itself,
+# never the multiplier. The Estimator files Travel under Standard Crew.
+TRAVEL_CALL_NAME = "Travel"
+
+
+def is_travel_line(line):
+    """calc.ts isTravelLine: the call name, trimmed, is exactly "Travel"."""
+    return str((line or {}).get("callName") or "").strip() == TRAVEL_CALL_NAME
+
+
 _ZERO_BREAKDOWN = {
     "baseDayHrs": 0.0, "baseNightHrs": 0.0,
     "ot8DayHrs": 0.0, "ot8NightHrs": 0.0,
@@ -683,6 +695,7 @@ def calc_line(line, cfg, mode, rate_row=None):
     shift_date = line.get("shiftDate") or ""
     qty = line.get("qty")
     duration = line.get("durationHours")
+    travel = is_travel_line(line)
 
     # Resolved FIRST: the minimum below is the rate row's own (S-3).
     rr = rate_row if rate_row is not None else get_rate_row(role, shift_date, cfg)
@@ -705,7 +718,9 @@ def calc_line(line, cfg, mode, rate_row=None):
     #   Number(rateRow?.minBillableHours ?? config.minBillableHours ?? 0)
     # A null per-role minimum means "use the global", never 0.
     own_min = rr.get("minBillableHours") if rr is not None else None
-    if own_min is not None:
+    if travel:
+        min_billable = 0.0              # D35: travel has no minimum
+    elif own_min is not None:
         min_billable = _to_number(own_min, 0.0)
     else:
         min_billable = _to_number(cfg.get("minBillableHours"), 0.0)
@@ -735,8 +750,9 @@ def calc_line(line, cfg, mode, rate_row=None):
     start_ts = clock.at(yy, mm, dd, t[0], t[1])
     end_ts = start_ts + billable_hours * 3600.0
 
-    base_end = min(end_ts, start_ts + 8 * 3600.0)
-    ot8_end = min(end_ts, start_ts + 10 * 3600.0)
+    # D35: travel has no overtime tiers; every hour is a base hour.
+    base_end = end_ts if travel else min(end_ts, start_ts + 8 * 3600.0)
+    ot8_end = end_ts if travel else min(end_ts, start_ts + 10 * 3600.0)
 
     base_parts = _split_epoch(start_ts, base_end, cfg, clock)
     ot8_parts = _split_epoch(base_end, ot8_end, cfg, clock)
@@ -757,9 +773,12 @@ def calc_line(line, cfg, mode, rate_row=None):
     # publicHoliday > 0, not null, so a 0 PH rate also falls back to Sunday.
     window_base_rate = r_ph if r_ph > 0 else r_sunday
 
+    # D35: travel inside a window gets the PH rate itself, never the multiplier.
     def window_rate(p):
         m = p.get("multiplier", 1.0)
-        return m * window_base_rate if m > 1 else 0.0
+        if m <= 1:
+            return 0.0
+        return window_base_rate if travel else m * window_base_rate
 
     def penalties(p):
         """Sunday, public-holiday and window rates, or 0 where none applies."""
@@ -796,7 +815,7 @@ def calc_line(line, cfg, mode, rate_row=None):
         """calc.ts windowFields: set ONLY inside a window, so a segment outside
         one is unchanged from before D31. A reader treats a missing
         doublePenalty as False (pricingCases.ts compares Boolean(...))."""
-        if "windowName" not in p:
+        if travel or "windowName" not in p:
             return {}
         return {"doublePenalty": True, "windowName": p["windowName"],
                 "multiplier": p["multiplier"]}

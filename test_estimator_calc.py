@@ -741,6 +741,63 @@ class DoublePenaltyWindowTests(unittest.TestCase):
         self.assertEqual(r["segments"][0]["rate"], 79.90)
 
 
+class TravelTests(unittest.TestCase):
+    """D35, ported from calc.ts f860e9e and 42fd92e: a "Travel" line bills the
+    hours entered at Standard Crew day/night/Sunday/PH, with no minimum, no
+    overtime tiers, and the PH rate (never the multiplier) inside a window.
+    Figures match the Estimator's pricingRules.test.ts T01-T06."""
+
+    def c(self):
+        return cfg(doublePenaltyWindows=WINDOWS,
+                   publicHolidays=LIVE_CFG["publicHolidays"] + [{"date": "2027-01-01", "label": "New Year's Day"}])
+
+    def t(self, shift_date, start, hours, mode=ec.MODE_DURATION):
+        r = ec.calc_line(line(callName="Travel", shiftDate=shift_date, startTime=start,
+                              durationHours=hours), self.c(), mode)
+        self.assertTrue(r["ok"], r["errors"])
+        self.assertEqual(r["advisories"], [])
+        return r
+
+    def test_nye_window_is_ph_not_doubled(self):
+        for mode in (ec.MODE_DURATION, ec.MODE_WALLCLOCK):
+            r = self.t("2026-12-31", "22:00", 2, mode)
+            self.assertEqual(r["costExGst"], 199.90, mode)
+            for s in r["segments"]:
+                self.assertNotIn("doublePenalty", s)
+                self.assertNotIn("windowName", s)
+
+    def test_before_the_window_is_ordinary(self):
+        self.assertEqual(self.t("2026-12-31", "18:00", 4)["costExGst"], 325.90)
+
+    def test_across_midnight_into_new_year_stays_ph(self):
+        self.assertEqual(self.t("2026-12-31", "23:00", 3)["costExGst"], 299.85)
+
+    def test_new_years_day_is_ph(self):
+        self.assertEqual(self.t("2027-01-01", "10:00", 2)["costExGst"], 199.90)
+
+    def test_sunday_rate(self):
+        self.assertEqual(self.t("2026-10-18", "10:00", 2)["costExGst"], 199.90)
+
+    def test_no_minimum(self):
+        r = self.t("2026-10-14", "10:00", 1)
+        self.assertEqual(r["costExGst"], 63.00)
+        self.assertEqual(r["billableHours"], 1)
+
+    def test_no_overtime_tiers(self):
+        r = self.t("2026-10-14", "08:00", 12)
+        self.assertEqual(r["costExGst"], 756.00)
+        self.assertEqual(r["breakdown"]["ot8DayHrs"], 0)
+        self.assertEqual(r["breakdown"]["ot10DayHrs"], 0)
+
+    def test_day_night_split(self):
+        self.assertEqual(self.t("2026-10-14", "19:00", 2)["costExGst"], 142.90)
+
+    def test_another_call_name_is_unchanged(self):
+        r = ec.calc_line(line(callName="Load In", shiftDate="2026-12-31", startTime="22:00",
+                              durationHours=4), self.c(), ec.MODE_DURATION)
+        self.assertEqual(r["costExGst"], 799.60)
+
+
 class PerRoleMinimumTests(unittest.TestCase):
     """S-3, ported from calc.ts 40050cb."""
 
