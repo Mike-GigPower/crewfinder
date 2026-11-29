@@ -406,19 +406,21 @@ def _price_worker(call_day, on, off, brk, brkn, rate_row, cfg, windows, travel=F
             if ot is not None:
                 rate = max(rate, ot)
 
-        # A D31 window multiplies whatever the minute had earned. Travel
-        # (D35) is floored at the PH rate there instead, never multiplied.
+        # A D31 window: the Estimator's rule (calc.ts windowRate). Inside a
+        # window every minute, day or night, base or overtime, is at least
+        # multiplier x the role's public holiday rate (Sunday if it has none),
+        # holiday or not. A floor, max-of like every other penalty: NOT the
+        # minute's own rate multiplied, which charged 2 x night (159.80) where
+        # the Estimator quotes 2 x PH (199.90). Travel (D35) is floored at the
+        # PH rate itself, never multiplied.
         best = 1.0
         for w in windows:
             if w["start"] <= t < w["end"] and w["multiplier"] > best:
                 best = w["multiplier"]
         if best > 1.0:
-            if travel:
-                floor = ph_r if ph_r else sun_r
-                if floor is not None:
-                    rate = max(rate, floor)
-            else:
-                rate = rate * best
+            base = ph_r if ph_r else sun_r
+            if base is not None:
+                rate = max(rate, base if travel else best * base)
 
         key = round(rate, 6)
         buckets[key] = buckets.get(key, 0) + 1

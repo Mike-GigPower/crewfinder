@@ -305,7 +305,7 @@ class TravelWorker(unittest.TestCase):
     def test_travel_in_the_nye_window_is_ph_not_doubled(self):
         nye = dt.date(2026, 12, 31)
         self.assertEqual(self.charge(nye, "22:00:00", "00:00:00", True), (120, 199.90))
-        self.assertEqual(self.charge(nye, "22:00:00", "00:00:00", False), (120, 319.60))  # 2 x night, the invoice rule
+        self.assertEqual(self.charge(nye, "22:00:00", "00:00:00", False), (120, 399.80))
 
     def test_travel_has_no_overtime_floor(self):
         mon = dt.date(2026, 10, 12)
@@ -315,6 +315,39 @@ class TravelWorker(unittest.TestCase):
     def test_travel_still_gets_the_night_rate(self):
         mon = dt.date(2026, 10, 12)
         self.assertEqual(self.charge(mon, "19:00:00", "21:00:00", True), (120, 142.90))
+
+
+class WindowMatchesEstimator(TravelWorker):
+    """The D31 window is the Estimator's rule: every minute inside it is at
+    least multiplier x the role's PH rate, a floor and never the minute's own
+    rate multiplied. Figures match the shared cases X01-X09 (Standard Crew)."""
+
+    CFG = dict(TravelWorker.CFG, publicHolidays=[{"date": "2026-12-25"}, {"date": "2027-01-01"}],
+               doublePenaltyWindows=[
+                   {"name": "Christmas", "startMd": "12-24", "startTime": "20:00",
+                    "endMd": "12-25", "endTime": "12:00", "multiplier": 2},
+                   {"name": "New Year", "startMd": "12-31", "startTime": "20:00",
+                    "endMd": "01-01", "endTime": "12:00", "multiplier": 2}])
+
+    def test_x03_nye_night_is_2_x_ph_not_2_x_night(self):
+        self.assertEqual(self.charge(dt.date(2026, 12, 31), "22:00:00", "02:00:00", False),
+                         (240, 799.60))
+
+    def test_x01_window_starts_at_20_00_on_24_dec(self):
+        self.assertEqual(self.charge(dt.date(2026, 12, 24), "18:00:00", "02:00:00", False),
+                         (480, 1325.40))
+
+    def test_x02_window_ends_at_noon_then_ordinary_ph(self):
+        self.assertEqual(self.charge(dt.date(2026, 12, 25), "10:00:00", "14:00:00", False),
+                         (240, 599.70))
+
+    def test_x06_window_beats_overtime(self):
+        self.assertEqual(self.charge(dt.date(2026, 12, 24), "12:00:00", "00:00:00", False),
+                         (720, 1303.60))
+
+    def test_x09_24_dec_before_20_00_is_ordinary(self):
+        self.assertEqual(self.charge(dt.date(2026, 12, 24), "14:00:00", "18:00:00", False),
+                         (240, 252.00))
 
 
 # ──────────────────────────────────────────────────────────────────────────────
