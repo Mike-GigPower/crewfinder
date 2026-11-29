@@ -20,6 +20,7 @@ import difflib
 import threading
 import functools
 import contextvars
+from html import unescape as _html_unescape
 import time
 from datetime import datetime, timedelta
 from flask import Flask, jsonify, request, render_template, session, redirect, url_for, Response, send_file
@@ -86,7 +87,7 @@ http = _HttpShim()
 # perfectly from source. That is the 3.4.x distance-search failure shape exactly.
 # 'estimator_calc' is also listed in The GOAT.spec's hiddenimports as a belt to
 # this brace.
-from estimator_calc import calc_line, resolve_role, call_name_index, MODE_DURATION
+from estimator_calc import calc_line, resolve_role, call_name_index, MODE_DURATION, is_travel_line
 
 app = Flask(__name__)
 app.secret_key = "crewfinder-gigpower-2026-internal"
@@ -242,7 +243,7 @@ if not os.environ.get("ANTHROPIC_API_KEY"):
 
 # ─── SMARTSTAFF SESSION ───────────────────────────────────────────────────────
 
-APP_VERSION    = "5.129.0"
+APP_VERSION    = "5.130.0"
 VERSION_URL    = "https://raw.githubusercontent.com/Mike-GigPower/crewfinder/main/version.json"
 
 # ─── CREW HUB PUSH (offer notifications) ──────────────────────────────────────
@@ -3431,7 +3432,8 @@ def scrape_calls(ss, url):
             "call_name":    call_name,
             "booked":       booked,
             "required":     required,
-            "unfilled":     booked < required,
+            # D35: a "Travel" call is filled by Add Crew, never offered.
+            "unfilled":     booked < required and not _is_travel_call_name(call_name),
             "venue":        venue,
             "notes":        notes,
             "booking_name": booking_name,
@@ -4634,8 +4636,19 @@ def _clash_fingerprint(user_id, call_a, start_a, end_a, call_b, start_b, end_b, 
     return hashlib.sha1(canon.encode("utf-8")).hexdigest()
 
 
+def _is_travel_call_name(name):
+    """D35: a SmartStaff call named "Travel" (names are stored entity-encoded)."""
+    return is_travel_line({"callName": _html_unescape(str(name or ""))})
+
+
 def check_conflict(shifts, target_start, target_end, target_venue,
-                   rules=(1, 2, 3, 4)):
+                   rules=(1, 2, 3, 4), target_call_name=None):
+    """Rule 2 never fires when either side is a "Travel" call (D35): travel
+    straight after the job is the point of it. Rules 1, 3 and 4 still apply,
+    so travel hours still count toward 16 in 24. A shift's travel-ness comes
+    from its own call_name; the target's from target_call_name. Absent names
+    mean not travel, which is the behaviour before D35."""
+    target_travel = _is_travel_call_name(target_call_name)
     for s in shifts:
         shift_start = datetime.fromisoformat(s["start"])
         shift_end   = datetime.fromisoformat(s["end"])
@@ -4655,7 +4668,8 @@ def check_conflict(shifts, target_start, target_end, target_venue,
             continue
 
         # Rule 2: long shift gap
-        if 2 in rules and shift_dur >= LONG_SHIFT_HRS and gap < LONG_GAP_HRS:
+        if (2 in rules and shift_dur >= LONG_SHIFT_HRS and gap < LONG_GAP_HRS
+                and not target_travel and not _is_travel_call_name(s.get("call_name"))):
             return True, f"Rule 2 - {shift_dur:.0f}hr shift needs {LONG_GAP_HRS}hr gap (only {gap:.1f}hrs): {shift_start.strftime('%d %b %H:%M')} @ {shift_venue or '?'}", 2
 
         # Rule 3: venue change
@@ -4696,7 +4710,8 @@ def _offer_clash_pass(shifts_for_target, offers_for_target, t):
     offers, both without t's own call."""
     # Rules 1-3 are per-shift and correct against the offer set alone.
     oc, o_reason, o_rule = check_conflict(
-        offers_for_target, t["start"], t["end"], t["venue"], rules=(1, 2, 3))
+        offers_for_target, t["start"], t["end"], t["venue"], rules=(1, 2, 3),
+        target_call_name=t.get("call_name"))
 
     # RULE 4 IS DIFFERENT and this is the rule the 19 Sep incident
     # broke. It totals hours in a rolling 24h window, so run against
@@ -4753,7 +4768,8 @@ def _tag_shift_for_timeline(shift, targets):
         for t in targets:
             if s_call_id == str(t["call_id"]):
                 continue
-            c_flag, _, _ = check_conflict([shift], t["start"], t["end"], t.get("venue", ""))
+            c_flag, _, _ = check_conflict([shift], t["start"], t["end"], t.get("venue", ""),
+                                          target_call_name=t.get("call_name"))
             if c_flag:
                 conflicts_target = True
             if s_start < t["end"] and s_end > t["start"]:
@@ -10826,7 +10842,8 @@ def _finder_assess(ss, data):
             warning_rule     = 0
             if not conflict:
                 warned, warn_reason, warn_rule = check_conflict(
-                    shifts_for_target, t["start"], t["end"], t["venue"], rules=(2, 3, 4))
+                    shifts_for_target, t["start"], t["end"], t["venue"], rules=(2, 3, 4),
+                    target_call_name=t.get("call_name"))
                 if warned:
                     conflict_warning = warn_reason
                     warning_rule     = warn_rule
@@ -12390,7 +12407,8 @@ def _plan_carried_flags(clos):
 
 
 def _plan_shift(t):
-    return {"start": t["start"].isoformat(), "end": t["end"].isoformat(), "venue": t["venue"]}
+    return {"start": t["start"].isoformat(), "end": t["end"].isoformat(), "venue": t["venue"],
+            "call_name": t.get("call_name", "")}
 
 
 def _plan_pair_ok(a, b):
@@ -12400,7 +12418,8 @@ def _plan_pair_ok(a, b):
     same_venue = bool(a["venue"]) and a["venue"] == b["venue"]
     rules = (1, 3) if same_venue else (1, 2, 3)
     for s, t in ((a, b), (b, a)):
-        if check_conflict([_plan_shift(s)], t["start"], t["end"], t["venue"], rules=rules)[0]:
+        if check_conflict([_plan_shift(s)], t["start"], t["end"], t["venue"], rules=rules,
+                          target_call_name=t.get("call_name"))[0]:
             return False
     return True
 
@@ -12714,7 +12733,8 @@ def build_booking_plan(ss, data):
                 return False
             if cs.need is not None and cs.need[c["group"]] <= 0:
                 return False
-            if check_conflict(_base(uid, True), T[i]["start"], T[i]["end"], T[i]["venue"])[0]:
+            if check_conflict(_base(uid, True), T[i]["start"], T[i]["end"], T[i]["venue"],
+                              target_call_name=T[i].get("call_name"))[0]:
                 return False
         # An offer awaiting reply on another of the booking's calls holds that
         # time: no overlapping pick (Rule 1), in the fill as in the runs.
@@ -13619,7 +13639,8 @@ def _bulk_call_to_scrape_shape(r):
         "call_name":    r.get("call_name", "") or "",
         "booked":       booked,
         "required":     required,
-        "unfilled":     _filled(r) < required,
+        # D35: a "Travel" call is filled by Add Crew, never offered.
+        "unfilled":     _filled(r) < required and not _is_travel_call_name(r.get("call_name")),
         # Promoted off standby, not yet answered. Carried so the client can
         # show the filled figure and the "awaiting reply" chip; `or 0` keeps a
         # payload predating the field from putting None in front of it.
@@ -13927,7 +13948,8 @@ def ops_day_totals(rows):
         d["booked"]   += booked
         d["required"] += required
         d["calls"]    += 1
-        if required > 0 and booked < required:
+        # D35: a "Travel" call is filled by Add Crew from the job, never short.
+        if required > 0 and booked < required and not _is_travel_call_name(r.get("call_name")):
             d["unfilled"] += 1
     return days
 
@@ -14004,6 +14026,9 @@ def api_ops_calls():
         # lane until they reply. The duplication of the comparison is noted
         # for a later opportunistic tidy, not refactored in this slice.
         if not (required > 0 and booked < required):
+            continue
+        # D35: a "Travel" call is filled by Add Crew from the job, not offers.
+        if _is_travel_call_name(r.get("call_name")):
             continue
         shortfall  = required - booked
         fill_state = "empty" if booked == 0 else "partial"
@@ -15325,10 +15350,14 @@ def price_forward_book(fwd, priced_ids=None, call_revenue=None):
         w["ordered_hours"]   += ordered * est
         w["secured_hours"]   += confirm * est
 
+        # D35: a "Travel" call is filled by Add Crew from the job, never by
+        # offers, so it is never short, hard to fill or not started.
+        travel_call = is_travel_line({"callName": _html_unescape(str(c.get("call_name") or ""))})
+
         # The shortfall, and which KIND of shortfall it is. Floored per call:
         # a call with more confirmed than required is over-filled, not negatively
         # unfilled, and must not net off another call's genuine shortage.
-        short = required - confirm
+        short = 0 if travel_call else required - confirm
         if short > 0:
             w["unfilled_seats"] += short
             w["short_calls"]    += 1
@@ -15383,6 +15412,7 @@ def price_forward_book(fwd, priced_ids=None, call_revenue=None):
             res = calc_line({
                 "id":            c.get("call_id"),
                 "role":          role,
+                "callName":      "Travel" if travel_call else None,
                 "qty":           required,
                 "shiftDate":     c.get("date_iso"),
                 "startTime":     c.get("start_time"),
@@ -15434,6 +15464,7 @@ def price_forward_book(fwd, priced_ids=None, call_revenue=None):
                 res_c = calc_line({
                     "id":            c.get("call_id"),
                     "role":          role,
+                    "callName":      "Travel" if travel_call else None,
                     "qty":           confirm,
                     "shiftDate":     c.get("date_iso"),
                     "startTime":     c.get("start_time"),
@@ -15842,6 +15873,8 @@ def api_schedule():
     # Feature-flagged: if the endpoint isn't deployed yet, schedule still
     # works, just without clash detection.
     clashes_by_call = {}  # {call_id_str: [{user_id, name, rule, severity, reason, against_call_id}]}
+    # D35: Rule 2 skips "Travel" calls; assignments carry no call name.
+    call_name_by_id = {str(c.get("call_id")): c.get("call_name", "") for c in calls}
     crew_by_call    = {}  # {call_id_str: [{user_id, name}]}
     if USE_BULK_BOOKED_CREW_ENDPOINT:
         assignments, err = fetch_booked_crew_bulk(ss, start_dt, end_dt)
@@ -15895,9 +15928,11 @@ def api_schedule():
                         conflict, reason, rule_no = check_conflict(
                             [{"start": other["raw"]["start"],
                               "end":   other["raw"]["end"],
-                              "venue": other["venue"]}],
+                              "venue": other["venue"],
+                              "call_name": call_name_by_id.get(str(other["call_id"]), "")}],
                             a_call["start"], a_call["end"], a_call["venue"],
                             rules=(1, 2, 3),
+                            target_call_name=call_name_by_id.get(cid, ""),
                         )
                         if conflict:
                             # Both calls' raw times are in hand here, which is
@@ -18017,7 +18052,8 @@ def execute_goat_tool(tool_name, tool_input, ss, cohort, plan_ctx=None):
                         conflict = True
                         break
                     w_flag, w_reason, _ = check_conflict(
-                        shifts_for_target, t["start"], t["end"], t.get("venue",""), rules=(2, 3, 4))
+                        shifts_for_target, t["start"], t["end"], t.get("venue",""), rules=(2, 3, 4),
+                        target_call_name=t.get("call_name"))
                     if w_flag and w_reason not in warnings:
                         warnings.append(w_reason)
 
@@ -18031,7 +18067,7 @@ def execute_goat_tool(tool_name, tool_input, ss, cohort, plan_ctx=None):
                                              if str(o.get("call_id")) != str(t.get("call_id"))]
                         oc, o_reason, _ = check_conflict(
                             offers_for_target, t["start"], t["end"], t.get("venue",""),
-                            rules=(1, 2, 3))
+                            rules=(1, 2, 3), target_call_name=t.get("call_name"))
                         # Rule 4 totals hours in a rolling 24h window, so run over
                         # offers alone it misses the confirmed work sitting between
                         # them. Run it over confirmed UNION offered, and report it
