@@ -1,6 +1,6 @@
 {
-  "version": "5.129.0",
-  "release_date": "2026-11-27",
-  "dmg_url": "https://github.com/Mike-GigPower/crewfinder/releases/download/v5.129.0/TheGOAT.dmg",
-  "release_notes": "New crew get a one-time Set your password link in the welcome email instead of a password, and no password is shown in THE GOAT. Admins can text a crew member a reset link from Edit Crew Member."
+  "version": "5.130.0",
+  "release_date": "2026-11-29",
+  "dmg_url": "https://github.com/Mike-GigPower/crewfinder/releases/download/v5.130.0/TheGOAT.dmg",
+  "release_notes": "Travel calls from the Estimator: priced at Standard Crew rates with no minimum, no overtime and never double, filled with + Add Crew, and no longer shown as unfilled or flagged by the long-shift rest gap rule."
 }
