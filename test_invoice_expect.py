@@ -282,6 +282,41 @@ class Mechanics(LiveRules):
                         "expected at least one null ot_8_day_rate on MOPT")
 
 
+class TravelWorker(unittest.TestCase):
+    """D35 in _price_worker: a "Travel" call has no overtime floors and is
+    floored at the PH rate inside a D31 window, never multiplied. Synthetic
+    card and config, so this needs no network."""
+
+    RATE = {"day_rate": 63.00, "night_rate": 79.90, "sunday_rate": 99.95,
+            "public_holiday_rate": 99.95, "ot_8_day_rate": 79.90,
+            "ot_8_night_rate": 79.90, "ot_10_day_rate": 99.95,
+            "ot_10_night_rate": 99.95}
+    CFG = {"dayStart": "08:00", "nightStart": "20:00",
+           "publicHolidays": [{"date": "2027-01-01"}],
+           "doublePenaltyWindows": [{"name": "New Year", "startMd": "12-31", "startTime": "20:00",
+                                     "endMd": "01-01", "endTime": "12:00", "multiplier": 2}]}
+
+    def charge(self, day, on, off, travel):
+        windows = ie._windows_local(self.CFG, [day.year, day.year + 1])
+        worked, buckets = ie._price_worker(day, on, off, "00:00:00", "00:00:00",
+                                           self.RATE, self.CFG, windows, travel=travel)
+        return worked, round(sum(m / 60.0 * r for r, m in buckets.items()), 2)
+
+    def test_travel_in_the_nye_window_is_ph_not_doubled(self):
+        nye = dt.date(2026, 12, 31)
+        self.assertEqual(self.charge(nye, "22:00:00", "00:00:00", True), (120, 199.90))
+        self.assertEqual(self.charge(nye, "22:00:00", "00:00:00", False), (120, 319.60))  # 2 x night, the invoice rule
+
+    def test_travel_has_no_overtime_floor(self):
+        mon = dt.date(2026, 10, 12)
+        self.assertEqual(self.charge(mon, "08:00:00", "20:00:00", True), (720, 756.00))
+        self.assertNotEqual(self.charge(mon, "08:00:00", "20:00:00", False)[1], 756.00)
+
+    def test_travel_still_gets_the_night_rate(self):
+        mon = dt.date(2026, 10, 12)
+        self.assertEqual(self.charge(mon, "19:00:00", "21:00:00", True), (120, 142.90))
+
+
 # ──────────────────────────────────────────────────────────────────────────────
 # 5-6. Rows that cannot be priced (A5, A6)
 # ──────────────────────────────────────────────────────────────────────────────

@@ -33,6 +33,8 @@ THE TWO THINGS MOST EASILY GOT WRONG
    it pay.
 """
 
+import html
+
 from decimal import Decimal, ROUND_HALF_UP
 from datetime import date, datetime, timedelta
 
@@ -295,7 +297,7 @@ def _windows_local(cfg, years):
 # Pricing one worker
 # ──────────────────────────────────────────────────────────────────────────────
 
-def _price_worker(call_day, on, off, brk, brkn, rate_row, cfg, windows):
+def _price_worker(call_day, on, off, brk, brkn, rate_row, cfg, windows, travel=False):
     """One person's shift -> (worked_minutes, {rate: minutes}).
 
     A faithful port of SCRIPT-invoice-backtest.py's price_row, except that it
@@ -306,6 +308,10 @@ def _price_worker(call_day, on, off, brk, brkn, rate_row, cfg, windows):
     five hours whatever the clocks did. Times are taken AS KEYED, with no
     4-hour top-up — `off` already carries any minimum
     (DESIGN-invoicing-v0_2 §3.3). off <= on means the shift ends next day.
+
+    `travel` (D35): a "Travel" call has no overtime floors, and inside a D31
+    window it is charged the PH rate (Sunday if the role has none), never
+    multiplied — estimator_calc.calc_line's rule, applied per minute.
     """
     day_start = ec.parse_time_hhmm(cfg.get("dayStart")) or (8, 0)
     night_start = ec.parse_time_hhmm(cfg.get("nightStart")) or (20, 0)
@@ -385,7 +391,9 @@ def _price_worker(call_day, on, off, brk, brkn, rate_row, cfg, windows):
         # Overtime is a FLOOR, not a replacement: max-of, like every other
         # penalty. The tier follows the minute's own day/night (§14); a null
         # tier means there is no floor, not a floor of zero.
-        if worked > 600:
+        if travel:
+            pass                    # D35: travel has no overtime tiers
+        elif worked > 600:
             ot = ot10_night if night else ot10_day
             if ot is None:
                 ot = ot10_day if night else ot10_night
@@ -398,13 +406,19 @@ def _price_worker(call_day, on, off, brk, brkn, rate_row, cfg, windows):
             if ot is not None:
                 rate = max(rate, ot)
 
-        # A D31 window multiplies whatever the minute had earned.
+        # A D31 window multiplies whatever the minute had earned. Travel
+        # (D35) is floored at the PH rate there instead, never multiplied.
         best = 1.0
         for w in windows:
             if w["start"] <= t < w["end"] and w["multiplier"] > best:
                 best = w["multiplier"]
         if best > 1.0:
-            rate = rate * best
+            if travel:
+                floor = ph_r if ph_r else sun_r
+                if floor is not None:
+                    rate = max(rate, floor)
+            else:
+                rate = rate * best
 
         key = round(rate, 6)
         buckets[key] = buckets.get(key, 0) + 1
@@ -499,6 +513,8 @@ def expected_for_booking(figures, rules, set_code):
             continue
 
         iso = day.isoformat()
+        # D35: a call named "Travel" is priced on the travel rule.
+        travel = ec.is_travel_line({"callName": html.unescape(str(call.get("call_name") or ""))})
 
         # A row is charged when it is confirmed, or when it was cancelled and
         # the CUSTOMER was still charged (A7: cancel_charge, not cancel_pay —
@@ -587,7 +603,7 @@ def expected_for_booking(figures, rules, set_code):
 
             # §5.2 step 2: price ONE worker, into (rate, minutes) buckets.
             worked, buckets = _price_worker(day, on, off, brk, brkn,
-                                            rate_row, cfg, windows)
+                                            rate_row, cfg, windows, travel=travel)
             total_minutes += worked * qty
 
             # §5.2 step 3: accumulate qty x minutes/60 x rate exactly. Decimal
