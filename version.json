@@ -1,6 +1,6 @@
 {
-  "version": "5.130.1",
+  "version": "5.131.0",
   "release_date": "2026-11-30",
-  "dmg_url": "https://github.com/Mike-GigPower/crewfinder/releases/download/v5.130.1/TheGOAT.dmg",
-  "release_notes": "Expected invoice figures now match the Estimator inside the Christmas and New Year windows: at least double the public holiday rate, not double whatever rate the hour had earned."
+  "dmg_url": "https://github.com/Mike-GigPower/crewfinder/releases/download/v5.131.0/TheGOAT.dmg",
+  "release_notes": "Booked Crew now shows a grey Booked elsewhere or Unavailable tag on crew who are confirmed on an overlapping call or have marked themselves unavailable, with a filter to hide them and a warning when you re-offer."
 }
