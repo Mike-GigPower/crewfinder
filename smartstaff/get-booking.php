@@ -8,6 +8,7 @@
 	include('cohort.php');
 	include('call-graph.php');
 	include_once('supervision-graph.php');   /* slice G: unlinked_boss_call */
+	include_once('offer-clash.php');         /* goat_clash_window: busy_elsewhere / unavailable */
 
 	/*
 	/* JSON response */
@@ -430,6 +431,308 @@
 	}
 
 	/*
+	/* BOOKED ELSEWHERE / UNAVAILABLE (DESIGN-reoffer-availability v0.2,
+	/* BRIEF-reoffer-availability + addendum 1). Built once for the booking, so
+	/* the per-row emit below is a lookup. Keyed [callID][userID].
+	/*
+	/*   $busyOf    — CONFIRMED (5) on another live call whose window overlaps
+	/*                this one (R1, R3). Times from `calls` through
+	/*                goat_clash_window(), half-open, cancelled calls ignored:
+	/*                the Crew Hub rule in offer-clash.php, so a row flagged
+	/*                here is a row whose offer Crew Hub locks.
+	/*   $unavailOf — an overlapping SmartStaff unavailability (calendars
+	/*                type 1; D5, R2). Crew Hub does NOT lock on this.
+	/*
+	/* Rows checked: status 0, 1, 6, 10 and 13 (13 because reoffer-declined.php
+	/* re-offers it too). The SQL date bounds only narrow the rows; the exact
+	/* test is in PHP. The calendars upper bound is +3 days, not +2, so a
+	/* MySQL session in UTC cannot drop a real overlap (addendum A7).
+	/*
+	/* A DISPLAY: a failed query is logged and that list is null ("unknown")
+	/* on every row. Never a 500 — same precedent as unlinked_boss_call.
+	/*
+	/* ACCESSOR: mysql_*, as the rest of this file and offer-clash.php. Adds
+	/* to the PHP 8 backlog; convert with the file.
+	/*
+	/* The NEW strings (other call name, other booking name, calendars.title)
+	/* are blanked when they are not valid UTF-8: json_encode() below returns
+	/* false on one bad byte and that would blank the whole booking dialog
+	/* (addendum A6). Existing fields are emitted as they always were.
+	*/
+
+	function goat_gb_utf8_or_blank($s)
+	{
+		if ($s === null)
+		{
+			return '';
+		}
+
+		$s = (string) $s;
+
+		return (@preg_match('//u', $s) === 1) ? $s : '';
+	}
+
+	function goat_gb_by_start_unix($x, $y)
+	{
+		if ($x['start_unix'] === $y['start_unix'])
+		{
+			return 0;
+		}
+
+		return ($x['start_unix'] < $y['start_unix']) ? -1 : 1;
+	}
+
+	$availStatuses = array(0, 1, 6, 10, 13);
+
+	$busyOf       = array();
+	$busyKnown    = true;
+	$unavailOf    = array();
+	$unavailKnown = true;
+
+	/*
+	/* FOUR SMALL QUERIES WITH LITERAL BOUNDS, NOT ONE JOIN -- deliberately.
+	/*
+	/* `calls` has no index on bookingID, `calendars` has none on user, and
+	/* call_crew_map's userID index is badly skewed (a regular has thousands
+	/* of rows). As a single join the confirmed-elsewhere lookup either drove
+	/* from a full scan of every call (the optimizer's choice, ~16 million row
+	/* visits) or, forced crew-first, walked every shift each person has EVER
+	/* been confirmed on; on test, 30 Nov 2026, that did not finish for a
+	/* 1,380-row booking. So the work is cut by DATE first, with constants the
+	/* optimizer cannot misjudge, and matched in PHP:
+	/*
+	/*   1. this booking's calls and their windows
+	/*   2. its checked rows (status 0/1/6/10/13), by (callID, status)
+	/*   3. every CONFIRMED row on a live call within a day of one of those
+	/*      call days, by calls.start_date then (callID, status)
+	/*   4. every unavailability inside the same span (one pass of calendars)
+	/*
+	/* A booking with no checked rows stops after step 2.
+	*/
+
+	$avCalls = array();   /* callID -> array(start, end, day) */
+	$avRows  = array();   /* checked rows: array(callID, userID) */
+	$avUsers = array();   /* userID -> true, for the checked rows */
+	$avDays  = array();   /* calls.start_date -> true, calls with a checked row */
+
+	$avRes = mysql_query("SELECT id, start_date, start_time, est_length
+	                      FROM calls WHERE bookingID = " . $bookingID);
+
+	if ($avRes === false)
+	{
+		error_log('get-booking: busy lookup failed: ' . mysql_error());
+		error_log('get-booking: unavail lookup failed: (calls not read)');
+		$busyKnown    = false;
+		$unavailKnown = false;
+	}
+	else
+	{
+		while ($avRow = mysql_fetch_object($avRes))
+		{
+			$avW = goat_clash_window($avRow);
+			$avCalls[(int) $avRow->id] = array($avW[0], $avW[1], (int) $avRow->start_date);
+		}
+	}
+
+	if ($busyKnown && count($avCalls))
+	{
+		$avRes = mysql_query("SELECT callID, userID FROM call_crew_map
+		                      WHERE callID IN (" . implode(',', array_keys($avCalls)) . ")
+		                        AND status IN (0, 1, 6, 10, 13)");
+
+		if ($avRes === false)
+		{
+			error_log('get-booking: busy lookup failed: ' . mysql_error());
+			error_log('get-booking: unavail lookup failed: (checked rows not read)');
+			$busyKnown    = false;
+			$unavailKnown = false;
+		}
+		else
+		{
+			while ($avRow = mysql_fetch_object($avRes))
+			{
+				$avCid = (int) $avRow->callID;
+				$avUid = (int) $avRow->userID;
+
+				$avRows[]               = array($avCid, $avUid);
+				$avUsers[$avUid]        = true;
+				$avDays[$avCalls[$avCid][2]] = true;
+			}
+		}
+	}
+
+	if (count($avRows))
+	{
+		/*
+		/* The call days, each widened by a day either side (an overnight
+		/* shift), merged into disjoint ranges. A booking whose calls are
+		/* months apart asks for those days only, not everything between.
+		*/
+
+		$avDayList = array_keys($avDays);
+		sort($avDayList);
+
+		$avRanges = array();
+
+		foreach ($avDayList as $avDay)
+		{
+			$avLo = (int) $avDay - 86400;
+			$avHi = (int) $avDay + 86400;
+			$avN  = count($avRanges);
+
+			if ($avN && $avLo <= $avRanges[$avN - 1][1])
+			{
+				if ($avHi > $avRanges[$avN - 1][1])
+				{
+					$avRanges[$avN - 1][1] = $avHi;
+				}
+			}
+			else
+			{
+				$avRanges[] = array($avLo, $avHi);
+			}
+		}
+
+		$avRangeSql = array();
+
+		foreach ($avRanges as $avR)
+		{
+			$avRangeSql[] = 'oc.start_date BETWEEN ' . $avR[0] . ' AND ' . $avR[1];
+		}
+
+		$avCancelSql = goat_calls_have_cancelled() ? ' AND oc.cancelled_at IS NULL' : '';
+
+		/* ---- 3. confirmed elsewhere ---- */
+
+		$avRes = mysql_query("SELECT o.userID AS user_id,
+		                             oc.id AS call_id, oc.bookingID AS booking_id, oc.call_name, ob.name AS booking_name,
+		                             oc.start_date, oc.start_time, oc.est_length
+		                      FROM calls oc
+		                      INNER JOIN call_crew_map o ON o.callID = oc.id AND o.status = 5
+		                      LEFT  JOIN bookings ob     ON ob.id = oc.bookingID
+		                      WHERE (" . implode(' OR ', $avRangeSql) . ")" . $avCancelSql);
+
+		if ($avRes === false)
+		{
+			error_log('get-booking: busy lookup failed: ' . mysql_error());
+			$busyKnown = false;
+		}
+		else
+		{
+			$avConf = array();   /* userID -> [confirmed shift] */
+
+			while ($avRow = mysql_fetch_object($avRes))
+			{
+				$avUid = (int) $avRow->user_id;
+
+				if (!isset($avUsers[$avUid]))
+				{
+					continue;   /* nobody with a checked row on this booking */
+				}
+
+				$avB = goat_clash_window($avRow);
+
+				$avConf[$avUid][] = array(
+					'call_id'      => (int) $avRow->call_id,
+					'booking_id'   => (int) $avRow->booking_id,
+					'call_name'    => goat_gb_utf8_or_blank($avRow->call_name),
+					'booking_name' => goat_gb_utf8_or_blank($avRow->booking_name),
+					'start_unix'   => (int) $avB[0],
+					'end_unix'     => (int) $avB[1]
+				);
+			}
+
+			foreach ($avRows as $avPair)
+			{
+				$avCid = $avPair[0];
+				$avUid = $avPair[1];
+
+				if (!isset($avConf[$avUid]))
+				{
+					continue;
+				}
+
+				foreach ($avConf[$avUid] as $avShift)
+				{
+					if ($avShift['call_id'] === $avCid)
+					{
+						continue;   /* only the call itself is excluded (R3) */
+					}
+
+					/* half-open: back-to-back is not a clash */
+					if ($avCalls[$avCid][0] < $avShift['end_unix'] && $avShift['start_unix'] < $avCalls[$avCid][1])
+					{
+						/* keyed by the other call's id, so each appears once */
+						$busyOf[$avCid][$avUid][$avShift['call_id']] = $avShift;
+					}
+				}
+			}
+		}
+
+		/* ---- 4. unavailable ---- */
+
+		$avRes = mysql_query("SELECT cal.id AS cal_id, cal.user AS user_id,
+		                             cal.start AS u_start, cal.end AS u_end, cal.title AS u_title
+		                      FROM calendars cal
+		                      WHERE cal.type = 1
+		                        AND cal.start < FROM_UNIXTIME(" . ((int) $avDayList[count($avDayList) - 1] + 3 * 86400) . ")
+		                        AND cal.end   > FROM_UNIXTIME(" . ((int) $avDayList[0] - 86400) . ")");
+
+		if ($avRes === false)
+		{
+			error_log('get-booking: unavail lookup failed: ' . mysql_error());
+			$unavailKnown = false;
+		}
+		else
+		{
+			$avUn = array();   /* userID -> [unavailability] */
+
+			while ($avRow = mysql_fetch_object($avRes))
+			{
+				$avUid = (int) $avRow->user_id;
+
+				if (!isset($avUsers[$avUid]))
+				{
+					continue;
+				}
+
+				$avS = strtotime($avRow->u_start);
+				$avE = strtotime($avRow->u_end);
+
+				if ($avS === false || $avE === false)
+				{
+					continue;
+				}
+
+				$avUn[$avUid][(int) $avRow->cal_id] = array(
+					'start_unix' => (int) $avS,
+					'end_unix'   => (int) $avE,
+					'title'      => goat_gb_utf8_or_blank(html_entity_decode((string) $avRow->u_title, ENT_QUOTES))
+				);
+			}
+
+			foreach ($avRows as $avPair)
+			{
+				$avCid = $avPair[0];
+				$avUid = $avPair[1];
+
+				if (!isset($avUn[$avUid]))
+				{
+					continue;
+				}
+
+				foreach ($avUn[$avUid] as $avCalID => $avU)
+				{
+					if ($avU['start_unix'] < $avCalls[$avCid][1] && $avCalls[$avCid][0] < $avU['end_unix'])
+					{
+						$unavailOf[$avCid][$avUid][$avCalID] = $avU;
+					}
+				}
+			}
+		}
+	}
+
+	/*
 	/* "NOT LINKED TO ITS CREW BOSS CALL" — slice G of BRIEF-crew-self-times
 	/* (§14.5, D24 gate G2). Per call, the id of the live Crew Boss call on this
 	/* booking it overlaps without being linked to, or 0. The rule is
@@ -555,6 +858,29 @@
 					*/
 					$calloutMem = ($st === 1 && isset($calloutMember[$callID][(int) $cr->id])) ? true : false;
 
+					/*
+					/* Booked elsewhere / unavailable (maps built above). A list
+					/* for a checked status with a working lookup -- array() when
+					/* there is nothing -- and null for any other status or a
+					/* failed lookup. null is "unknown", never "free".
+					*/
+					$avUid     = (int) $cr->id;
+					$avChecked = in_array($st, $availStatuses, true);
+					$busyList  = null;
+					$unavList  = null;
+
+					if ($avChecked && $busyKnown)
+					{
+						$busyList = isset($busyOf[$callID][$avUid]) ? array_values($busyOf[$callID][$avUid]) : array();
+						usort($busyList, 'goat_gb_by_start_unix');
+					}
+
+					if ($avChecked && $unavailKnown)
+					{
+						$unavList = isset($unavailOf[$callID][$avUid]) ? array_values($unavailOf[$callID][$avUid]) : array();
+						usort($unavList, 'goat_gb_by_start_unix');
+					}
+
 					$crew[] = array(
 						'id'             => (int) $cr->id,
 						'name'           => trim($cr->firstname . ' ' . $cr->lastname),
@@ -593,6 +919,11 @@
 						/* Earlier rounds of this offer withdrawn by the reminder cron
 						/* (offer_history). Drives THE GOAT's "2nd offer" tag. */
 						'expired_rounds' => (int) $cr->expired_rounds,
+						/* Confirmed on an overlapping live call (DESIGN-reoffer-availability R1).
+						/* [] = checked, none. null = not a checked status, or the lookup failed. */
+						'busy_elsewhere' => $busyList,
+						/* Overlapping SmartStaff unavailability (calendars type 1). Same []/null. */
+						'unavailable'    => $unavList,
 						/* The promotion's group key (its promoted_at) while pending,
 						/* else null. Rows sharing it were promoted together, so the
 						/* dialog can say "promoted with the load-out" (brief Part A). */

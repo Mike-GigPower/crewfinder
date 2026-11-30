@@ -7,6 +7,7 @@
 	include('../../global.php');
 	include('cohort.php');
 	include('call-graph.php');
+	include_once('offer-clash.php');   /* clashes / unavailable (advisory) */
 	include_once(dirname(__FILE__) . '/goat-db.php');
 
 	/*
@@ -43,13 +44,25 @@
 	/* responded_at / responded_src on 6 -> 0 (and on 13 -> 0, S2), so the re-offer counts as a
 	/* fresh offer in the response stats.
 	/*
+	/* ADVISORY, in the dry run and the apply response alike
+	/* (DESIGN-reoffer-availability v0.2 §4.3, addendum 1). Neither changes
+	/* `refused` or the apply path:
+	/*   clashes     : [{call_id, booking_id, call_name, booking_name,
+	/*                   start_unix, end_unix}] -- confirmed shifts overlapping
+	/*                 ANY call in the package, exactly what respond-to-call.php
+	/*                 will refuse (goat_offer_clashes). null = lookup failed.
+	/*   unavailable : [{start_unix, end_unix, title}] -- SmartStaff
+	/*                 unavailability (calendars type 1) overlapping any call
+	/*                 in the package. null = lookup failed.
+	/*
 	/* update-crew-status.php is left as it is. "Change without sending" in
 	/* THE GOAT still goes through it: one row, no push.
 	/*
 	/* ACCESSOR: this file's own queries are mysqli_*, on a connection opened
 	/* with the credentials goat-db.php resolves. The call-graph.php helpers
 	/* (goat_reoffer_scope, goat_feed_step) are mysql_* on the
-	/* legacy connection. No transaction spans the two; the
+	/* legacy connection, and so are the offer-clash.php helpers
+	/* (goat_confirmed_shifts, goat_offer_clashes). No transaction spans the two; the
 	/* `AND status IN (6, 10, 13)` guard on the UPDATE is what keeps a row that moved
 	/* since the read from being rewritten.
 	/*
@@ -113,6 +126,33 @@
 	{
 		$r = mysqli_query($link, "SHOW COLUMNS FROM `" . $table . "` LIKE '" . mysqli_real_escape_string($link, $column) . "'");
 		return ($r !== false && mysqli_num_rows($r) > 0);
+	}
+
+	/*
+	/* json_encode() returns false on one non-UTF-8 byte. The advisory strings
+	/* (another booking's name, a crew-typed calendars.title) are blanked
+	/* rather than allowed to take the whole response down (addendum A6). */
+
+	function reoffer_utf8_or_blank($s)
+	{
+		if ($s === null)
+		{
+			return '';
+		}
+
+		$s = (string) $s;
+
+		return (@preg_match('//u', $s) === 1) ? $s : '';
+	}
+
+	function reoffer_by_start_unix($x, $y)
+	{
+		if ($x['start_unix'] === $y['start_unix'])
+		{
+			return 0;
+		}
+
+		return ($x['start_unix'] < $y['start_unix']) ? -1 : 1;
 	}
 
 	/* ---- admin only (same gate as update-crew-status.php) ---- */
@@ -279,6 +319,129 @@
 		}
 	}
 
+	/*
+	/* ---- advisory: booked elsewhere / unavailable, over the WHOLE package ----
+	/*
+	/* Never changes $refused or the apply path (D3). A failed lookup is null
+	/* ("unknown"), which THE GOAT answers by falling back to the row's own
+	/* lists from get-booking.php.
+	/*
+	/* clashes: goat_offer_clashes() skips a confirmed shift that is itself in
+	/* $ids -- a package call they are confirmed on is not a clash with the
+	/* package. It also returns array() on its OWN query failure, so that one
+	/* case reads as "no clashes" (known gap; offer-clash.php is left alone
+	/* because Crew Hub's accept path depends on it). */
+
+	$clashOut   = null;
+	$confShifts = goat_confirmed_shifts($userID);
+
+	if ($confShifts !== false)
+	{
+		$clashOut = array();
+		$hits     = goat_offer_clashes($ids, $confShifts);
+
+		/* booking ids for the clash calls, so THE GOAT can open them (A1).
+		/* A failed lookup leaves booking_id 0: the line shows, with no link. */
+
+		$hitIDs = array();
+
+		foreach ($hits as $h)
+		{
+			$hitIDs[] = (int) $h['call_id'];
+		}
+
+		$hitBooking = array();
+
+		if (count($hitIDs))
+		{
+			$hres = mysqli_query($link, "SELECT id, bookingID FROM calls WHERE id IN (" . implode(',', $hitIDs) . ")");
+
+			if ($hres !== false)
+			{
+				while ($hrow = mysqli_fetch_object($hres))
+				{
+					$hitBooking[(int) $hrow->id] = (int) $hrow->bookingID;
+				}
+			}
+			else
+			{
+				error_log('reoffer-declined: clash booking lookup failed: ' . mysqli_error($link));
+			}
+		}
+
+		foreach ($hits as $h)
+		{
+			$hid = (int) $h['call_id'];
+
+			$clashOut[] = array(
+				'call_id'      => $hid,
+				'booking_id'   => isset($hitBooking[$hid]) ? $hitBooking[$hid] : 0,
+				'call_name'    => reoffer_utf8_or_blank($h['call_name']),
+				'booking_name' => reoffer_utf8_or_blank($h['booking_name']),
+				'start_unix'   => (int) $h['startUnix'],
+				'end_unix'     => (int) $h['endUnix']
+			);
+		}
+
+		usort($clashOut, 'reoffer_by_start_unix');
+	}
+	else
+	{
+		error_log('reoffer-declined: confirmed-shift lookup failed');
+	}
+
+	/* unavailable: calendars type 1 for this user against every package call.
+	/* The date bounds only narrow the rows (+3 days so a UTC MySQL session
+	/* cannot drop a real overlap); the exact half-open test is in PHP, on the
+	/* same window goat_clash_window() gives the clash rule. */
+
+	$unavOut = null;
+
+	$ures = mysqli_query($link, "SELECT c.start_date, c.start_time, c.est_length,
+	                                    cal.id AS cal_id, cal.start AS u_start, cal.end AS u_end, cal.title AS u_title
+	                             FROM calls c
+	                             INNER JOIN calendars cal ON cal.user = " . $userID . " AND cal.type = 1
+	                                                     AND cal.start < FROM_UNIXTIME(c.start_date + 3 * 86400)
+	                                                     AND cal.end   > FROM_UNIXTIME(c.start_date - 86400)
+	                             WHERE c.id IN (" . $idList . ")");
+
+	if ($ures === false)
+	{
+		error_log('reoffer-declined: unavail lookup failed: ' . mysqli_error($link));
+	}
+	else
+	{
+		$unavBy = array();
+
+		while ($urow = mysqli_fetch_object($ures))
+		{
+			$uw = goat_clash_window($urow);
+			$us = strtotime($urow->u_start);
+			$ue = strtotime($urow->u_end);
+
+			if ($us === false || $ue === false)
+			{
+				continue;
+			}
+
+			if (!($us < $uw[1] && $uw[0] < $ue))
+			{
+				continue;
+			}
+
+			/* keyed by calendars.id: one unavailability spanning two package
+			/* calls is listed once */
+			$unavBy[(int) $urow->cal_id] = array(
+				'start_unix' => (int) $us,
+				'end_unix'   => (int) $ue,
+				'title'      => reoffer_utf8_or_blank(html_entity_decode((string) $urow->u_title, ENT_QUOTES))
+			);
+		}
+
+		$unavOut = array_values($unavBy);
+		usort($unavOut, 'reoffer_by_start_unix');
+	}
+
 	$base = array(
 		'ok'           => true,
 		'dry_run'      => $dryRun,
@@ -286,7 +449,9 @@
 		'user_id'      => $userID,
 		'responded_at' => $respondedAt,
 		'calls'        => $calls,
-		'refused'      => $refused
+		'refused'      => $refused,
+		'clashes'      => $clashOut,
+		'unavailable'  => $unavOut
 	);
 
 	/* ---- dry run: nothing written ---- */
