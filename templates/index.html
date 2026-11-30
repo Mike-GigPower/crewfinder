@@ -24182,6 +24182,10 @@ async function reofferDeclinedFlow(bookingId, callId, userId, sel, prev){
       buttons.push({label: 'Send offer', value: 'send', primary: true});
     }
   }
+  // Booked elsewhere / unavailable (DESIGN-reoffer-availability §4.3): a
+  // warning above the buttons, for every call in the package when the dry run
+  // says so, else from this row. Advisory — the buttons are exactly as above.
+  html += reofferAvailWarnHtml(name, reofferAvailLists(preview, callId, userId));
 
   var choice = await goatChoice({title: 'Send '+name+' a new offer?', html: html, buttons: buttons});
   if(choice === 'plain') return 'plain';
@@ -24287,6 +24291,9 @@ async function changeCrewStatus(bookingId, callId, userId, sel, ackOver){
     // where it is until the next chip / order click or re-render (§4.2).
     var _item = sel.closest ? sel.closest('.call-crew-item') : null;
     if(_item) _item.setAttribute('data-status', String(next));
+    // Booked elsewhere / Unavailable chip: gone once the row leaves the
+    // checked statuses (addendum A3). The Hide filter reads the same test.
+    callCrewAvailSync(_item);
     callCrewChipsRender(callId);
     refreshCallCrewSummary(callId);
   }catch(e){
@@ -24317,7 +24324,181 @@ function refreshCallCrewSummary(callId){
   var note = document.getElementById('call-promo-note-'+callId);
   if(note) note.textContent = pending > 0 ? '· '+pending+' promoted, awaiting reply' : '';
 }
+// ── BOOKED ELSEWHERE / UNAVAILABLE (DESIGN-reoffer-availability v0.2) ───────
+// get-booking.php sends, per crew row, busy_elsewhere (confirmed on another
+// live call that overlaps this one — the Crew Hub lock rule) and unavailable
+// (overlapping SmartStaff unavailability). A list for the statuses it checks,
+// [] when there is nothing, and NULL for any other status or a failed lookup.
+// Null is "unknown" and draws nothing; it is never read as "free".
+// Advisory throughout (D3): nothing here blocks a re-offer or a status change.
+//
+// The statuses checked. One test, read by the chip, the in-place hide after a
+// status change and the Hide filter (addendum A3), so the three cannot drift.
+function availStatusChecked(st){
+  return st === 0 || st === 1 || st === 6 || st === 10 || st === 13;
+}
+
+// Unix pair -> "Sat 13:00–17:00" in Melbourne, 24-hour. A span that ends on
+// another day carries both dates ("Sat 5 Dec 22:00–Sun 6 Dec 06:00"), so a
+// week of leave does not read as one afternoon.
+function availWhenPart(unix){
+  var p = {};
+  try{
+    new Intl.DateTimeFormat('en-AU', {timeZone:'Australia/Melbourne', weekday:'short', day:'numeric',
+      month:'short', year:'numeric', hour:'2-digit', minute:'2-digit', hourCycle:'h23'})
+      .formatToParts(new Date(Number(unix) * 1000))
+      .forEach(function(x){ p[x.type] = x.value; });
+  }catch(e){ return null; }
+  if(!p.weekday || p.hour === undefined) return null;
+  return { day: p.weekday, date: p.day+' '+p.month, key: p.year+'-'+p.month+'-'+p.day, time: p.hour+':'+p.minute };
+}
+function availWhen(startUnix, endUnix){
+  var a = availWhenPart(startUnix), b = availWhenPart(endUnix);
+  if(!a || !b) return '';
+  if(a.key === b.key) return a.day+' '+a.time+'–'+b.time;
+  return a.day+' '+a.date+' '+a.time+'–'+b.day+' '+b.date+' '+b.time;
+}
+
+// {busy:[…], unavail:[…]} in start order, or null when the row shows no chip:
+// a status outside the checked set, null lists, or two empty ones.
+function availabilityReasons(c){
+  if(!c || !availStatusChecked(crewStatusInt(c.status))) return null;
+  var busy = Array.isArray(c.busy_elsewhere) ? c.busy_elsewhere : [];
+  var un   = Array.isArray(c.unavailable)    ? c.unavailable    : [];
+  if(!busy.length && !un.length) return null;
+  var byStart = function(a, b){ return (Number(a.start_unix) || 0) - (Number(b.start_unix) || 0); };
+  return { busy: busy.slice().sort(byStart), unavail: un.slice().sort(byStart) };
+}
+
+// One reason as plain text (decoded, NOT escaped — the caller escapes).
+function availabilityLineText(kind, o){
+  var when = availWhen(o.start_unix, o.end_unix);
+  if(kind === 'busy'){
+    var nm = decodeEntities(String(o.call_name || '')).trim() || ('call '+o.call_id);
+    var bk = decodeEntities(String(o.booking_name || '')).trim();
+    return 'Confirmed: '+nm+(bk ? ' · '+bk : '')+(when ? ' · '+when : '')+' (#'+o.call_id+')';
+  }
+  var t = decodeEntities(String(o.title || '')).trim();
+  return 'Unavailable: '+when+(t ? ' · '+t : '');
+}
+function availabilityLines(r){
+  return r.busy.map(function(o){ return availabilityLineText('busy', o); })
+    .concat(r.unavail.map(function(o){ return availabilityLineText('unavail', o); }));
+}
+
+// The row's chip: slate grey, the 2nd-offer tag's size and shape, drawn after
+// it. "Booked elsewhere" wins when both apply (D6); the tooltip lists every
+// reason, booked first. Clicking opens the same list (availabilityOpen).
+function availabilityChip(c, callId){
+  var r = availabilityReasons(c);
+  if(!r) return '';
+  var click = (Number(c.id) > 0) ? ' onclick="availabilityOpen(\''+callId+'\','+Number(c.id)+')"' : '';
+  return ' <span class="cc-avail" title="'+escapeHtml(availabilityLines(r).join('\n'))+'"'+click
+    + ' style="font-size:9px;color:#94a3b8;background:rgba(100,116,139,0.18);border-radius:3px;padding:2px 6px;white-space:nowrap;margin-left:6px'
+    + (click ? ';cursor:pointer' : '')+'">'+(r.busy.length ? 'Booked elsewhere' : 'Unavailable')+'</span>';
+}
+
+// Call -> call, modelled on entityOpenCrew: remember this call so X / Esc and
+// the breadcrumb lead back to it (addendum A2).
+function entityOpenCallFromCall(bookingId, callId, toBookingId, toCallId){
+  entityStackPush('call:'+bookingId+':'+callId, 'call', function(){ openCallDialog(bookingId, callId); });
+  openCallDialog(String(toBookingId), String(toCallId));
+}
+
+// Chip click: every reason, and for Admin an Open button per clashing call
+// (/api/call/… is admin-only, so other cohorts get the lines as plain text).
+// Reads the roster this dialog drew. Changes nothing on the row.
+async function availabilityOpen(callId, userId){
+  var ctx = window._callAddCtx;
+  if(!ctx || String(ctx.callId) !== String(callId)) return;
+  var c = null;
+  (ctx.crew || []).forEach(function(x){ if(Number(x.id) === Number(userId)) c = x; });
+  var r = availabilityReasons(c);
+  if(!r) return;
+  var html = availabilityLines(r).map(function(l){
+    return '<div style="padding:3px 0">'+escapeHtml(l)+'</div>';
+  }).join('');
+  if(r.busy.length) html += '<div style="margin-top:8px;color:var(--muted)">Crew Hub locks an offer that overlaps a confirmed shift.</div>';
+  var buttons = [];
+  if(window._cohort === 'admin'){
+    r.busy.forEach(function(o, i){
+      if(!(Number(o.booking_id) > 0)) return;
+      buttons.push({label: 'Open '+(decodeEntities(String(o.call_name || '')).trim() || ('call '+o.call_id))+' (#'+o.call_id+')', value: 'open:'+i});
+    });
+  }
+  buttons.push({label: 'Close', value: null, primary: true});
+  var pick = await goatChoice({title: callCrewDisplayName(c)+' — '+(r.busy.length ? 'booked elsewhere' : 'unavailable'),
+                               html: html, buttons: buttons});
+  var m = /^open:(\d+)$/.exec(String(pick || ''));
+  if(!m) return;
+  var o = r.busy[+m[1]];
+  if(o) entityOpenCallFromCall(ctx.bookingId, ctx.callId, o.booking_id, o.call_id);
+}
+
+// Would this Booked Crew item show a chip RIGHT NOW? data-avail is what the
+// server said when the dialog was drawn; data-status is live (changeCrewStatus
+// patches it in place). A row that has since left the checked statuses is no
+// longer flagged — and so is no longer hidden by the filter either (A3).
+function callCrewItemFlagged(it){
+  return !!it && it.getAttribute('data-avail') === '1'
+    && availStatusChecked(parseInt(it.getAttribute('data-status'), 10));
+}
+// After an in-place status change: hide or show the row's chip to match. A
+// row moving INTO the checked set has no lists until the next reload, so it
+// gets no chip until then (accepted, A3).
+function callCrewAvailSync(it){
+  if(!it || !it.querySelector) return;
+  var chip = it.querySelector('.cc-avail');
+  if(chip) chip.style.display = callCrewItemFlagged(it) ? '' : 'none';
+}
+
+// The re-offer prompt's lists. The dry run covers EVERY call in the package;
+// when it has no such field (older PHP on the server) or sends null (a failed
+// lookup), fall back per list to this row's own, for this call only. Nothing
+// known either way -> empty, and the prompt says nothing.
+function reofferAvailLists(preview, callId, userId){
+  var row = null, ctx = window._callAddCtx;
+  if(ctx && String(ctx.callId) === String(callId)){
+    (ctx.crew || []).forEach(function(x){ if(Number(x.id) === Number(userId)) row = x; });
+  }
+  var pick = function(fromDry, fromRow){
+    if(Array.isArray(fromDry)) return fromDry;
+    return Array.isArray(fromRow) ? fromRow : [];
+  };
+  return { clashes:     pick(preview && preview.clashes,     row && row.busy_elsewhere),
+           unavailable: pick(preview && preview.unavailable, row && row.unavailable) };
+}
+
+// The warning block above the prompt's buttons. One bold line per reason, then
+// what it means for the offer, once. Never disables anything (D3).
+function reofferAvailWarnHtml(name, lists){
+  var named = !!name && name !== 'them';
+  var byStart = function(a, b){ return (Number(a.start_unix) || 0) - (Number(b.start_unix) || 0); };
+  var box = 'margin-top:10px;border-left:3px solid #64748b;background:rgba(100,116,139,0.14);border-radius:3px;padding:7px 9px';
+  var note = function(t){ return '<div style="margin-top:4px;color:var(--muted)"><i>'+t+'</i></div>'; };
+  var clashes = ((lists && lists.clashes) || []).slice().sort(byStart);
+  var unav    = ((lists && lists.unavailable) || []).slice().sort(byStart);
+  var html = '';
+  if(clashes.length){
+    html += '<div style="'+box+'">' + clashes.map(function(o){
+      var nm = decodeEntities(String(o.call_name || '')).trim() || ('call '+o.call_id);
+      var w  = availWhen(o.start_unix, o.end_unix);
+      return '<div><b>'+escapeHtml((named ? name+' is' : 'They are')+' confirmed on '+nm+(w ? ' ('+w+')' : '')+' at the same time.')+'</b></div>';
+    }).join('') + note('Crew Hub will show this offer locked; they can\'t accept it unless that shift is dropped.') + '</div>';
+  }
+  if(unav.length){
+    html += '<div style="'+box+'">' + unav.map(function(o){
+      var w = availWhen(o.start_unix, o.end_unix);
+      return '<div><b>'+escapeHtml((named ? name+' has' : 'They have')+' marked themselves unavailable'+(w ? ' '+w : '')+'.')+'</b></div>';
+    }).join('') + note('They can still accept the offer in Crew Hub.') + '</div>';
+  }
+  return html;
+}
+
 // ── Booked Crew: filter chips and order (5.79.0, §4.2) ──────────────────────
+// view.hideAvail (DESIGN-reoffer-availability D7): "Hide booked elsewhere /
+// unavailable". Lives in the view with filter and order, so it is carried
+// across a self-reload and Back the same way, and is off on a fresh open.
 // window._callCrewView = {key, callId, view: {filter: 'all' | <status int>,
 // order: 'status' | 'name'}}, set by renderCallDialog and carried on stack
 // frames. Filtering only hides .call-crew-item nodes; sorting only reorders
@@ -24375,10 +24556,11 @@ function callCrewChipsRender(callId){
   var v = window._callCrewView;
   var host = document.getElementById('cc-chips-'+callId);
   if(!v || v.callId !== String(callId) || !host) return;
-  var counts = {}, total = 0;
+  var counts = {}, total = 0, flagged = 0;
   _callCrewItems(callId).forEach(function(it){
     var st = parseInt(it.getAttribute('data-status'), 10);
     counts[st] = (counts[st] || 0) + 1; total++;
+    if(callCrewItemFlagged(it)) flagged++;
   });
   var chip = function(val, label, n){
     var on = String(v.view.filter) === String(val);
@@ -24388,7 +24570,15 @@ function callCrewChipsRender(callId){
   host.innerHTML = chip('all', 'All', total) + CALL_CREW_CHIPS.map(function(o){
     var n = counts[o[0]] || 0;
     return (n || String(v.view.filter) === String(o[0])) ? chip(o[0], o[1], n) : '';
-  }).join('');
+  }).join('')
+  // Hide booked elsewhere / unavailable. Drawn only when a row is flagged (or
+  // while it is on, so it can always be turned off). The status chips' counts
+  // and the tab header's n/n are untouched by it.
+  + ((flagged || v.view.hideAvail)
+      ? '<button type="button" class="cc-chip'+(v.view.hideAvail ? ' on' : '')+'" style="margin-left:6px"'
+        + ' title="Hide crew who are confirmed on an overlapping call or have marked themselves unavailable"'
+        + ' onclick="callCrewAvailToggle(\''+callId+'\')">Hide booked elsewhere / unavailable<b>'+flagged+'</b></button>'
+      : '');
   var ord = document.getElementById('cc-order-'+callId);
   if(ord) ord.innerHTML = 'Order' + CALL_CREW_ORDERS.map(function(o){
     return '<button type="button"'+(v.view.order === o[0] ? ' class="on"' : '')
@@ -24421,9 +24611,17 @@ function callCrewViewApply(callId){
   items.forEach(function(it){
     list.appendChild(it);
     var show = v.view.filter === 'all' || String(v.view.filter) === it.getAttribute('data-status');
+    if(show && v.view.hideAvail && callCrewItemFlagged(it)) show = false;
     it.style.display = show ? '' : 'none';
   });
   callCrewChipsRender(callId);
+}
+
+function callCrewAvailToggle(callId){
+  var v = window._callCrewView;
+  if(!v || v.callId !== String(callId)) return;
+  v.view.hideAvail = !v.view.hideAvail;
+  callCrewViewApply(callId);
 }
 
 function callCrewFilter(callId, f){
@@ -25864,6 +26062,10 @@ function renderCallDialog(bookingId, callId, d, crew, bookingVenue, editSrc){
           var _xsuf = (_xm >= 11 && _xm <= 13) ? 'th' : (['th','st','nd','rd'][_xo % 10] || 'th');
           promo += ' <span title="Withdrawn '+_xr+' time'+(_xr === 1 ? '' : 's')+' before for not responding" style="font-size:9px;color:#f59e0b;background:rgba(245,158,11,0.12);border-radius:3px;padding:2px 6px;white-space:nowrap;margin-left:6px">'+_xo+_xsuf+' offer</span>';
         }
+        // Booked elsewhere / Unavailable (DESIGN-reoffer-availability D6), in
+        // the same slot, after the round badge. None on a cancelled call (R5).
+        var _av = isCancelled ? '' : availabilityChip(c, callId);
+        promo += _av;
         // Admin only: the crew record is /api/admin/crew. The fallback roster
         // (/api/booked-crew) carries no id, so those names stay plain text.
         var nm = escapeHtml(callCrewDisplayName(c));
@@ -25881,7 +26083,7 @@ function renderCallDialog(bookingId, callId, d, crew, bookingVenue, editSrc){
         // position as received, kept for a stable sort.
         // An unanswered promotion files under Pending (1) for the chips and
         // the status sort, matching its badge (design D4).
-        return '<div class="call-crew-item" data-status="'+(crewIsPromoPending(c) ? 1 : crewStatusInt(c.status))+'" data-name="'+escapeHtml(callCrewSortName(c))+'" data-idx="'+_ci+'">'
+        return '<div class="call-crew-item" data-status="'+(crewIsPromoPending(c) ? 1 : crewStatusInt(c.status))+'" data-name="'+escapeHtml(callCrewSortName(c))+'" data-idx="'+_ci+'"'+(_av ? ' data-avail="1"' : '')+'>'
           + '<div style="display:flex;align-items:center;justify-content:space-between;padding:5px 0;border-bottom:1px solid var(--border)"><span style="font-size:12px;color:var(--text)">'+nm+boss+ctTag+chg+promo+'</span><span style="display:flex;align-items:center;gap:4px">'+crewBossControl(c, bookingId, callId, isCancelled)+ctCtl+crewPromoteControl(c, bookingId, callId)+crewStatusControl(c, bookingId, callId)+mob+crewRemoveControl(c, bookingId, callId)+'</span></div>'+ctEdit
           + '</div>'; }).join('')
     : '<div style="color:var(--muted);font-size:12px">No crew booked yet.</div>';
@@ -25892,8 +26094,9 @@ function renderCallDialog(bookingId, callId, d, crew, bookingVenue, editSrc){
   const _tabsKey = 'call:'+bookingId+':'+callId;
   const _pick = entityTabsPick(_tabsKey);
   window._callCrewView = { key: _tabsKey, callId: String(callId),
-                           view: _pick.crewView ? { filter: _pick.crewView.filter, order: _pick.crewView.order }
-                                                : { filter: 'all', order: 'status' } };
+                           view: _pick.crewView ? { filter: _pick.crewView.filter, order: _pick.crewView.order,
+                                                    hideAvail: !!_pick.crewView.hideAvail }
+                                                : { filter: 'all', order: 'status', hideAvail: false } };
   _respCtx = null;   // a re-render drops the loaded Responses (§4.3)
   const _notesOk = (window._cohort === 'admin' || window.isReadOnlyCohort());
   const detailsHtml =

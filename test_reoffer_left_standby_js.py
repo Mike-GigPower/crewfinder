@@ -37,6 +37,8 @@ FUNCS = H.extract(
     "crewStatusIsWithdrawn", "crewStatusBadge", "crewStatusInt",
     "crewStatusColors", "crewLeftStandbyTitle", "crewIsPromoPending",
     "goatStatusLabel", "crewStatusControl",
+    # the prompt's booked-elsewhere / unavailable warning (empty here)
+    "reofferAvailLists", "reofferAvailWarnHtml",
 ) if H.NODE else ""
 
 
