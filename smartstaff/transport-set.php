@@ -1,14 +1,24 @@
 <?php
 
 	/*
-	/* WRITE ONE CREW MEMBER'S TRANSPORT ANSWER.
+	/* WRITE ONE CREW MEMBER'S ANSWER -- do they have a vehicle for regional
+	/* events.
 	/*
-	/*   POST { "subject": 123, "mode": "car", "note": null }
-	/*   POST { "subject": 123, "mode": "other", "note": "Car to Sunshine, train in" }
-	/*   POST { "subject": 123, "mode": "pt", "source": "apply" }   ops path only
-	/*   POST { "subject": 123, "confirm": true }                   self path only
+	/*   POST { "subject": 123, "has_vehicle": true }
+	/*   POST { "subject": 123, "has_vehicle": false }
+	/*   POST { "subject": 123, "has_vehicle": true, "source": "apply" }  ops only
+	/*   POST { "subject": 123, "confirm": true }                         self only
 	/*
-	/* BRIEF-crew-transport.md §2.3.
+	/* BRIEF-crew-transport.md §2.3, as replaced by
+	/* BRIEF-crew-transport-addendum-3.md §F2.
+	/*
+	/* `has_vehicle` REPLACES `mode`. THERE IS NO `note` AND NO `mode`, on the
+	/* wire or in the table (§E4: "No note. Just Yes or No."). A v1 client
+	/* sending {"mode":"car"} gets 400 from the has_vehicle check, which is the
+	/* intended outcome -- there is no silent translation.
+	/*
+	/* has_vehicle MUST BE A JSON BOOLEAN. See the validation block below for
+	/* why that is enforced here and cannot be left to the column.
 	/*
 	/* TWO PATHS, CHOSEN BY HOW THE CALLER AUTHENTICATED -- never by anything
 	/* in the body. Same shape and the same reasoning as dietary-set.php:
@@ -26,21 +36,20 @@
 	/*         Stamps confirmed_at = now and updated_source = 'crewhub'.
 	/*         A bare { confirm: true } stamps confirmed_at = now,
 	/*         updated_source = 'crewhub', updated_at = now and updated_by =
-	/*         the crew member, and leaves MODE AND NOTE UNCHANGED -- the
+	/*         the crew member, and leaves HAS_VEHICLE UNCHANGED -- the
 	/*         "Yes, that's right" button on a 'migrated' / 'goat' / 'apply'
 	/*         answer the crew member agrees with.
 	/*
 	/*   LEADERSHIP IS REFUSED HERE. It reads transport (§0.3,
 	/*   goat_transport_can_read_others()) and it does not write it, so a
 	/*   leadership session gets 403 from this endpoint. THE GOAT also draws no
-	/*   Edit link for them (§9 test 9), but that is the courtesy; this is the
-	/*   authority.
+	/*   Edit link for them, but that is the courtesy; this is the authority.
 	/*
 	/*   The cohort is read with goat_user_cohort() -- the SESSION -- and never
 	/*   derived from an asserted id. See transport-lib.php.
 	/*
-	/* NOT 'migrated'. That source belongs to §6's one-time SQL pre-fill from
-	/* the old Own Car / PT Only crew groups and to §6b's application backfill,
+	/* NOT 'migrated'. That source belongs to §F3's one-time SQL pre-fill from
+	/* the old Own Car / PT Only crew groups and to the application backfill,
 	/* and to nothing else. Accepting it here would let a caller mint a row
 	/* that Crew Hub labels "From our records" and that nobody ever confirmed.
 	/* Same refusal, for the same reason, as office-notes-add.php's 'migrated'.
@@ -54,8 +63,6 @@
 	include(dirname(__FILE__) . '/transport-lib.php');
 
 	header('Content-Type: application/json');
-
-	$MAX_NOTE = goat_transport_max_note();
 
 	if (!isset($_SERVER['REQUEST_METHOD']) || $_SERVER['REQUEST_METHOD'] !== 'POST')
 	{
@@ -129,10 +136,9 @@
 	}
 
 	/*
-	/* Transport answers exist on CREW records only (usergroupID = 3). This
-	/* refuses an operator's or an admin's own users.id -- see
-	/* goat_transport_is_crew() for why, and for the consequence that ops
-	/* cannot record their own answer.
+	/* Answers exist on CREW records only (usergroupID = 3). This refuses an
+	/* operator's or an admin's own users.id -- see goat_transport_is_crew() for
+	/* why, and for the consequence that ops cannot record their own answer.
 	*/
 
 	if (!goat_transport_is_crew($subjectID))
@@ -151,13 +157,6 @@
 
 	/* ---- which source this write is from ---- */
 
-	/*
-	/* Resolved BEFORE the content checks, because whether a note is required
-	/* for mode 'other' depends on it: the apply form has no note box (§2.3),
-	/* so convert must be able to write 'other' with the applicant's words --
-	/* or, when they wrote nothing usable, with none at all.
-	*/
-
 	$source = ($path === 'self') ? 'crewhub' : 'goat';
 
 	if ($path === 'ops' && isset($body['source']))
@@ -173,8 +172,8 @@
 			/*
 			/* Named, and not one of the two this path may write. 'migrated'
 			/* and 'crewhub' both land here, deliberately: the first belongs to
-			/* §6 / §6b, the second is the self path's to stamp and nothing
-			/* else may claim a crew member confirmed anything.
+			/* §F3, the second is the self path's to stamp and nothing else may
+			/* claim a crew member confirmed anything.
 			*/
 
 			goat_json_error(400, 'source must be goat or apply');
@@ -184,60 +183,40 @@
 
 	/* ---- validate the content (not for a bare confirm) ---- */
 
-	$modeOut = null;
-	$noteOut = null;
+	$vehicleOut = null;
 
 	if (!$confirmOnly)
 	{
-		$modes = goat_transport_modes();
-		$mode  = isset($body['mode']) ? trim((string) $body['mode']) : '';
+		/*
+		/* A JSON BOOLEAN AND NOTHING ELSE. is_bool() on the decoded body, so
+		/* true/false pass and a missing key, "yes", "true", 1, 0, "1", "0",
+		/* null, an array and an object are all 400.
+		/*
+		/* THIS CHECK IS LOAD-BEARING AND THE DATABASE CANNOT STAND IN FOR IT.
+		/* This MariaDB is NOT IN STRICT MODE: the column is TINYINT(1) with
+		/* chk_ct_vehicle CHECK (has_vehicle IN (0,1)), and that constraint
+		/* stops 2 and -1 -- but a STRING like 'yes' is coerced to 0 with
+		/* warning 1366 BEFORE the constraint sees it, and 0 is a legal value.
+		/* So a v1-shaped or sloppy client sending "yes" would store the answer
+		/* NO for somebody who said YES, with no error anywhere.
+		/* MIGRATION-crew-transport-v2.sql section 2d demonstrates exactly that
+		/* on test. There is no CHECK that can catch it; this is the only guard.
+		/*
+		/* Loose casting is refused rather than interpreted on purpose. (bool)
+		/* would turn the string "false" into true and 0 into false, and
+		/* intval() would read "yes" as 0. For a two-valued answer that goes on
+		/* somebody's record and decides whether they are offered a regional
+		/* call, a 400 telling the client to send a real boolean is the only
+		/* safe reading of anything else.
+		*/
 
-		if ($mode === '' || !isset($modes[$mode]))
+		if (!isset($body['has_vehicle']) || !is_bool($body['has_vehicle']))
 		{
-			goat_json_error(400, 'mode must be one of car, pt, lift, other');
+			goat_json_error(400, 'has_vehicle must be true or false');
 			exit;
 		}
 
-		$note = isset($body['note']) ? trim((string) $body['note']) : '';
-
-		/*
-		/* Checked HERE rather than left to the column: outside strict mode
-		/* MariaDB would silently truncate a longer note instead of refusing
-		/* it. Same reason as dietary-set.php's length check.
-		/*
-		/* NOT cut to fit, on this path. A note the crew member or an operator
-		/* typed is theirs, and silently losing its tail is worse than telling
-		/* them it is too long. §6b's backfill DOES cut, because there is
-		/* nobody at a keyboard to tell.
-		*/
-
-		if (goat_transport_len($note) > $MAX_NOTE)
-		{
-			goat_json_error(400, 'The note is longer than ' . $MAX_NOTE . ' characters');
-			exit;
-		}
-
-		/*
-		/* A note is REQUIRED for 'other' from the office and from Crew Hub --
-		/* "Other" with no words tells an operator nothing at all. It is NOT
-		/* required from 'apply': the application form has no note box, and
-		/* convert supplies the applicant's raw text where it had any (§5.5).
-		*/
-
-		if ($note === '' && $source !== 'apply')
-		{
-			foreach (goat_transport_note_required() as $needs)
-			{
-				if ($mode === $needs)
-				{
-					goat_json_error(400, 'Please say how you get to gigs.');
-					exit;
-				}
-			}
-		}
-
-		$modeOut = $mode;
-		$noteOut = ($note === '') ? null : $note;
+		$vehicleOut = $body['has_vehicle'] ? 1 : 0;
 	}
 
 	$pdo = goat_pdo();
@@ -278,10 +257,10 @@
 		{
 			/*
 			/* Nothing to agree with. NO ROW IS not_answered, and there is no
-			/* 'not_answered' mode in the table, so an absent row is the whole
-			/* of this test -- Crew Hub only draws the button when it has an
-			/* answer to show, so reaching here means the row went away between
-			/* the page load and the press.
+			/* third has_vehicle value, so an absent row is the whole of this
+			/* test -- Crew Hub only draws the button when it has an answer to
+			/* show, so reaching here means the row went away between the page
+			/* load and the press.
 			*/
 
 			if ($existing === null)
@@ -292,12 +271,12 @@
 			}
 
 			/*
-			/* FOUR COLUMNS, and MODE AND NOTE ARE NOT AMONG THEM.
+			/* FOUR COLUMNS, and HAS_VEHICLE IS NOT AMONG THEM.
 			/*
 			/* §2.3's wording is "changes nothing else", which taken literally
 			/* means confirmed_at and updated_source alone -- but that leaves the
 			/* record footer reading "Crew Hub · <the date the OFFICE last edited
-			/* it>" (§5.2 prints {source} · {date}): a true source against a stale
+			/* it>" (§F5 prints {source} · {date}): a true source against a stale
 			/* date, which is the one combination an operator cannot interpret.
 			/* MIKE'S DECISION OF 1 DEC is that a confirm also moves the clock, so
 			/* updated_at = now and updated_by = the crew member go in too. The
@@ -309,12 +288,12 @@
 			/* cannot attribute a confirm to somebody other than the crew member
 			/* whose record it is.
 			/*
-			/* MODE AND NOTE STAY AS THEY WERE. That is the whole point of the
+			/* HAS_VEHICLE STAYS AS IT WAS. That is the whole point of the
 			/* button: the crew member is agreeing with the answer already on
-			/* file, not restating it, and Crew Hub sends no mode with a confirm.
-			/* They are absent from this UPDATE rather than written back from the
-			/* row we just read, so there is no path on which a concurrent write
-			/* could be reverted by a confirm.
+			/* file, not restating it, and Crew Hub sends no has_vehicle with a
+			/* confirm. It is absent from this UPDATE rather than written back
+			/* from the row we just read, so there is no path on which a
+			/* concurrent write could be reverted by a confirm.
 			*/
 
 			$st = $pdo->prepare(
@@ -333,8 +312,9 @@
 			/*   self  -> now. The crew member is saying it themselves.
 			/*   ops   -> whatever was there. NULL stays NULL (the office
 			/*            entered it and nobody has agreed yet); a real
-			/*            timestamp survives, so an operator correcting a typo
-			/*            does not un-confirm an answer the crew member gave.
+			/*            timestamp survives, so an operator correcting a
+			/*            mistake does not un-confirm an answer the crew member
+			/*            gave.
 			*/
 
 			if ($path === 'self')
@@ -348,20 +328,18 @@
 
 			$st = $pdo->prepare(
 				'INSERT INTO crew_transport
-				   (user_id, mode, note, confirmed_at,
+				   (user_id, has_vehicle, confirmed_at,
 				    updated_at, updated_by, updated_source)
-				 VALUES (?, ?, ?, ?, ?, ?, ?)
+				 VALUES (?, ?, ?, ?, ?, ?)
 				 ON DUPLICATE KEY UPDATE
-				   mode           = VALUES(mode),
-				   note           = VALUES(note),
+				   has_vehicle    = VALUES(has_vehicle),
 				   confirmed_at   = VALUES(confirmed_at),
 				   updated_at     = VALUES(updated_at),
 				   updated_by     = VALUES(updated_by),
 				   updated_source = VALUES(updated_source)');
 			$st->execute(array(
 				$subjectID,
-				$modeOut,
-				$noteOut,
+				$vehicleOut,
 				$confirmed,
 				$now,
 				$actorID,
@@ -373,7 +351,7 @@
 		/* Read the stored row back rather than echoing what we sent. It is
 		/* what proves the write landed, and it means the payload is built from
 		/* real column values on every path -- including the confirm, where the
-		/* mode we return is one this request never touched.
+		/* answer we return is one this request never touched.
 		*/
 
 		$st = $pdo->prepare(
@@ -397,7 +375,7 @@
 			$pdo->rollBack();
 		}
 
-		/* Never return the driver message: it can echo the submitted note. */
+		/* Never return the driver message. */
 
 		error_log('transport-set: write failed for subject ' . $subjectID . ': ' . $e->getMessage());
 		goat_json_error(500, 'Could not save the transport answer');

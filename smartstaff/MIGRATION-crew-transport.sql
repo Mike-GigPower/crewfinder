@@ -1,4 +1,27 @@
 -- MIGRATION-crew-transport.sql
+--
+-- ===========================================================================
+-- SUPERSEDED -- DO NOT RUN. 1 December 2026.
+--
+-- Replaced by MIGRATION-crew-transport-v2.sql (BRIEF-crew-transport-addendum-3
+-- .md §F1), which DROPS the table this file creates and recreates it with a
+-- single has_vehicle TINYINT(1) and no `mode` and no `note`.
+--
+-- Addendum 3 withdrew the four-mode vocabulary (car / pt / lift / other) and
+-- the note: the field is now ONE Yes/No question, "For transport to events
+-- outside the metropolitan area, do you own or have access to a vehicle you
+-- can use?".
+--
+-- KEPT FOR THE RECORD, because the reasoning below is still live:
+--   * the non-strict-mode finding of 1 Dec (section 2b) is why v2 carries
+--     chk_ct_vehicle AND why transport-set.php type-checks in PHP;
+--   * the InnoDB / utf8mb4_unicode_ci choice and the no-foreign-key note
+--     carry over unchanged.
+--
+-- The one row this file's table held on prod (EIN 5925 / users.id 9734) is
+-- dropped by v2 section 1, after v2 section 0 records it.
+-- ===========================================================================
+--
 -- Section 1 of BRIEF-crew-transport.md, as amended by
 -- BRIEF-crew-transport-addendum-1.md.
 --

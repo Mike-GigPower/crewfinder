@@ -1,12 +1,18 @@
 <?php
 
 	/*
-	/* READ ONE CREW MEMBER'S TRANSPORT ANSWER -- how they get to gigs.
+	/* READ ONE CREW MEMBER'S ANSWER -- do they have a vehicle for regional
+	/* events.
 	/*
 	/*   GET ?subject=<userID>
-	/*   ->   the one payload shape from goat_transport_payload()
+	/*   ->   the one payload shape from goat_transport_payload():
+	/*        { ok, user_id, state, has_vehicle, label, confirmed, updated_at,
+	/*          updated_source }
 	/*
-	/* BRIEF-crew-transport.md §2.2.
+	/* BRIEF-crew-transport.md §2.2, as replaced by
+	/* BRIEF-crew-transport-addendum-3.md §F2. `has_vehicle` and `label`
+	/* replace v1's `mode`, `label` and `note`; there is no note anywhere now
+	/* (§E4).
 	/*
 	/* Allowed when the subject IS the caller (Crew Hub's own page, or anybody
 	/* looking at their own record, on EITHER path), or when the caller's
@@ -20,13 +26,15 @@
 	/* is only ever read from the session and never from the service-key path's
 	/* asserted id.
 	/*
-	/* NO VIEWING LOG. There is no reveal to record: the car icon prints on
-	/* every Crew Finder result by design.
+	/* NO VIEWING LOG. There is no reveal to record: the 🚗 icon prints on every
+	/* Crew Finder result by design.
 	/*
 	/* NO ROW IS NOT AN ERROR. A crew member who has not answered yet gets
 	/* HTTP 200 and state 'not_answered' -- Crew Hub draws the empty form from
-	/* it and THE GOAT prints "Not recorded". A 404 here would have both
-	/* surfaces showing an error for the commonest case on the day this ships.
+	/* it and THE GOAT prints "Not answered". A 404 here would have both
+	/* surfaces showing an error for the commonest case on the day this ships,
+	/* and after the v2 DROP that is EVERY crew member until the §F3 backfills
+	/* run.
 	/*
 	/* PHP 5.6. JSON on every path.
 	*/
@@ -83,9 +91,9 @@
 	}
 
 	/*
-	/* Transport answers exist on CREW records only (usergroupID = 3). Checked
-	/* on the read as well as the write, so a stale id that never should have
-	/* had an answer gets the same reply from every endpoint.
+	/* Answers exist on CREW records only (usergroupID = 3). Checked on the read
+	/* as well as the write, so a stale id that never should have had an answer
+	/* gets the same reply from every endpoint.
 	*/
 
 	if (!goat_transport_is_crew($subjectID))
