@@ -10704,13 +10704,16 @@ def _finder_assess(ss, data):
     this, so a plan can never disagree with the search it was built on."""
     required_groups = data.get("required_groups", [])
     min_rating      = int(data.get("min_rating", 3))
-    exclude_pt      = bool(data.get("exclude_pt", False))  # drop public-transport-only crew
-    # Own car only (BRIEF-crew-transport §5.3). Reads the SAME field exclude_pt
-    # now reads -- what crew told us, not the retiring "Own Car" crew group -- so
-    # the two ticks can never disagree about the same person. Crew who have NOT
-    # answered are left out by this one and kept by the other, which is the
-    # asymmetry the filter panel's muted line spells out.
-    require_car     = bool(data.get("require_car", False))
+    # "Has a vehicle" (addendum 3 §E3, §F5). ONE TICK, where v1 had two: the
+    # "Exclude public-transport-only crew" tick and its exclude_pt gate are GONE,
+    # because there is no public-transport answer left to exclude on -- No now
+    # means "no vehicle", whatever the reason.
+    #
+    # KEEPS has_vehicle IS True ONLY. False (said no) and absent (never
+    # answered) are both left out, and the two get DIFFERENT reasons below so an
+    # operator can tell them apart. The filter panel's muted line says so in the
+    # words §F5 fixes: "Crew who haven't answered are left out."
+    require_vehicle = bool(data.get("require_vehicle", False))
     radius_km       = data.get("radius_km")     # None => geo filter off (back-compat)
     origin          = data.get("origin")        # {"mode":"venue"} or {"mode":"postcode","postcode":"3000"}
     only_ids        = data.get("only_crew_ids")
@@ -10850,9 +10853,9 @@ def _finder_assess(ss, data):
     # to provide in the first place.
     licences_hidden = 0
 
-    # How crew get to gigs, for the two transport ticks and the car icon
-    # (BRIEF-crew-transport §5.3). ONE CALL FOR THE WHOLE SEARCH, before the
-    # loop: transport-flags.php takes every candidate's id at once, and a
+    # Who has a vehicle for regional events, for the "Has a vehicle" tick and
+    # the 🚗 icon (§F5). ONE CALL FOR THE WHOLE SEARCH, before the loop:
+    # transport-flags.php takes every candidate's id at once, and a
     # per-candidate read would be one HTTP request per crew member on the
     # hottest path in the application.
     #
@@ -10865,16 +10868,17 @@ def _finder_assess(ss, data):
     # every search by design (D4), so there is no cheaper path to take.
     transport, terr = ss_transport_flags(ss, [c.get("id") for c in all_crew])
     if terr:
-        if exclude_pt or require_car:
+        if require_vehicle:
             # A FILTER THAT CANNOT RUN MUST NOT LOOK LIKE IT RAN. Carrying on
-            # here would return every PT-only crew member as if they had been
-            # checked, or -- for Own car only, which excludes the unanswered --
-            # an empty list that reads as "nobody has a car". Same principle as
-            # the licence filter refusing to run on absent data above.
-            return None, ("Couldn't check transport, so the Own car / "
-                          "public-transport filter can't run. Try again or "
+            # here would give an EMPTY LIST -- the tick keeps has_vehicle is
+            # True only, and a failed read leaves every candidate absent -- which
+            # reads as "nobody has a vehicle" rather than "I could not check".
+            # Same principle as the licence filter refusing to run on absent
+            # data above.
+            return None, ("Couldn't check who has a vehicle, so the "
+                          "Has a vehicle filter can't run. Try again or "
                           "untick it.", 400)
-        # No tick is on, so nothing is being filtered and nothing is being
+        # The tick is off, so nothing is being filtered and nothing is being
         # misreported -- the search runs and the icons are simply absent.
         print(f"[transport] flags failed: {terr}")
         transport = {}
@@ -10920,7 +10924,10 @@ def _finder_assess(ss, data):
         # Set BEFORE the gates so it rides into `entry` (and into `skipped` /
         # `location_unknown`) via **crew, which is what puts the car icon on the
         # name in both renderers without a second payload key.
-        crew["transport_mode"] = (transport.get(str(crew.get("id"))) or {}).get("mode")
+        # ABSENT STAYS ABSENT. .get("has_vehicle") on a missing id gives None,
+        # which is "not answered" and NOT False -- the icon, the gate and the
+        # two exclusion reasons below all turn on that difference.
+        crew["has_vehicle"] = (transport.get(str(crew.get("id"))) or {}).get("has_vehicle")
 
         reasons = []
         if rating < min_rating:
@@ -10938,26 +10945,24 @@ def _finder_assess(ss, data):
         for code, sat in licence_reqs:
             if not (held & sat):
                 reasons.append("No %s on file" % _licence_name(code))
-        # How they get to gigs. Crew who rely on public transport are excluded on
-        # request, so they are not offered venues and times they cannot
-        # reasonably reach; Own car only keeps nobody else.
+        # Whether they have a vehicle for regional events (§F5). For events
+        # outside the metropolitan area where we do not run a bus -- so the tick
+        # is about reaching the venue at all, not about convenience.
         #
-        # READ FROM THE TRANSPORT ANSWER, not from the crew groups any more
-        # (§5.3). The old test was `"pt only" in groups_lower`, and the PT Only
-        # group had TWO people in it -- the application backfill (addendum B2)
-        # brings that to about 86, which is what makes this tick mean something
-        # for the first time. The groups themselves are retired in §8.
+        # READ FROM THE ANSWER, not from the crew groups any more. The old test
+        # was `"pt only" in groups_lower`; the groups themselves are retired in
+        # §F8 step 4, after the §F3 backfills put ~482 group rows and ~212
+        # application rows into crew_transport.
         #
-        # NO ANSWER IS NOT "HAS A CAR". mode is None for anybody who has not
-        # answered, so Own car only leaves them out and says why; Exclude
-        # public-transport-only keeps them, because not knowing is not a reason
-        # to stop offering somebody work.
-        mode = crew.get("transport_mode")
-        if exclude_pt and mode == "pt":
-            reasons.append("Public transport only (excluded)")
-        if require_car and mode != "car":
-            reasons.append("No own car recorded" if mode is None
-                           else "Not own car (%s)" % TRANSPORT_LABELS.get(mode, mode))
+        # TWO REASONS, NOT ONE, and the difference is the point: False is
+        # somebody who told us they have no vehicle, None is somebody nobody has
+        # asked. An operator seeing "Vehicle not answered" knows to ask; one
+        # seeing "No vehicle" knows the answer. Collapsing them would turn 2,000
+        # unasked crew into 2,000 refusals.
+        has_vehicle = crew.get("has_vehicle")
+        if require_vehicle and has_vehicle is not True:
+            reasons.append("No vehicle" if has_vehicle is False
+                           else "Vehicle not answered")
 
         # Rating/group gate: applied for a normal search; bypassed for a spot-check.
         if spot_ids is None and reasons:
@@ -12419,8 +12424,7 @@ def _plan_filters(data, required_licences):
         "min_rating":   int(data.get("min_rating", 3)),
         "groups":       sorted(data.get("required_groups") or []),
         "licences_all": sorted(required_licences),
-        "exclude_pt":   bool(data.get("exclude_pt", False)),
-        "require_car":  bool(data.get("require_car", False)),
+        "require_vehicle": bool(data.get("require_vehicle", False)),
         "radius_km":    data.get("radius_km") or None,
         "origin":       data.get("origin") if data.get("radius_km") else None,
     }
@@ -12454,10 +12458,8 @@ def _plan_read_back_head(is_boss_call, objective, new_pct, probation_h, licence_
     fl = ["min rating %d" % filters["min_rating"],
           ", ".join(filters["groups"]) if filters["groups"] else "any group",
           dist]
-    if filters["exclude_pt"]:
-        fl.append("no PT-only")
-    if filters["require_car"]:
-        fl.append("own car only")
+    if filters["require_vehicle"]:
+        fl.append("has a vehicle")
     rb.append("Filters: " + " · ".join(fl) + ".")
     return rb
 
@@ -17613,7 +17615,7 @@ def _goat_plan_read_back(ss, ti, booking_id, call_ids, not_planned, answers=None
     data = {"min_rating":        int(ti.get("min_rating") or 1),
             "required_groups":   sorted(ti.get("required_groups") or []),
             "required_licences": sorted(str(c).strip().upper() for c in (ti.get("licences_all") or []) if c),
-            "exclude_pt": False, "require_car": False, "radius_km": None}
+            "require_vehicle": False, "radius_km": None}
     P, err = _plan_parse_spec(ss, dict(data), spec)
     if err:
         return None, err[0]
@@ -17864,15 +17866,14 @@ def _goat_plan_staffing(ss, ti, read_back_id=None, last_user=None, answers=None,
     if ti.get("objective") == "mix":
         plan_spec["new_pct"] = ti.get("new_pct")
 
-    # D21 defaults: the Finder slider's min rating, no groups, no distance, PT
-    # not excluded. Anything the operator named overlays them.
+    # D21 defaults: the Finder slider's min rating, no groups, no distance, the
+    # vehicle tick off. Anything the operator named overlays them.
     body = {
         "calls":             body_calls,
         "min_rating":        int(ti.get("min_rating") or 1),
         "required_groups":   list(ti.get("required_groups") or []),
         "required_licences": [str(c).strip().upper() for c in (ti.get("licences_all") or []) if c],
-        "exclude_pt":        False,
-        "require_car":       False,
+        "require_vehicle":   False,
         "radius_km":         None,
         "plan":              plan_spec,
     }
@@ -27618,26 +27619,44 @@ def _dietary_legacy_warning(result):
 # NEVER SENT TO THE CLAUDE API. Nothing in Ask the GOAT reads these routes or
 # the PHP behind them; keep it that way.
 
-# THE VOCABULARY, codes -> labels, IN DISPLAY ORDER (§0.2 as amended by
-# addendum B1, which added this Python copy — the brief's §0.2 listed four and
-# §5.3's Python indexed a fifth that was not on the list).
+# THE QUESTION AND THE TWO LABELS (addendum 3 §F2). The four-code vocabulary
+# (car / pt / lift / other) and the note are GONE: the field is ONE Yes/No
+# question about regional events with no bus, and nothing else.
 #
-# FIVE COPIES IN ALL:
-#   1. smartstaff/transport-lib.php  goat_transport_modes()   (authoritative)
-#   2. HERE                          TRANSPORT_LABELS
-#   3. templates/index.html          TRANSPORT_LABELS
+# FOUR COPIES IN ALL:
+#   1. smartstaff/transport-lib.php  goat_transport_question()
+#                                    goat_transport_labels()   (authoritative)
+#   2. HERE                          TRANSPORT_QUESTION / TRANSPORT_LABELS
+#   3. templates/index.html          TRANSPORT_QUESTION / TRANSPORT_LABELS
 #   4. Crew Hub                      lib/transport.ts
-#   5. the Apply form                TRANSPORT_OPTIONS (its own longer wording)
+#   5. the Apply form                the fieldset legend (§F4) — THE SAME
+#                                    SENTENCE this time, where v1's option
+#                                    wording deliberately differed
 #
-# ADDING A CODE IS A CHANGE TO ALL FIVE AT ONCE, plus the ENUM and the
-# chk_ct_mode CHECK in MIGRATION-crew-transport.sql, which would refuse the new
-# value until both are altered.
-TRANSPORT_LABELS = {
-    "car":   "Own car",
-    "pt":    "Public transport",
-    "lift":  "Lift from someone",
-    "other": "Other",
-}
+# CHANGING THE WORDING IS A CHANGE TO ALL OF THEM AT ONCE. Unlike v1 there is
+# no ENUM to alter as well — the column is a TINYINT and these labels are
+# presentation only — so THE DATABASE NO LONGER STOPS A SURFACE THAT HAS
+# DRIFTED. Copied here verbatim from transport-lib.php; keep it that way.
+TRANSPORT_QUESTION = ("For transport to events outside the metropolitan area, "
+                      "do you own or have access to a vehicle you can use?")
+
+# Keyed on the BOOLEAN the API carries, not on a code. TRANSPORT_LABELS[None]
+# does not exist on purpose: "not answered" is the absence of an answer, so
+# callers reach for _transport_label() below rather than indexing this.
+TRANSPORT_LABELS = {True: "Yes", False: "No"}
+
+
+def _transport_label(has_vehicle):
+    """"Yes" / "No", or None for not answered.
+
+    STRICTLY is True / is False, never truthiness: the whole point of §F2's
+    JSON boolean is that "0", 0, "" and None are not answers, and a label of
+    "No" against any of them would read as something the crew member said."""
+    if has_vehicle is True:
+        return TRANSPORT_LABELS[True]
+    if has_vehicle is False:
+        return TRANSPORT_LABELS[False]
+    return None
 
 
 def _transport_elevation_block():
@@ -27685,11 +27704,12 @@ def ss_transport_get(ss, subject_id, detail_out=None):
     """One crew member's transport answer via transport-get.php. Returns
     (dict, error, status).
 
-    dict is {ok, user_id, state, mode, label, note, confirmed, updated_at,
-    updated_source}. NO ROW IS NOT AN ERROR: it comes back 200 with state
-    "not_answered" and everything else null/false, which is what the crew
-    record's "Not recorded" line and the convert guard's "nothing on file" test
-    both read.
+    dict is {ok, user_id, state, has_vehicle, label, confirmed, updated_at,
+    updated_source} (§F2). `has_vehicle` is a JSON BOOLEAN or null, and there
+    is NO `mode` and NO `note` any more. NO ROW IS NOT AN ERROR: it comes back
+    200 with state "not_answered" and everything else null/false, which is what
+    the crew record's "Not answered" line and the convert guard's "nothing on
+    file" test both read.
 
     `detail_out`, when a dict, receives the raw exception text as "detail" and
     an "unreachable" flag read from the exception CLASS, exactly as
@@ -27706,13 +27726,22 @@ def ss_transport_get(ss, subject_id, detail_out=None):
 def ss_transport_set(ss, payload, with_status=False, detail_out=None):
     """Write one crew member's transport answer via transport-set.php on the
     operator's session (the PHP's OPS path). Returns (dict, error); error is
-    PHP's message for a validation refusal ("Please say how you get to gigs."),
-    so it can be shown as written. with_status=True adds PHP's HTTP status as a
-    third value, so a caller can tell a 400 refusal from a 5xx.
+    PHP's message for a validation refusal ("has_vehicle must be true or
+    false"), so it can be shown as written. with_status=True adds PHP's HTTP
+    status as a third value, so a caller can tell a 400 refusal from a 5xx.
 
-    payload: {subject, mode, note} and, from convert only, source "apply".
-    NOTHING ELSE MAY NAME A SOURCE: 'goat' is what the PHP stamps when the body
-    is silent, and 'crewhub' and 'migrated' are both refused there."""
+    payload: {subject, has_vehicle} and, from convert only, source "apply".
+    NO NOTE AND NO MODE (§E4, §F2).
+
+    `has_vehicle` MUST BE A REAL PYTHON bool, so json= serialises it as the JSON
+    literal true/false. transport-set.php runs is_bool() on the decoded body and
+    answers 400 for a string, a number, null or a missing key — deliberately,
+    because that MariaDB is not in strict mode and would coerce "yes" to 0,
+    recording No for somebody who said Yes. Do not "helpfully" send 1/0 or
+    "true" from any caller.
+
+    NOTHING BUT CONVERT MAY NAME A SOURCE: 'goat' is what the PHP stamps when
+    the body is silent, and 'crewhub' and 'migrated' are both refused there."""
     url = f"{BASE_URL}/ajax/crew/transport-set.php"
     try:
         resp = ss.post(url, json=payload, timeout=30)
@@ -27724,13 +27753,19 @@ def ss_transport_set(ss, payload, with_status=False, detail_out=None):
 
 
 def ss_transport_flags(ss, user_ids):
-    """{user_id: {mode, confirmed}} for many crew via transport-flags.php. Ids
-    with no row are ABSENT (= not answered). Returns (dict, error).
+    """{user_id: {has_vehicle, confirmed}} for many crew via
+    transport-flags.php. Ids with no row are ABSENT (= not answered). Returns
+    (dict, error).
+
+    ABSENT IS NOT False. `has_vehicle` is a JSON boolean where there is a row,
+    and the id is simply missing where there is not — which is what lets the
+    Finder say "No vehicle" and "Vehicle not answered" as two different things
+    (§F5). A caller that reads a missing id as False would tell an operator
+    somebody answered No when nobody has ever asked them.
 
     THE HOTTEST CALL IN THE FEATURE: _finder_assess() makes it ONCE PER SEARCH
     with one id per candidate, and the staffing planner calls that. The payload
-    carries `mode` and `confirmed` and nothing else — no note, which Crew Finder
-    never prints.
+    carries `has_vehicle` and `confirmed` and nothing else.
 
     No chunking here, unlike ss_office_notes_bulk: transport-flags.php chunks
     its own IN (...) by 500 and caps the request at 3,000 ids, and the whole
@@ -27760,7 +27795,8 @@ def ss_transport_flags(ss, user_ids):
 @app.route("/api/admin/crew/<crew_id>/transport", methods=["GET"])
 @require_cohort(*READ_ALL_COHORTS)
 def api_admin_crew_transport(crew_id):
-    """One crew member's transport answer for the Details tab's Transport row.
+    """One crew member's answer for the Details tab's "Vehicle for regional
+    events" row.
 
     LEADERSHIP READS THIS (§0.3). They get the row and no Edit link; the POST
     below, and transport-set.php behind it, are what actually refuse them."""
@@ -27778,13 +27814,21 @@ def api_admin_crew_transport(crew_id):
 @app.route("/api/admin/crew/<crew_id>/transport", methods=["POST"])
 @require_cohort("admin", "operations")
 def api_admin_crew_transport_set(crew_id):
-    """Save one crew member's transport answer from the Details tab.
+    """Save one crew member's answer from the Details tab.
 
-    THE BODY SUPPLIES ONLY `mode` AND `note`. The subject is the URL's crew id,
-    and NO SOURCE IS SENT — transport-set.php stamps 'goat' for a session write,
-    so a client cannot pass this off as the crew member's own answer from Crew
-    Hub however it shapes the request. (Convert is the one caller that names a
-    source, and it goes through _push_candidate_transport, not this route.)"""
+    THE BODY SUPPLIES ONLY `has_vehicle`, and it must be a JSON boolean. The
+    subject is the URL's crew id, and NO SOURCE IS SENT — transport-set.php
+    stamps 'goat' for a session write, so a client cannot pass this off as the
+    crew member's own answer from Crew Hub however it shapes the request.
+    (Convert is the one caller that names a source, and it goes through
+    _push_candidate_transport, not this route.)
+
+    THE TYPE IS CHECKED HERE AS WELL AS IN PHP, and not to save a round trip:
+    `body.get("has_vehicle")` is whatever JSON the client sent, and passing a
+    string "true" or a 1 straight through would hand transport-set.php a value
+    its is_bool() refuses — a 400 the operator would read as breakage rather
+    than as this client being wrong. isinstance(bool) here keeps the shape
+    honest at the boundary; PHP stays the authority."""
     blocked = _transport_elevation_block()
     if blocked:
         return blocked
@@ -27794,15 +27838,14 @@ def api_admin_crew_transport_set(crew_id):
     if not ss:
         return jsonify({"error": "Not logged in"}), 401
     body = request.get_json(silent=True) or {}
-    payload = {
-        "subject": int(crew_id),
-        "mode":    body.get("mode"),
-        "note":    body.get("note") or "",
-    }
+    has_vehicle = body.get("has_vehicle")
+    if not isinstance(has_vehicle, bool):
+        return jsonify({"error": "has_vehicle must be true or false"}), 400
+    payload = {"subject": int(crew_id), "has_vehicle": has_vehicle}
     data, err, status = ss_transport_set(ss, payload, with_status=True)
     if err:
-        # A PHP refusal is the operator's to fix (no note on "Other", a note
-        # over 255, not a crew record): its own 4xx and message, not a 502 that
+        # A PHP refusal is the operator's to fix (not a crew record, a body the
+        # is_bool() check turned down): its own 4xx and message, not a 502 that
         # reads as breakage. Same rule as the dietary and office-notes writes.
         return jsonify({"error": err}), (status if 400 <= status < 500 else 502)
     return jsonify(data)
@@ -27830,60 +27873,58 @@ def api_admin_transport_flags():
 
 
 # ── Convert: carry the Apply form's transport answer onto the crew record ────
-# §5.5. The mapping from the application's stored TEXT to one of the four codes
-# lives here and nowhere else — the PHP never sees application text.
+# §F3 / §F5. The mapping from the application's stored TEXT to the boolean lives
+# here and nowhere else — the PHP never sees application text.
 #
-# Real values on prod on 1 Dec: "Car" 665, "Public transport" 399, "Public
-# Transport" 84, "Other" 29, blank/null 13, and about twenty free-text answers
-# from the old Google Form import, one or two each. The case split is why the
-# comparison is lower-cased, and the free text is why "anything else" keeps the
-# applicant's own words as the note instead of guessing a mode from them.
+# TWO GENERATIONS OF STORED VALUES, and this has to read both. §F4 changes the
+# Apply form to store "Yes" / "No", but the old rows keep the v1 wording. Real
+# values on prod on 1 Dec: "Car" 665, "Public transport" 399, "Public Transport"
+# 84, "Other" 29, blank/null 13, and about twenty free-text answers from the old
+# Google Form import, one or two each. The case split is why the comparison is
+# lower-cased.
 
-def _transport_mode_from_application(raw):
-    """(mode, note) for an application's stored transport text, or (None, None)
-    when there is nothing to carry.
+def _has_vehicle_from_application(raw):
+    """True / False for an application's stored transport text, or None when
+    there is nothing to carry.
 
-    The §5.5 table, in order:
-        empty / null            -> (None, None)        nothing to push
-        "car"                   -> ("car",  None)
-        "public transport"      -> ("pt",   None)
-        starts with "lift"      -> ("lift", None)
-        "other"                 -> ("other", None)
-        ANYTHING ELSE           -> ("other", the raw text, cut to 255)
+    The §F3 table, in order, on lower(trim(value)):
+        empty / null                        -> None    push nothing
+        "car" or "yes"                      -> True
+        "public transport", "no", "lift…"   -> False
+        "other" / anything else             -> None    push nothing
 
-    Compared trimmed and case-insensitively, because the apply form has sent
-    both "Public transport" and "Public Transport".
+    "car" and "yes" are both True because the column holds both generations:
+    "Car" from the v1 form and "Yes" from §F4's.
 
-    NO GUESSING A MODE FROM FREE TEXT. "Car will PT if feasible…" stays Other
-    WITH THE WORDS — an operator reading the record learns what they actually
-    said, where a guessed 'car' would silently promote them into "Own car only"
-    searches. The note is cut to 255 rather than refused because there is nobody
-    at a keyboard to tell; transport-set.php refuses a long note on the paths
-    where there is.
+    FREE TEXT PUSHES NOTHING, and that is the change of judgement from v1. v1
+    stored free text as mode 'other' WITH the applicant's words in the note, so
+    an operator reading the record saw what they actually said. There is no note
+    to put them in any more (§E4), so the only choices left are to guess a
+    boolean from prose or to leave the answer absent. "Car will PT if feasible…"
+    guessed as True would put somebody on a regional call on the strength of a
+    sentence that does not promise a vehicle, and guessed as False would hide
+    somebody who has one. ABSENT IS THE HONEST ANSWER: the crew member is then
+    asked on Crew Hub, where the question is unambiguous, and the Finder says
+    "Vehicle not answered" rather than something nobody told us.
 
-    'lift' is matched on a PREFIX because the form's own wording is the long
-    "Lift from someone (friend, partner, parent)" (§0.2) — the four options are
-    not stored as the four codes' labels."""
-    s = str(raw or "").strip()
-    if not s:
-        return None, None
-    low = s.lower()
-    if low == "car":
-        return "car", None
-    if low == "public transport":
-        return "pt", None
-    if low.startswith("lift"):
-        return "lift", None
-    if low == "other":
-        return "other", None
-    return "other", s[:255]
+    'lift' is matched on a PREFIX because the v1 form's own wording was the long
+    "Lift from someone (friend, partner, parent)" — those rows are not stored as
+    a bare "lift"."""
+    low = str(raw or "").strip().lower()
+    if not low:
+        return None
+    if low == "car" or low == "yes":
+        return True
+    if low == "public transport" or low == "no" or low.startswith("lift"):
+        return False
+    return None
 
 
 def _push_candidate_transport(ss, crew_id, raw, guard_existing=False, existing=None):
-    """Convert and Finish setup: carry the candidate's application-form
-    transport answer onto the crew record (§5.5). NEVER RAISES and never fails
-    the conversion — it runs after the SmartStaff crew write, and nothing after
-    that write may fail the request.
+    """Convert and Finish setup: carry the candidate's application-form answer
+    onto the crew record (§F5). NEVER RAISES and never fails the conversion — it
+    runs after the SmartStaff crew write, and nothing after that write may fail
+    the request.
 
     SAME CONTRACT as _push_candidate_dietary:
         None                              nothing to push (blank answer)
@@ -27906,11 +27947,12 @@ def _push_candidate_transport(ss, crew_id, raw, guard_existing=False, existing=N
     PRECEDENCE, which is the whole point of the guard on the update path: a
     returning crew member may already have answered in Crew Hub, and their
     answer wins over what they wrote on an application. That is the same order
-    addendum B2 gives the two backfills (Crew Hub > group pre-fill >
-    application)."""
+    §F3 gives the two backfills (Crew Hub > group pre-fill > application)."""
     try:
-        mode, note = _transport_mode_from_application(raw)
-        if not mode:
+        has_vehicle = _has_vehicle_from_application(raw)
+        # `is None`, NOT falsiness: False is a real answer ("No vehicle"), and
+        # `if not has_vehicle` would silently drop every No.
+        if has_vehicle is None:
             return None
 
         if guard_existing:
@@ -27927,10 +27969,9 @@ def _push_candidate_transport(ss, crew_id, raw, guard_existing=False, existing=N
                 return {"ok": True, "skipped": True}
 
         payload = {
-            "subject": int(crew_id),
-            "mode":    mode,
-            "note":    note,
-            "source":  "apply",
+            "subject":     int(crew_id),
+            "has_vehicle": has_vehicle,   # a real bool -> JSON true/false
+            "source":      "apply",
         }
         det = {}
         _data, err = ss_transport_set(ss, payload, detail_out=det)
@@ -27940,7 +27981,7 @@ def _push_candidate_transport(ss, crew_id, raw, guard_existing=False, existing=N
         return {"ok": True, "skipped": False}
     except Exception as e:
         print(f"[recruitment] convert transport push crashed: {e}")
-        return {"ok": False, "error": "How they get to gigs wasn't saved from "
+        return {"ok": False, "error": "Their vehicle answer wasn't saved from "
                                       "the application.", "detail": str(e)[:500]}
 
 
