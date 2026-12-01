@@ -1,6 +1,6 @@
 {
-  "version": "5.131.0",
-  "release_date": "2026-11-30",
-  "dmg_url": "https://github.com/Mike-GigPower/crewfinder/releases/download/v5.131.0/TheGOAT.dmg",
-  "release_notes": "Booked Crew now shows a grey Booked elsewhere or Unavailable tag on crew who are confirmed on an overlapping call or have marked themselves unavailable, with a filter to hide them and a warning when you re-offer."
+  "version": "5.132.0",
+  "release_date": "2026-12-01",
+  "dmg_url": "https://github.com/Mike-GigPower/crewfinder/releases/download/v5.132.0/TheGOAT.dmg",
+  "release_notes": "Crew records now have Office notes: a dated thread of notes only admin and operations can see, replacing the single Notes box, with the latest note in the crew record header and on Crew Finder hover cards."
 }
