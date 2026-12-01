@@ -1,6 +1,6 @@
 {
-  "version": "5.132.0",
-  "release_date": "2026-12-01",
-  "dmg_url": "https://github.com/Mike-GigPower/crewfinder/releases/download/v5.132.0/TheGOAT.dmg",
-  "release_notes": "Crew records now have Office notes: a dated thread of notes only admin and operations can see, replacing the single Notes box, with the latest note in the crew record header and on Crew Finder hover cards."
+  "version": "5.133.0",
+  "release_date": "2026-12-02",
+  "dmg_url": "https://github.com/Mike-GigPower/crewfinder/releases/download/v5.133.0/TheGOAT.dmg",
+  "release_notes": "Crew records and Crew Finder now show who has a vehicle for regional events: a Vehicle for regional events row on the crew record, and one Has a vehicle tick in Crew Finder that replaces the old Own car and public-transport ticks."
 }
