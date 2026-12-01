@@ -9708,6 +9708,22 @@ def _recruit_convert_update(ss, cand_id, feed_row, detail, first, last, body):
         print(f"[recruitment] convert-update office notes push crashed: {e}")
         office_notes_result = {"ok": False, "error": "Office notes push crashed."}
 
+    # 7d. How they get to gigs, from the application form
+    #     (BRIEF-crew-transport §5.5). Best-effort and never raising, like the
+    #     pushes above.
+    #
+    #     GUARDED HERE, unlike dietary immediately above, and that is a real
+    #     difference and not an oversight. The update path deliberately refreshes
+    #     a returning crew member's record from the NEW application -- but
+    #     transport is a field they can set THEMSELVES in Crew Hub, and may well
+    #     have set since they last worked here. Their own answer wins over what
+    #     they wrote on a form (addendum B2's precedence: Crew Hub > group
+    #     pre-fill > application). Dietary has no self-service surface that
+    #     predates the conversion in the same way.
+    transport_result = _push_candidate_transport(
+        ss, target_id, detail.get("transport") or feed_row.get("transport"),
+        guard_existing=True)
+
     # 8. Contract — REPLACE the stored one (D5).
     try:
         contract_result = _push_candidate_contract(ss, target_id, detail.get("contract"),
@@ -9771,6 +9787,7 @@ def _recruit_convert_update(ss, cand_id, feed_row, detail, first, last, body):
         "visa":     visa_result,
         "dietary":  dietary_result,
         "office_notes": office_notes_result,
+        "transport": transport_result,
         "photo":    photo_result,
         "welcome":  welcome_result,
         "portal":   portal_result,
@@ -10106,6 +10123,21 @@ def api_recruitment_finish_setup(cand_id):
     except Exception as e:
         print(f"[recruitment] finish-setup office notes push crashed: {e}")
         office_notes_result = {"ok": False, "error": "Office notes push crashed."}
+    try:
+        # Guarded, for the same reason dietary above is: transport-set.php WRITES
+        # with no server-side skip, so an unguarded retry would stamp the
+        # application answer over whatever the crew member has since set in Crew
+        # Hub or an operator has set on the record.
+        #
+        # NOT handed step 3's read: that read is dietary-get.php, a different
+        # record. _push_candidate_transport does its own transport-get.php read,
+        # one extra request on a route the operator has deliberately pressed.
+        transport_result = _push_candidate_transport(
+            ss, uid, detail.get("transport") or feed_row.get("transport"),
+            guard_existing=True)
+    except Exception as e:
+        print(f"[recruitment] finish-setup transport push crashed: {e}")
+        transport_result = {"ok": False, "error": "Transport push crashed."}
 
     # 5. Audit — outcomes and counts ONLY. No licence types, no venue names, no
     #    dietary content: the row says what happened, never what was in it.
@@ -10116,7 +10148,8 @@ def api_recruitment_finish_setup(cand_id):
                   "inductions": _finish_setup_counts(induction_results),
                   "contract":   _finish_setup_outcome(contract_result),
                   "dietary":    _finish_setup_outcome(dietary_result),
-                  "office_notes": _finish_setup_outcome(office_notes_result)})
+                  "office_notes": _finish_setup_outcome(office_notes_result),
+                  "transport":  _finish_setup_outcome(transport_result)})
 
     return jsonify({
         "ok":         True,
@@ -10127,6 +10160,7 @@ def api_recruitment_finish_setup(cand_id):
         "contract":   contract_result,
         "dietary":    dietary_result,
         "office_notes": office_notes_result,
+        "transport":  transport_result,
     })
 
 
@@ -10365,6 +10399,17 @@ def api_recruitment_convert(cand_id):
         print(f"[recruitment] convert office notes push crashed: {e}")
         office_notes_result = {"ok": False, "error": "Office notes push crashed."}
 
+    # 11d. How they get to gigs, from the application form
+    #      (BRIEF-crew-transport §5.5): stored with source "apply", and for
+    #      anything the form did not offer as one of its four options, the
+    #      applicant's own words as the note. Best-effort -- a failure is a step
+    #      result in the response, never a failed conversion, and it is retried
+    #      with Finish setup.
+    #      NO GUARD HERE: this is a brand-new crew record, so there is nothing on
+    #      file to protect and no reason to spend a read. Finish setup guards.
+    transport_result = _push_candidate_transport(
+        ss, uid, detail.get("transport") or feed_row.get("transport"))
+
     # 12. The welcome email: the crew member's EIN (their Crew Hub username) and
     #     the temp password we just set, sent to the address on their application.
     #     LAST on purpose — every SmartStaff write is done by now, so the email
@@ -10415,6 +10460,7 @@ def api_recruitment_convert(cand_id):
         "visa":     visa_result,
         "dietary":  dietary_result,
         "office_notes": office_notes_result,
+        "transport": transport_result,
         "welcome":  welcome_result,
         "portal":   portal_result,
     })
@@ -10659,6 +10705,12 @@ def _finder_assess(ss, data):
     required_groups = data.get("required_groups", [])
     min_rating      = int(data.get("min_rating", 3))
     exclude_pt      = bool(data.get("exclude_pt", False))  # drop public-transport-only crew
+    # Own car only (BRIEF-crew-transport §5.3). Reads the SAME field exclude_pt
+    # now reads -- what crew told us, not the retiring "Own Car" crew group -- so
+    # the two ticks can never disagree about the same person. Crew who have NOT
+    # answered are left out by this one and kept by the other, which is the
+    # asymmetry the filter panel's muted line spells out.
+    require_car     = bool(data.get("require_car", False))
     radius_km       = data.get("radius_km")     # None => geo filter off (back-compat)
     origin          = data.get("origin")        # {"mode":"venue"} or {"mode":"postcode","postcode":"3000"}
     only_ids        = data.get("only_crew_ids")
@@ -10798,6 +10850,35 @@ def _finder_assess(ss, data):
     # to provide in the first place.
     licences_hidden = 0
 
+    # How crew get to gigs, for the two transport ticks and the car icon
+    # (BRIEF-crew-transport §5.3). ONE CALL FOR THE WHOLE SEARCH, before the
+    # loop: transport-flags.php takes every candidate's id at once, and a
+    # per-candidate read would be one HTTP request per crew member on the
+    # hottest path in the application.
+    #
+    # THE ID IS crew["id"], THE userID -- not manage_id. fetch_crew_bulk() sets
+    # "id": str(c["id"]) from list-crew-bulk.php's users.id and copies the same
+    # value into "manage_id"; they are equal today, but crew_transport.user_id is
+    # users.id by definition and the flags map is keyed on it.
+    #
+    # Read UNCONDITIONALLY, not only when a tick is on: the car icon prints on
+    # every search by design (D4), so there is no cheaper path to take.
+    transport, terr = ss_transport_flags(ss, [c.get("id") for c in all_crew])
+    if terr:
+        if exclude_pt or require_car:
+            # A FILTER THAT CANNOT RUN MUST NOT LOOK LIKE IT RAN. Carrying on
+            # here would return every PT-only crew member as if they had been
+            # checked, or -- for Own car only, which excludes the unanswered --
+            # an empty list that reads as "nobody has a car". Same principle as
+            # the licence filter refusing to run on absent data above.
+            return None, ("Couldn't check transport, so the Own car / "
+                          "public-transport filter can't run. Try again or "
+                          "untick it.", 400)
+        # No tick is on, so nothing is being filtered and nothing is being
+        # misreported -- the search runs and the icons are simply absent.
+        print(f"[transport] flags failed: {terr}")
+        transport = {}
+
     # Step 1: filter by rating/groups using cache only (fast)
     candidates = []
     for crew in all_crew:
@@ -10836,6 +10917,11 @@ def _finder_assess(ss, data):
         if _push_ok is not None:
             crew["push_ok"] = _push_ok
 
+        # Set BEFORE the gates so it rides into `entry` (and into `skipped` /
+        # `location_unknown`) via **crew, which is what puts the car icon on the
+        # name in both renderers without a second payload key.
+        crew["transport_mode"] = (transport.get(str(crew.get("id"))) or {}).get("mode")
+
         reasons = []
         if rating < min_rating:
             reasons.append(f"Rating {rating} < {min_rating}")
@@ -10852,10 +10938,26 @@ def _finder_assess(ss, data):
         for code, sat in licence_reqs:
             if not (held & sat):
                 reasons.append("No %s on file" % _licence_name(code))
-        # PT-only crew rely on public transport -- exclude on request so they
-        # are not offered for venues/times they cannot reasonably reach.
-        if exclude_pt and "pt only" in groups_lower:
-            reasons.append("PT-only (excluded)")
+        # How they get to gigs. Crew who rely on public transport are excluded on
+        # request, so they are not offered venues and times they cannot
+        # reasonably reach; Own car only keeps nobody else.
+        #
+        # READ FROM THE TRANSPORT ANSWER, not from the crew groups any more
+        # (§5.3). The old test was `"pt only" in groups_lower`, and the PT Only
+        # group had TWO people in it -- the application backfill (addendum B2)
+        # brings that to about 86, which is what makes this tick mean something
+        # for the first time. The groups themselves are retired in §8.
+        #
+        # NO ANSWER IS NOT "HAS A CAR". mode is None for anybody who has not
+        # answered, so Own car only leaves them out and says why; Exclude
+        # public-transport-only keeps them, because not knowing is not a reason
+        # to stop offering somebody work.
+        mode = crew.get("transport_mode")
+        if exclude_pt and mode == "pt":
+            reasons.append("Public transport only (excluded)")
+        if require_car and mode != "car":
+            reasons.append("No own car recorded" if mode is None
+                           else "Not own car (%s)" % TRANSPORT_LABELS.get(mode, mode))
 
         # Rating/group gate: applied for a normal search; bypassed for a spot-check.
         if spot_ids is None and reasons:
@@ -11501,6 +11603,12 @@ _PLAN_CLUE_FAMILY = {
 # Lower case; edit here.
 _PLAN_NON_SKILL_GROUPS = {
     "venue/client": ("mcec", "mcg", "mopt"),
+    # Remove "own car" and "pt only" once the groups are retired
+    # (BRIEF-crew-transport §8). They stay LISTED HERE on purpose until then:
+    # the memberships are still on the records until §8 step 1 runs, and a group
+    # that is not listed here counts as a SKILL -- so dropping them early would
+    # make "Wardrobe + Own Car" read as two skills and stop that person being
+    # Wardrobe-only for D45.
     "attribute":    ("own car", "pt only", "joat", "phd."),
     "licence-type": ("ci card", "ewp", "fork", "truck"),
 }
@@ -12312,6 +12420,7 @@ def _plan_filters(data, required_licences):
         "groups":       sorted(data.get("required_groups") or []),
         "licences_all": sorted(required_licences),
         "exclude_pt":   bool(data.get("exclude_pt", False)),
+        "require_car":  bool(data.get("require_car", False)),
         "radius_km":    data.get("radius_km") or None,
         "origin":       data.get("origin") if data.get("radius_km") else None,
     }
@@ -12347,6 +12456,8 @@ def _plan_read_back_head(is_boss_call, objective, new_pct, probation_h, licence_
           dist]
     if filters["exclude_pt"]:
         fl.append("no PT-only")
+    if filters["require_car"]:
+        fl.append("own car only")
     rb.append("Filters: " + " · ".join(fl) + ".")
     return rb
 
@@ -17502,7 +17613,7 @@ def _goat_plan_read_back(ss, ti, booking_id, call_ids, not_planned, answers=None
     data = {"min_rating":        int(ti.get("min_rating") or 1),
             "required_groups":   sorted(ti.get("required_groups") or []),
             "required_licences": sorted(str(c).strip().upper() for c in (ti.get("licences_all") or []) if c),
-            "exclude_pt": False, "radius_km": None}
+            "exclude_pt": False, "require_car": False, "radius_km": None}
     P, err = _plan_parse_spec(ss, dict(data), spec)
     if err:
         return None, err[0]
@@ -17761,6 +17872,7 @@ def _goat_plan_staffing(ss, ti, read_back_id=None, last_user=None, answers=None,
         "required_groups":   list(ti.get("required_groups") or []),
         "required_licences": [str(c).strip().upper() for c in (ti.get("licences_all") or []) if c],
         "exclude_pt":        False,
+        "require_car":       False,
         "radius_km":         None,
         "plan":              plan_spec,
     }
@@ -27476,6 +27588,360 @@ def _dietary_legacy_warning(result):
         return None
     return (f"Dietary requirements from the application weren't saved "
             f"({result.get('error')}). Add them on the crew record's Dietary tab.")
+
+
+# ── How crew get to gigs (crew record Details tab, Crew Finder) ──────────────
+# Three routes proxying smartstaff/transport-*.php on the OPERATOR'S OWN
+# SmartStaff session, and the once-per-search flags read _finder_assess() uses.
+#
+# ADMIN + OPERATIONS WRITE, AND LEADERSHIP READS (BRIEF-crew-transport §0.3,
+# confirmed as addendum decision 1). So the two READ routes are gated on
+# READ_ALL_COHORTS — which is exactly ("admin", "leadership", "operations") —
+# and the WRITE route on admin + operations alone.
+#
+# THAT IS THE OPPOSITE CALL FROM BOTH NEIGHBOURS, deliberately. Dietary refuses
+# leadership (D10) and office notes refuses it too (addendum A1), and both
+# comments warn against widening to READ_ALL_COHORTS. Transport genuinely wants
+# it: Crew Finder runs for leadership, and the car icon and the two transport
+# ticks are part of Crew Finder. A 403 on the flags read would leave a
+# leadership session with a search that REFUSES TO RUN whenever either tick is
+# on (§5.3's error path), so this is a functional requirement and not a
+# permissions nicety. Transport is a rostering attribute, not a private note
+# about somebody.
+#
+# Gated again in PHP by goat_transport_can_read_others() /
+# goat_transport_can_write_others(), which read the cohort from that SmartStaff
+# SESSION and never from goat_can_read_all() — that function also admits the
+# Crew Hub service key, which is the one path that must only ever reach its own
+# record.
+#
+# NEVER SENT TO THE CLAUDE API. Nothing in Ask the GOAT reads these routes or
+# the PHP behind them; keep it that way.
+
+# THE VOCABULARY, codes -> labels, IN DISPLAY ORDER (§0.2 as amended by
+# addendum B1, which added this Python copy — the brief's §0.2 listed four and
+# §5.3's Python indexed a fifth that was not on the list).
+#
+# FIVE COPIES IN ALL:
+#   1. smartstaff/transport-lib.php  goat_transport_modes()   (authoritative)
+#   2. HERE                          TRANSPORT_LABELS
+#   3. templates/index.html          TRANSPORT_LABELS
+#   4. Crew Hub                      lib/transport.ts
+#   5. the Apply form                TRANSPORT_OPTIONS (its own longer wording)
+#
+# ADDING A CODE IS A CHANGE TO ALL FIVE AT ONCE, plus the ENUM and the
+# chk_ct_mode CHECK in MIGRATION-crew-transport.sql, which would refuse the new
+# value until both are altered.
+TRANSPORT_LABELS = {
+    "car":   "Own car",
+    "pt":    "Public transport",
+    "lift":  "Lift from someone",
+    "other": "Other",
+}
+
+
+def _transport_elevation_block():
+    """409 while this session is elevated, else None. WRITE PATH ONLY.
+
+    transport-set.php stamps updated_by from the SESSION user, so a transport
+    answer typed while elevated would be recorded against the admin account
+    instead of whoever actually typed it. Same rule, and the same wording, as
+    _dietary_elevation_block().
+
+    The two READ routes do not need it: there is no viewing log and nothing a
+    read attributes to anybody."""
+    if session.get("sid") in _pre_elevation:
+        return jsonify({
+            "error": "Drop admin elevation before editing how someone gets to gigs "
+                     "— the record has to name you, not the admin account."
+        }), 409
+    return None
+
+
+def _ss_transport_response(resp):
+    """Shared (dict, error, status) decoding for the transport PHP endpoints.
+
+    Modelled on _ss_office_notes_response rather than _ss_dietary_response, for
+    the same reason: these endpoints answer 400 "Not a crew record", 400 "Please
+    say how you get to gigs.", 409 "There is nothing to confirm yet" and 401
+    "Not authenticated", and every one of those is an ANSWER the operator should
+    read, not a fault. So PHP's status and message pass through VERBATIM for any
+    non-200, and only an unreadable body becomes a 502."""
+    if resp.status_code == 403:
+        return None, "Not permitted", 403
+    try:
+        data = resp.json()
+    except Exception as e:
+        if resp.status_code != 200:
+            return None, f"HTTP {resp.status_code}: {(resp.text or '')[:200]}", 502
+        return None, f"bad JSON: {e}", 502
+    if resp.status_code != 200 or (isinstance(data, dict) and data.get("error")):
+        msg = data.get("error") if isinstance(data, dict) else ""
+        return None, (msg or f"HTTP {resp.status_code}"), (resp.status_code if resp.status_code != 200 else 502)
+    return data, None, 200
+
+
+def ss_transport_get(ss, subject_id, detail_out=None):
+    """One crew member's transport answer via transport-get.php. Returns
+    (dict, error, status).
+
+    dict is {ok, user_id, state, mode, label, note, confirmed, updated_at,
+    updated_source}. NO ROW IS NOT AN ERROR: it comes back 200 with state
+    "not_answered" and everything else null/false, which is what the crew
+    record's "Not recorded" line and the convert guard's "nothing on file" test
+    both read.
+
+    `detail_out`, when a dict, receives the raw exception text as "detail" and
+    an "unreachable" flag read from the exception CLASS, exactly as
+    ss_dietary_get does — so a caller can tell a SmartStaff outage from an
+    answer it did not like."""
+    url = f"{BASE_URL}/ajax/crew/transport-get.php"
+    try:
+        resp = ss.get(url, params={"subject": int(subject_id)}, timeout=30)
+    except Exception as e:
+        return None, _ss_failed(e, "transport-get.php", detail_out, kind="read"), 502
+    return _ss_transport_response(resp)
+
+
+def ss_transport_set(ss, payload, with_status=False, detail_out=None):
+    """Write one crew member's transport answer via transport-set.php on the
+    operator's session (the PHP's OPS path). Returns (dict, error); error is
+    PHP's message for a validation refusal ("Please say how you get to gigs."),
+    so it can be shown as written. with_status=True adds PHP's HTTP status as a
+    third value, so a caller can tell a 400 refusal from a 5xx.
+
+    payload: {subject, mode, note} and, from convert only, source "apply".
+    NOTHING ELSE MAY NAME A SOURCE: 'goat' is what the PHP stamps when the body
+    is silent, and 'crewhub' and 'migrated' are both refused there."""
+    url = f"{BASE_URL}/ajax/crew/transport-set.php"
+    try:
+        resp = ss.post(url, json=payload, timeout=30)
+    except Exception as e:
+        out = (None, _ss_failed(e, "transport-set.php", detail_out), 502)
+    else:
+        out = _ss_transport_response(resp)
+    return out if with_status else out[:2]
+
+
+def ss_transport_flags(ss, user_ids):
+    """{user_id: {mode, confirmed}} for many crew via transport-flags.php. Ids
+    with no row are ABSENT (= not answered). Returns (dict, error).
+
+    THE HOTTEST CALL IN THE FEATURE: _finder_assess() makes it ONCE PER SEARCH
+    with one id per candidate, and the staffing planner calls that. The payload
+    carries `mode` and `confirmed` and nothing else — no note, which Crew Finder
+    never prints.
+
+    No chunking here, unlike ss_office_notes_bulk: transport-flags.php chunks
+    its own IN (...) by 500 and caps the request at 3,000 ids, and the whole
+    crew roster is well under that cap. One request, one error to report."""
+    url = f"{BASE_URL}/ajax/crew/transport-flags.php"
+    ids = []
+    for raw in (user_ids or []):
+        try:
+            n = int(raw)
+        except (TypeError, ValueError):
+            continue
+        if n > 0:
+            ids.append(n)
+    if not ids:
+        return {}, None
+    try:
+        resp = ss.post(url, json={"user_ids": ids}, timeout=30)
+    except Exception as e:
+        return None, f"request failed: {e}"
+    data, err, _status = _ss_transport_response(resp)
+    if err:
+        return None, err
+    flags = data.get("flags") if isinstance(data, dict) else None
+    return (flags if isinstance(flags, dict) else {}), None
+
+
+@app.route("/api/admin/crew/<crew_id>/transport", methods=["GET"])
+@require_cohort(*READ_ALL_COHORTS)
+def api_admin_crew_transport(crew_id):
+    """One crew member's transport answer for the Details tab's Transport row.
+
+    LEADERSHIP READS THIS (§0.3). They get the row and no Edit link; the POST
+    below, and transport-set.php behind it, are what actually refuse them."""
+    if not str(crew_id or "").isdigit():
+        return jsonify({"error": "Bad crew id"}), 400
+    ss = get_ss_session()
+    if not ss:
+        return jsonify({"error": "Not logged in"}), 401
+    data, err, status = ss_transport_get(ss, crew_id)
+    if err:
+        return jsonify({"error": err}), (status if 400 <= status < 500 else 502)
+    return jsonify(data)
+
+
+@app.route("/api/admin/crew/<crew_id>/transport", methods=["POST"])
+@require_cohort("admin", "operations")
+def api_admin_crew_transport_set(crew_id):
+    """Save one crew member's transport answer from the Details tab.
+
+    THE BODY SUPPLIES ONLY `mode` AND `note`. The subject is the URL's crew id,
+    and NO SOURCE IS SENT — transport-set.php stamps 'goat' for a session write,
+    so a client cannot pass this off as the crew member's own answer from Crew
+    Hub however it shapes the request. (Convert is the one caller that names a
+    source, and it goes through _push_candidate_transport, not this route.)"""
+    blocked = _transport_elevation_block()
+    if blocked:
+        return blocked
+    if not str(crew_id or "").isdigit():
+        return jsonify({"error": "Bad crew id"}), 400
+    ss = get_ss_session()
+    if not ss:
+        return jsonify({"error": "Not logged in"}), 401
+    body = request.get_json(silent=True) or {}
+    payload = {
+        "subject": int(crew_id),
+        "mode":    body.get("mode"),
+        "note":    body.get("note") or "",
+    }
+    data, err, status = ss_transport_set(ss, payload, with_status=True)
+    if err:
+        # A PHP refusal is the operator's to fix (no note on "Other", a note
+        # over 255, not a crew record): its own 4xx and message, not a 502 that
+        # reads as breakage. Same rule as the dietary and office-notes writes.
+        return jsonify({"error": err}), (status if 400 <= status < 500 else 502)
+    return jsonify(data)
+
+
+@app.route("/api/admin/transport-flags", methods=["POST"])
+@require_cohort(*READ_ALL_COHORTS)
+def api_admin_transport_flags():
+    """Transport answers for many crew at once. Its OWN path rather than
+    /api/admin/crew/<crew_id>/..., so it can never be shadowed by the string
+    <crew_id> rule above it — the same reason /api/admin/dietary-flags and
+    /api/admin/office-notes-bulk each have one.
+
+    Nothing in the client calls this today: _finder_assess() reads the flags
+    server-side, once per search. It exists because the Finder's own filters are
+    server-side and this is the shape anything else would need."""
+    body = request.get_json(silent=True) or {}
+    ss = get_ss_session()
+    if not ss:
+        return jsonify({"error": "Not logged in"}), 401
+    flags, err = ss_transport_flags(ss, body.get("user_ids"))
+    if err:
+        return jsonify({"error": err}), (403 if err == "Not permitted" else 502)
+    return jsonify({"flags": flags})
+
+
+# ── Convert: carry the Apply form's transport answer onto the crew record ────
+# §5.5. The mapping from the application's stored TEXT to one of the four codes
+# lives here and nowhere else — the PHP never sees application text.
+#
+# Real values on prod on 1 Dec: "Car" 665, "Public transport" 399, "Public
+# Transport" 84, "Other" 29, blank/null 13, and about twenty free-text answers
+# from the old Google Form import, one or two each. The case split is why the
+# comparison is lower-cased, and the free text is why "anything else" keeps the
+# applicant's own words as the note instead of guessing a mode from them.
+
+def _transport_mode_from_application(raw):
+    """(mode, note) for an application's stored transport text, or (None, None)
+    when there is nothing to carry.
+
+    The §5.5 table, in order:
+        empty / null            -> (None, None)        nothing to push
+        "car"                   -> ("car",  None)
+        "public transport"      -> ("pt",   None)
+        starts with "lift"      -> ("lift", None)
+        "other"                 -> ("other", None)
+        ANYTHING ELSE           -> ("other", the raw text, cut to 255)
+
+    Compared trimmed and case-insensitively, because the apply form has sent
+    both "Public transport" and "Public Transport".
+
+    NO GUESSING A MODE FROM FREE TEXT. "Car will PT if feasible…" stays Other
+    WITH THE WORDS — an operator reading the record learns what they actually
+    said, where a guessed 'car' would silently promote them into "Own car only"
+    searches. The note is cut to 255 rather than refused because there is nobody
+    at a keyboard to tell; transport-set.php refuses a long note on the paths
+    where there is.
+
+    'lift' is matched on a PREFIX because the form's own wording is the long
+    "Lift from someone (friend, partner, parent)" (§0.2) — the four options are
+    not stored as the four codes' labels."""
+    s = str(raw or "").strip()
+    if not s:
+        return None, None
+    low = s.lower()
+    if low == "car":
+        return "car", None
+    if low == "public transport":
+        return "pt", None
+    if low.startswith("lift"):
+        return "lift", None
+    if low == "other":
+        return "other", None
+    return "other", s[:255]
+
+
+def _push_candidate_transport(ss, crew_id, raw, guard_existing=False, existing=None):
+    """Convert and Finish setup: carry the candidate's application-form
+    transport answer onto the crew record (§5.5). NEVER RAISES and never fails
+    the conversion — it runs after the SmartStaff crew write, and nothing after
+    that write may fail the request.
+
+    SAME CONTRACT as _push_candidate_dietary:
+        None                              nothing to push (blank answer)
+        {"ok": True}                      pushed
+        {"ok": True, "skipped": True}     an answer was already on file (guard)
+        {"ok": False, "error": ..}        failed; `detail` carries the raw text
+
+    THE GUARD IS WHY THIS STEP IS SAFE TO REPEAT, and it is the same hazard as
+    dietary's: transport-set.php WRITES, with no server-side skip, so a retry
+    with no guard would stamp the application answer over whatever the crew
+    member has since set in Crew Hub or an operator has set on the record. With
+    guard_existing=True we read first and skip anything that is not
+    'not_answered'. If that READ fails we report the failure and push NOTHING:
+    "unknown" must never be treated as "empty".
+
+    `existing` is an already-done (data, error) pair from a caller that has
+    already read the record, so it is not fetched twice; None means "read it
+    here".
+
+    PRECEDENCE, which is the whole point of the guard on the update path: a
+    returning crew member may already have answered in Crew Hub, and their
+    answer wins over what they wrote on an application. That is the same order
+    addendum B2 gives the two backfills (Crew Hub > group pre-fill >
+    application)."""
+    try:
+        mode, note = _transport_mode_from_application(raw)
+        if not mode:
+            return None
+
+        if guard_existing:
+            if existing is None:
+                existing = ss_transport_get(ss, crew_id)[:2]
+            cur, gerr = existing
+            if gerr:
+                print(f"[recruitment] transport guard read failed: {gerr}")
+                return {"ok": False,
+                        "error": f"Couldn't check the transport answer first, so "
+                                 f"nothing was written: {gerr}"}
+            cur_state = str((cur or {}).get("state") or "").strip()
+            if cur_state and cur_state != "not_answered":
+                return {"ok": True, "skipped": True}
+
+        payload = {
+            "subject": int(crew_id),
+            "mode":    mode,
+            "note":    note,
+            "source":  "apply",
+        }
+        det = {}
+        _data, err = ss_transport_set(ss, payload, detail_out=det)
+        if err:
+            print(f"[recruitment] convert transport push failed: {err}")
+            return {"ok": False, "error": err, "detail": det.get("detail")}
+        return {"ok": True, "skipped": False}
+    except Exception as e:
+        print(f"[recruitment] convert transport push crashed: {e}")
+        return {"ok": False, "error": "How they get to gigs wasn't saved from "
+                                      "the application.", "detail": str(e)[:500]}
 
 
 # ── Office notes (crew record header + Office notes tab, hover cards, chat) ──

@@ -145,6 +145,10 @@ input[type=range]{flex:1;accent-color:var(--accent)}
 .push-warn{color:var(--muted);opacity:.55;filter:grayscale(1);font-size:11px;margin-left:5px;cursor:default}
 .clash-warn{color:var(--warn);font-size:11px;margin-left:5px;cursor:help}
 .offer-clash{color:var(--accent);font-size:11px;margin-left:5px;cursor:help}
+/* Own car, from what crew told us (BRIEF-crew-transport §5.3, D4). ONLY
+   `car` gets an icon — the other three answers show on the crew record, and
+   a glyph per answer would put a badge on every name in the list. */
+.transport-car{font-size:11px;margin-left:5px;cursor:help}
 .cd-push-warn{color:var(--muted);font-size:11px;margin-top:3px}
 .crew-remove-btn{background:none;border:none;color:var(--muted);font-size:13px;line-height:1;cursor:pointer;padding:0 4px;border-radius:3px;opacity:.6}
 .crew-remove-btn:hover{color:#ef4444;background:rgba(239,68,68,0.12);opacity:1}
@@ -2452,6 +2456,8 @@ body.goat-shaking{animation:goatShake .6s cubic-bezier(.36,.07,.19,.97) both}
           </div>
           <div class="cf-dd-sec">
             <label class="cf-dd-check"><input type="checkbox" id="exclude-pt" onchange="cfRenderChips();cfReSearchIfActive()"> Exclude public-transport-only crew</label>
+            <label class="cf-dd-check"><input type="checkbox" id="cf-own-car" onchange="cfRenderChips();cfReSearchIfActive()"> Own car only</label>
+            <div style="font-size:10px;color:var(--muted);margin-top:6px">From what crew have told us. Useful for regional venues and late finishes. Crew who haven&#39;t answered are left out of <b>Own car only</b>.</div>
           </div>
           <div class="cf-dd-sec">
             <label class="cf-dd-check"><input type="checkbox" id="geo-enable" onchange="toggleGeo();cfReSearchIfActive()"> Filter by distance</label>
@@ -4190,6 +4196,7 @@ function cfRenderChips(){
   const rs=document.getElementById('rating-slider'); const rating=rs?(parseInt(rs.value)||1):1;
   if(rating>1) chips.push('<span class="cf-chip">Min rating <b>'+rating+'</b><span class="cf-x" data-act="rating">×</span></span>');
   const px=document.getElementById('exclude-pt'); if(px&&px.checked) chips.push('<span class="cf-chip"><b>Exclude PT-only</b><span class="cf-x" data-act="pt">×</span></span>');
+  const oc=document.getElementById('cf-own-car'); if(oc&&oc.checked) chips.push('<span class="cf-chip"><b>Own car only</b><span class="cf-x" data-act="owncar">×</span></span>');
   const gx=document.getElementById('geo-enable');
   if(gx&&gx.checked){ const km=(document.getElementById('radius-slider')||{value:25}).value; const origin=(typeof geoMode!=='undefined'&&geoMode==='postcode')?'postcode':'venue'; chips.push('<span class="cf-chip"><b>≤'+km+'km</b> from '+origin+'<span class="cf-x" data-act="dist">×</span></span>'); }
   const cnt=document.getElementById('cf-filters-count'); if(cnt){ cnt.textContent=chips.length; cnt.style.display=chips.length?'inline-flex':'none'; }
@@ -4201,8 +4208,9 @@ function cfRemoveLicence(c){ activeLicences.delete(c); const grid=document.getEl
 function cfClearLicValidOnly(){ const c=document.getElementById('lic-valid-only'); if(c) c.checked=false; cfRenderChips(); cfReSearchIfActive(); }
 function cfResetRating(){ const s=document.getElementById('rating-slider'); if(s){ s.value=1; document.getElementById('rating-val').textContent='1'; } cfRenderChips(); cfReSearchIfActive(); }
 function cfClearExcludePt(){ const c=document.getElementById('exclude-pt'); if(c) c.checked=false; cfRenderChips(); cfReSearchIfActive(); }
+function cfClearOwnCar(){ const c=document.getElementById('cf-own-car'); if(c) c.checked=false; cfRenderChips(); cfReSearchIfActive(); }
 function cfClearDistance(){ const c=document.getElementById('geo-enable'); if(c){ c.checked=false; toggleGeo(); } else { cfRenderChips(); } cfReSearchIfActive(); }
-function cfClearAllFilters(){ activeGroups.clear(); activeLicences.clear(); const lgrid=document.getElementById('licences-grid'); if(lgrid) lgrid.querySelectorAll('.group-chip').forEach(function(b){ b.classList.remove('active'); }); const lv=document.getElementById('lic-valid-only'); if(lv) lv.checked=false; const grid=document.getElementById('groups-grid'); if(grid) grid.querySelectorAll('.group-chip').forEach(function(b){ b.classList.remove('active'); }); const s=document.getElementById('rating-slider'); if(s){ s.value=1; document.getElementById('rating-val').textContent='1'; } const px=document.getElementById('exclude-pt'); if(px) px.checked=false; const gx=document.getElementById('geo-enable'); if(gx&&gx.checked){ gx.checked=false; toggleGeo(); } else { cfRenderChips(); } cfReSearchIfActive(); }
+function cfClearAllFilters(){ activeGroups.clear(); activeLicences.clear(); const lgrid=document.getElementById('licences-grid'); if(lgrid) lgrid.querySelectorAll('.group-chip').forEach(function(b){ b.classList.remove('active'); }); const lv=document.getElementById('lic-valid-only'); if(lv) lv.checked=false; const grid=document.getElementById('groups-grid'); if(grid) grid.querySelectorAll('.group-chip').forEach(function(b){ b.classList.remove('active'); }); const s=document.getElementById('rating-slider'); if(s){ s.value=1; document.getElementById('rating-val').textContent='1'; } const px=document.getElementById('exclude-pt'); if(px) px.checked=false; const oc=document.getElementById('cf-own-car'); if(oc) oc.checked=false; const gx=document.getElementById('geo-enable'); if(gx&&gx.checked){ gx.checked=false; toggleGeo(); } else { cfRenderChips(); } cfReSearchIfActive(); }
 document.addEventListener('click', function(e){
   const t=e.target;
   if(t&&t.classList){
@@ -4215,6 +4223,7 @@ document.addEventListener('click', function(e){
       else if(a==='licvalid') cfClearLicValidOnly();
       else if(a==='rating') cfResetRating();
       else if(a==='pt') cfClearExcludePt();
+      else if(a==='owncar') cfClearOwnCar();
       else if(a==='dist') cfClearDistance();
       return;
     }
@@ -4649,6 +4658,7 @@ function _finderSearchBody(built, geoFields){
     licences_valid_only: !!(document.getElementById('lic-valid-only') && document.getElementById('lic-valid-only').checked),
     min_rating:parseInt(document.getElementById('rating-slider').value),
     exclude_pt: !!(document.getElementById('exclude-pt') && document.getElementById('exclude-pt').checked),
+    require_car: !!(document.getElementById('cf-own-car') && document.getElementById('cf-own-car').checked),
     ...geoFields
   };
 }
@@ -4779,6 +4789,7 @@ function _planFiltersLine(){
     parts.push('within '+escapeHtml(km)+' km of '+(geoMode==='postcode'?'postcode '+escapeHtml((document.getElementById('geo-postcode').value||'').trim()):'the venue'));
   } else parts.push('no distance limit');
   const px=document.getElementById('exclude-pt'); if(px&&px.checked) parts.push('PT-only excluded');
+  const oc=document.getElementById('cf-own-car'); if(oc&&oc.checked) parts.push('own car only');
   return parts.join(' · ');
 }
 
@@ -6433,6 +6444,16 @@ function offerClashHtml(crew){
   if(!o || !o.length) return '';
   return '<span class="offer-clash" title="'+escapeHtml(o.join('\n'))+'">\u2709</span>';
 }
+// Own car, from what the crew member told us (BRIEF-crew-transport §5.3).
+// ONLY `car` GETS AN ICON (D4): the other three answers show on the crew
+// record, and a glyph for each would badge every name in the list without
+// telling an operator anything they act on. `transport_mode` rides in from
+// _finder_assess via **crew, and is absent — so this renders nothing — when the
+// flags read failed with neither transport tick on.
+function transportBadgeHtml(crew){
+  if(!crew || crew.transport_mode !== 'car') return '';
+  return '<span class="transport-car" title="Own car">\uD83D\uDE97</span>';
+}
 function breakdownHtml(crew){
   if(!crew.call_results||crew.call_results.length<=1)return '';
   return '<div class="call-breakdown">'+crew.call_results.map(function(r){
@@ -6548,7 +6569,7 @@ function addTableRow(tbody,crew,status,targets){
   tr.appendChild(cbTd);
   function mkTd(cls,html,title){const td=document.createElement('td');td.className=cls;td.innerHTML=html;if(title)td.title=title;return td}
   const ph=phoneLink(crew.phone);
-  const nameHtml=(isGoat?'🐐 ':'')+'<span class="crew-name">'+crew.name+'</span>'+licenceBadgeHtml(crew)+inductionWarnHtml(crew)+pushWarnHtml(crew)+conflictWarnHtml(crew)+offerClashHtml(crew);
+  const nameHtml=(isGoat?'🐐 ':'')+'<span class="crew-name">'+crew.name+'</span>'+licenceBadgeHtml(crew)+inductionWarnHtml(crew)+pushWarnHtml(crew)+conflictWarnHtml(crew)+offerClashHtml(crew)+transportBadgeHtml(crew);
   const nameTd=mkTd('name-cell',nameHtml);
   if(isGoat) nameTd.style.cssText='color:var(--accent);font-weight:700;border-left-color:var(--accent)';
   tr.appendChild(nameTd);
@@ -6856,7 +6877,7 @@ function renderTimeline(result,details,targets){
     // Two children, deliberately: .nm-text truncates when the column is narrowed,
     // .nm-badges never does. The badge order (warnings before ticks) is the one
     // the licence/induction helpers already establish — do not reorder.
-    const nameTd=mkTd('name-cell','<div class="nm-wrap"><span class="nm-text"><span class="crew-name">'+crew.name+'</span></span><span class="nm-badges">'+licenceBadgeHtml(crew)+inductionWarnHtml(crew)+pushWarnHtml(crew)+conflictWarnHtml(crew)+offerClashHtml(crew)+'</span></div>',null,'name');
+    const nameTd=mkTd('name-cell','<div class="nm-wrap"><span class="nm-text"><span class="crew-name">'+crew.name+'</span></span><span class="nm-badges">'+licenceBadgeHtml(crew)+inductionWarnHtml(crew)+pushWarnHtml(crew)+conflictWarnHtml(crew)+offerClashHtml(crew)+transportBadgeHtml(crew)+'</span></div>',null,'name');
     tr.appendChild(nameTd);
     attachCrewCardHover(nameTd,crew);
     tr.appendChild(mkTd('',statusLabel(crew,targets&&targets.length?targets:null,status)+breakdownHtml(crew),null,'avail'));
@@ -15601,6 +15622,11 @@ async function openCrewEdit(id, opts){
     + efRow('Postcode',        efInput('ce-postcode', c.postcode))
     + efRow('Emergency name',  efInput('ce-ec-name', c.emergency_contact))
     + efRow('Emergency phone', efInput('ce-ec-phone', c.emergency_phone, 'tel'))
+    // How they get to gigs (BRIEF-crew-transport §5.2). NOT part of Save
+    // changes: the cell carries its own Edit / Save and posts to its own route,
+    // because transport lives in crew_transport and update-crew.php never sees
+    // it. ceLoadTransport fills it in one GET as the record opens.
+    + efRow('Transport',       '<div id="ce-tr-cell" style="font-size:12px;color:var(--muted)">Loading\u2026</div>')
     + efRow('Rating (0-10)',   efInput('ce-rating', c.rating, 'number'))
     + efRow('Status',          activeSel)
     + (window._cohort === 'admin' ? efRow('Pay grade', _ceGradeCell(c)) : '')
@@ -15656,6 +15682,9 @@ async function openCrewEdit(id, opts){
   // One GET serves the header AND the tab: it caches into window._ceOfficeNotes
   // and ceLoadOfficeNotes reuses it rather than reading again.
   if(_ceOnAllowed) ceLoadOfficeNotesHeader(c.id);
+  // Every cohort that can open the record reads transport, leadership included
+  // (§0.3) — unlike the office-notes read above, which is gated.
+  ceLoadTransport(c.id);
   if(window._cohort === 'admin') ceLoadGradeStale(c.id);
   var _ceTab = opts.tab || 'details';
   ceShowTab(String(c.id), _ceTab);
@@ -18568,6 +18597,181 @@ async function ceDietarySave(id, state){
   window._ceDietary = data;
   ceRenderDietaryView(id);
   ceMarkDietary(id);
+}
+
+// ── How crew get to gigs (crew record, Details tab) ────────────────────────
+// BRIEF-crew-transport §5.2. ONE answer per crew member, shown in the Details
+// tab's Transport row and edited inline there.
+//
+// IT IS NOT PART OF `Save changes`. The row has its OWN Save, posting to
+// /api/admin/crew/<id>/transport, and update-crew.php never sees it — transport
+// lives in crew_transport, not in `users`, and folding it into _ceSaveDetails
+// would mean one button writing through two endpoints with no way to report
+// that the second half failed.
+//
+// ADMIN + OPERATIONS EDIT; LEADERSHIP READS. The Edit link is simply absent for
+// any other cohort (§9 test 9) — the authority is transport-set.php's 403, this
+// is the courtesy.
+
+// THE VOCABULARY, codes -> labels, IN DISPLAY ORDER. The THIRD of five copies
+// (§0.2 as amended by addendum B1): goat_transport_modes() in
+// smartstaff/transport-lib.php is authoritative, app.py has TRANSPORT_LABELS,
+// Crew Hub has lib/transport.ts and the Apply form has TRANSPORT_OPTIONS (its
+// own longer wording). ADDING A CODE IS A CHANGE TO ALL FIVE AT ONCE, plus the
+// ENUM and the chk_ct_mode CHECK in MIGRATION-crew-transport.sql.
+var TRANSPORT_LABELS = {
+  car:   'Own car',
+  pt:    'Public transport',
+  lift:  'Lift from someone',
+  other: 'Other'
+};
+var TRANSPORT_CODES = ['car', 'pt', 'lift', 'other'];
+var TRANSPORT_NOTE_REQUIRED = ['other'];
+
+// Where the answer came from, for the row's footer. The four updated_source
+// values the table permits, in the words an operator would use for them:
+// 'migrated' is the one-time pre-fill from the retiring Own Car / PT Only crew
+// groups (§6), and 'apply' covers both convert and §6b's application backfill.
+function ceTransportSourceLabel(src){
+  if(src === 'crewhub')  return 'Crew Hub';
+  if(src === 'goat')     return 'Gig Power office';
+  if(src === 'apply')    return 'Application form';
+  if(src === 'migrated') return 'From crew groups';
+  return '';
+}
+
+// ONE GET, on open. Error -> a muted "Transport unavailable", NEVER a blank
+// cell and never an empty editable form: an operator who cannot tell "nobody
+// has told us" from "I could not ask" will type over an answer that exists.
+async function ceLoadTransport(id){
+  window._ceTransport = null;     // the record, or null while unknown
+  window._ceTrEdit    = null;     // {mode, note} baseline while the editor is open
+  var cell = document.getElementById('ce-tr-cell');
+  if(!cell) return;
+  var d;
+  try{
+    var r = await fetch('/api/admin/crew/'+encodeURIComponent(id)+'/transport');
+    d = await r.json();
+    if(!r.ok || d.error) throw new Error(d.error || ('HTTP '+r.status));
+  }catch(e){
+    cell.innerHTML = '<div style="font-size:12px;color:var(--muted)" title="'
+      + escapeHtml(e.message) + '">Transport unavailable</div>';
+    return;
+  }
+  window._ceTransport = d;
+  ceRenderTransportView(id);
+}
+
+// The READ view: the label, the note under it, then the footer
+// "{source} · {date, 24-hour}" plus "(not yet confirmed by them)" when the crew
+// member has not agreed with it.
+function ceRenderTransportView(id){
+  var cell = document.getElementById('ce-tr-cell');
+  if(!cell) return;
+  window._ceTrEdit = null;
+  var d   = window._ceTransport || {};
+  var can = (window._cohort === 'admin' || window._cohort === 'operations');
+  var h   = [];
+
+  if(String(d.state || '') !== 'answered'){
+    h.push('<div style="font-size:12px;color:var(--muted)">Not recorded</div>');
+  }else{
+    h.push('<div style="font-size:12px;color:var(--text)">'
+      + escapeHtml(TRANSPORT_LABELS[d.mode] || d.label || d.mode || '') + '</div>');
+    if(d.note) h.push('<div style="font-size:11px;color:var(--text);padding-top:2px">'
+      + escapeHtml(String(d.note)) + '</div>');
+    var bits = [];
+    var src  = ceTransportSourceLabel(d.updated_source);
+    if(src) bits.push(src);
+    // ceOfficeNoteStamp, not a Date(): the stamp is already Melbourne local
+    // (PHP's date()), so parsing it would re-read it in the viewer's timezone.
+    var when = ceOfficeNoteStamp(d.updated_at);
+    if(when) bits.push(when);
+    if(!d.confirmed) bits.push('(not yet confirmed by them)');
+    if(bits.length) h.push('<div style="font-size:10px;color:var(--muted);padding-top:2px">'
+      + escapeHtml(bits.join(' · ')) + '</div>');
+  }
+
+  if(can) h.push('<div style="padding-top:3px"><a href="#" onclick="ceTransportEdit(\''
+    + String(id) + '\');return false" style="font-size:11px;color:var(--accent);text-decoration:none">Edit</a></div>');
+  cell.innerHTML = h.join('');
+}
+
+// The inline editor: a select, a note box and its own Save / Cancel. Opened
+// from the Edit link, so only admin + operations ever reach it.
+function ceTransportEdit(id){
+  var cell = document.getElementById('ce-tr-cell');
+  if(!cell) return;
+  var d = window._ceTransport || {};
+  var mode = (String(d.state || '') === 'answered') ? String(d.mode || '') : '';
+  var note = (String(d.state || '') === 'answered' && d.note) ? String(d.note) : '';
+  // The baseline the dirty check compares against, so merely OPENING the editor
+  // never makes the record look unsaved.
+  window._ceTrEdit = {mode: mode, note: note};
+
+  var opts = '<option value="">-- not recorded --</option>'
+    + TRANSPORT_CODES.map(function(c){
+        return '<option value="'+c+'"'+(c === mode ? ' selected' : '')+'>'
+          + escapeHtml(TRANSPORT_LABELS[c]) + '</option>';
+      }).join('');
+
+  cell.innerHTML =
+      '<select id="ce-tr-mode" class="ce-tr-field" onchange="ceTransportNoteHint()" style="'+EF_INPUT_STYLE+'">'+opts+'</select>'
+    + '<input id="ce-tr-note" class="ce-tr-field" type="text" value="'+escapeHtml(note)+'" '
+    +   'placeholder="Anything we should know?" style="'+EF_INPUT_STYLE+';margin-top:4px">'
+    + '<div id="ce-tr-note-req" style="font-size:10px;color:var(--muted);padding-top:2px">(optional)</div>'
+    + '<div id="ce-tr-error" style="color:var(--conflict);font-size:11px;padding-top:3px;min-height:13px"></div>'
+    + '<div style="display:flex;gap:6px;padding-top:3px">'
+    +   entityBtn('Save', "ceTransportSave('"+String(id)+"')", {primary:true, id:'ce-tr-save'})
+    +   entityBtn('Cancel', "ceRenderTransportView('"+String(id)+"')")
+    + '</div>';
+  ceTransportNoteHint();
+}
+
+// Say inline, before Save, that the note is now required — the same courtesy
+// ceDietaryNoteHint pays.
+function ceTransportNoteHint(){
+  var hint = document.getElementById('ce-tr-note-req');
+  var sel  = document.getElementById('ce-tr-mode');
+  if(!hint || !sel) return;
+  hint.textContent = (TRANSPORT_NOTE_REQUIRED.indexOf(sel.value) !== -1)
+    ? '— required for Other: say how they get to gigs'
+    : '(optional)';
+}
+
+async function ceTransportSave(id){
+  var err  = document.getElementById('ce-tr-error');
+  var sel  = document.getElementById('ce-tr-mode');
+  var note = ((document.getElementById('ce-tr-note') || {}).value || '').trim();
+  var mode = sel ? sel.value : '';
+  if(err) err.textContent = '';
+
+  // The same rules as transport-set.php, checked here so the operator isn't
+  // sent round a server trip for them. PHP STAYS THE AUTHORITY: its message is
+  // what shows if anything slips past these.
+  if(!mode){ if(err) err.textContent = 'Pick how they get to gigs.'; return; }
+  if(TRANSPORT_NOTE_REQUIRED.indexOf(mode) !== -1 && !note){
+    if(err) err.textContent = 'Please say how you get to gigs.'; return;
+  }
+  if(Array.from(note).length > 255){
+    if(err) err.textContent = 'The note is longer than 255 characters.'; return;
+  }
+
+  var data;
+  try{
+    var r = await fetch('/api/admin/crew/'+encodeURIComponent(id)+'/transport', {
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({mode:mode, note:note})
+    });
+    data = await r.json();
+    if(!r.ok || data.error) throw new Error(data.error || ('HTTP '+r.status));
+  }catch(e){
+    if(err) err.textContent = e.message;
+    return;
+  }
+  window._ceTransport = data;
+  ceRenderTransportView(id);   // also clears _ceTrEdit, so the row is clean again
 }
 
 // ── Office notes (BRIEF-office-notes §3.4 header, §3.5 tab) ─────────────────
@@ -23245,9 +23449,25 @@ function _ceDetailsState(){
   if(!p) return null;
   var parts = [];
   p.querySelectorAll('input, textarea, select').forEach(function(el){
+    // The transport editor's own fields are skipped here and compared against
+    // their BASELINE below. They do not exist when the snapshot is taken — the
+    // row is a read view until somebody presses Edit — so counting them in the
+    // generic sweep would make the record dirty the moment the editor opened,
+    // with nothing typed. Same trap, and the same fix, as the office-notes
+    // composer below.
+    if(el.classList && el.classList.contains('ce-tr-field')) return;
     parts.push((el.id || el.className || el.name || '') + '=' +
       ((el.type === 'checkbox' || el.type === 'radio') ? (el.checked ? '1' : '0') + ':' + el.value : el.value));
   });
+  // Unsaved transport edits count as dirty (§5.2), so leaving the record does
+  // not silently drop an answer somebody has picked but not saved. Only when it
+  // DIFFERS from what the editor opened with: _ceTrEdit is the baseline and is
+  // cleared the moment the read view comes back (save or cancel).
+  var tr = window._ceTrEdit, trMode = document.getElementById('ce-tr-mode'),
+      trNote = document.getElementById('ce-tr-note');
+  if(tr && trMode && trNote &&
+     (trMode.value !== tr.mode || trNote.value.trim() !== String(tr.note || '')))
+    parts.push('ce-transport=' + trMode.value + '\u0002' + trNote.value);
   // Unsaved text in the Office notes composer counts as dirty, so leaving the
   // record does not silently drop a note somebody has typed but not added. The
   // old header `notes` textarea is gone (§3.4): nothing in Details writes
