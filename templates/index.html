@@ -389,6 +389,9 @@ body.cf-nm-resizing{cursor:col-resize;user-select:none}
 #crew-card .cc-notes-label{font-size:8px;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);font-family:'Share Tech Mono',monospace;margin-bottom:3px}
 #crew-card .cc-notes{font-size:11px;line-height:1.5;color:var(--text);white-space:pre-line;max-height:140px;overflow:auto}
 #crew-card .cc-notes.empty{color:var(--muted);font-style:italic}
+/* Office-note byline on both hover cards: date, author, and the thread count
+   when there is more than one note. */
+.cc-notes-byline{font-size:9px;color:var(--muted);margin-top:3px;line-height:1.4}
 #crew-card .cc-stat-label{font-size:10px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted,#9ca3af);margin:2px 0 4px}
 #crew-card .cc-stats{margin-bottom:8px}
 #crew-card .cc-stat-row{display:flex;align-items:center;gap:8px;font-size:12px;line-height:1.7}
@@ -472,6 +475,14 @@ body.cf-nm-resizing{cursor:col-resize;user-select:none}
 .ce-hdr{--ce-hdr-h:112px}
 .ce-hdr-notes-label{height:14px;line-height:14px}
 .ce-hdr-notes textarea{flex:none;height:calc(var(--ce-hdr-h) - 18px);min-height:0;resize:none;overflow-y:auto}
+/* Office notes in the header: the LATEST note, read-only, clamped to three
+   lines, with the byline under it. The heights still add up to --ce-hdr-h
+   (label 18 + note 78 + byline 16 = 112), so Reliability, the note and the
+   photo stay level exactly as the textarea kept them (5.62.0). */
+#ce-on-hdr{cursor:pointer}
+.ce-on-latest{flex:none;box-sizing:border-box;height:calc(var(--ce-hdr-h) - 34px);overflow:hidden;background:var(--surface2);border:1px solid var(--border);border-radius:4px;color:var(--text);padding:6px 8px;font-size:12px;line-height:1.4;white-space:pre-wrap;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical}
+.ce-on-latest.empty{color:var(--muted);font-style:italic}
+.ce-on-byline{height:16px;line-height:16px;font-size:10px;color:var(--muted);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .ce-hdr .ce-hdr-right .ce-hdr-photo,
 .ce-hdr .ce-hdr-right .ce-hdr-photo-ph{width:var(--ce-hdr-h);height:var(--ce-hdr-h);box-sizing:border-box}
 /* A message that has been sent is read-only; make that obvious. */
@@ -5519,7 +5530,11 @@ function applyCrewSpec(result, spec){
     const parts=[];
     if(fields.includes('groups'))     parts.push((c.groups||[]).join(' '));
     if(fields.includes('inductions')) parts.push(Object.keys(c.inductions||{}).join(' '));
-    if(fields.includes('notes'))      parts.push(c.notes||'');
+    // notes_text is EVERY live office note, newest first (office-notes-bulk.php);
+    // c.notes is only the latest one. Falling back to it keeps a match working
+    // if the bulk read failed, and both are '' for a cohort that may not read
+    // office notes, so a notes-based search simply finds nothing there.
+    if(fields.includes('notes'))      parts.push(c.notes_text||c.notes||'');
     parts.push(c.name||'');
     return parts.join(' ').toLowerCase();
   }
@@ -6243,11 +6258,15 @@ function showCrewCard(anchor,crew){
   const photo=(crew.id!=null)
     ? `<img class="cc-photo" src="${crewPhotoSrc(crew.id)}" alt="" onerror="this.outerHTML='<div class=&quot;cc-photo-ph&quot;>No photo on file</div>'">`
     : `<div class="cc-photo-ph">No photo on file</div>`;
+  // crew.notes is now the LATEST OFFICE NOTE's body (fetch_crew_bulk), with its
+  // byline in crew.notes_meta. Empty for any cohort but admin/operations, which
+  // renders as "No notes on file" — the same as a crew member who has none, and
+  // deliberately not a message about notes being withheld (addendum A3).
   const hasNotes=crew.notes&&String(crew.notes).trim();
   const notes=hasNotes
-    ? `<div class="cc-notes">${escapeHtml(decodeEntities(crew.notes))}</div>`
+    ? `<div class="cc-notes">${escapeHtml(decodeEntities(crew.notes))}</div>${officeNoteBylineHtml(crew.notes_meta)}`
     : `<div class="cc-notes empty">No notes on file</div>`;
-  el.innerHTML=`<div class="cc-name">${escapeHtml(decodeEntities(crew.name))}</div>${photo}${crewStatsHtml(crew)}${crewShiftsHtml(crew)}<div class="cc-notes-label">Notes</div>${notes}`;
+  el.innerHTML=`<div class="cc-name">${escapeHtml(decodeEntities(crew.name))}</div>${photo}${crewStatsHtml(crew)}${crewShiftsHtml(crew)}<div class="cc-notes-label">Office notes</div>${notes}`;
   el.style.display='block';
   _positionCrewCard(el,anchor);
 }
@@ -10387,13 +10406,13 @@ function recruitConvertRender(p){
       '<div class="rc-conv-send" style="padding-top:6px">'
     + line('Email', ws.email) + line('Mobile', ws.mobile) + line('Date of birth', ws.dob)
     + line('Address', addr)
-    // Notes is the ONE field here that ops can still change before converting, and
-    // it lands permanently on the crew record with no edit or delete path — so it
-    // is shown in full, exactly as the server composed it, rather than summarised.
-    // pre-wrap because the composed string is multi-line by construction.
-    + '<div style="padding-top:4px"><b>Notes:</b>'
-    +   '<div style="white-space:pre-wrap;font-size:11px;line-height:1.45;margin-top:2px">'
-    +   escapeHtml(ws.notes || '—') + '</div></div>'
+    // Notes are no longer SENT to add-crew.php at all (BRIEF-office-notes §3.6):
+    // they are written afterwards as office notes, each its own row with its own
+    // author and date. So they are listed here as the notes they will become,
+    // rather than as one composed string in a `notes` field that no longer
+    // exists.
+    + '<div style="padding-top:4px"><b>Office notes to be added:</b>'
+    +   recruitOfficeNotesPreview(p.office_notes) + '</div>'
     + '<div><b>Headshot:</b> ' + (p.headshot_present ? 'will be attached' : 'none on file') + '</div>'
     + '<div style="padding-top:4px;color:var(--muted)">EIN, username, active, rating and paygrade are set automatically. No pay/tax fields are sent.</div>'
     + '</div>';
@@ -10538,14 +10557,15 @@ async function recruitConvertLoadExisting(crewId){
   lines.push('Reset password + welcome email — login username set to their EIN <b style="color:var(--accent)">' + ein + '</b>');
   html += '<div class="rc-conv-send">' + lines.map(l => '<div>' + l + '</div>').join('') + '</div>';
 
+  // Nothing is appended to users.notes any more (§3.6): these go on as office
+  // notes. The old "below the existing notes" tail is GONE with it — §4's
+  // backfill turns that same frozen text into the person's "Earlier notes"
+  // office note, so showing it here would print the same words twice in one
+  // modal. This lists only what will be ADDED.
   html += '<div class="rc-conv-send" style="border-top:1px solid var(--border);margin-top:8px;padding-top:8px">'
-    + '<b>Notes will be added below the existing notes:</b>'
-    + (x.notes_tail
-        ? '<div style="white-space:pre-wrap;font-size:11px;line-height:1.45;margin-top:4px;color:var(--muted)">'
-          + (String(x.notes_tail).length >= 300 ? '…' : '') + ssEsc(x.notes_tail) + '</div>'
-        : '<div style="font-size:11px;margin-top:4px">(no existing notes)</div>')
-    + '<div style="white-space:pre-wrap;font-size:11px;line-height:1.45;margin-top:4px;color:var(--text)">'
-    + escapeHtml(x.notes_append || '') + '</div></div>';
+    + '<b>Office notes to be added:</b>'
+    + recruitOfficeNotesPreview(x.office_notes)
+    + '</div>';
 
   box.innerHTML = html;
   recruitConvertRecheck();
@@ -10696,10 +10716,34 @@ function recruitDetailFlip(did){
   return false;
 }
 
+// The office notes a convert or re-onboard will ADD, listed in the order they
+// will be written: the provenance note, then each ops note that was TICKED to
+// carry. Built server-side by the same helper that pushes them
+// (_office_notes_from_candidate), so the modal shows the real notes rather than
+// a description of them.
+//
+// They land permanently on the crew record and there is no edit path and no
+// delete path for them (append-only, D5), so each is shown IN FULL rather than
+// summarised — the same reasoning as the old composed-notes block it replaces.
+function recruitOfficeNotesPreview(list){
+  if(!Array.isArray(list) || !list.length)
+    return '<div style="font-size:11px;margin-top:4px">(none)</div>';
+  return list.map(function(n){
+    n = n || {};
+    var head = [ceOfficeNoteStamp(n.created_at), String(n.author_name || '')]
+                 .filter(Boolean).join(' \u00b7 ');
+    return '<div style="margin-top:6px">'
+      +      '<div style="font-size:10px;color:var(--muted)">' + escapeHtml(head) + '</div>'
+      +      '<div style="white-space:pre-wrap;font-size:11px;line-height:1.45;color:var(--text)">'
+      +        escapeHtml(String(n.body || '')) + '</div>'
+      +    '</div>';
+  }).join('');
+}
+
 // The per-step outcome blocks under the convert result — shared by the create
 // and update paths and by Finish setup, so all three report licences /
-// inductions / contract / visa / dietary / welcome the same way. Update adds a
-// Photo block and says "replaced" for the contract.
+// inductions / contract / visa / dietary / office notes / welcome the same way.
+// Update adds a Photo block and says "replaced" for the contract.
 function recruitConvertResultBlocks(d){
   const section = function(title, inner){
     return '<div class="rc-conv-send" style="border-top:1px solid var(--border);margin-top:10px;padding-top:8px">'
@@ -10784,6 +10828,20 @@ function recruitConvertResultBlocks(d){
         (!dy.ok)     ? failed('Dietary', dy.error, dy.detail)
       : (dy.skipped) ? '<div>• Dietary — already on file</div>'
       :                '<div>✓ Dietary — added</div>');
+  }
+  // Office notes (BRIEF-office-notes §3.6). d.office_notes is a step result —
+  // {ok, count, warning, error, detail} — or null when there was nothing to
+  // write. NO "already on file" line: the notes carry an origin_key and the
+  // endpoint does INSERT IGNORE, so a retry is a no-op at the database and
+  // "added" is honest whether this run or an earlier one wrote them.
+  if(d.office_notes){
+    const on = d.office_notes;
+    html += section('Office notes',
+        (!on.ok) ? failed('Office notes', on.error, on.detail)
+                 : '<div>✓ Office notes — ' + Number(on.count || 0) + ' added</div>'
+                   + (on.warning
+                       ? '<div style="color:var(--warn)">' + escapeHtml(on.warning) + '</div>'
+                       : ''));
   }
   // Photo (update path only): {ok, backup?} or {ok:false, skipped, error}.
   if(d.photo){
@@ -14622,7 +14680,8 @@ async function adminAddUser(){
     + efRow('Emergency name',  efInput('au-ec-name',''))
     + efRow('Emergency phone', efInput('au-ec-phone','','tel'))
     + efRow('Crew groups',     auGroupsHtml(look.crew_groups))
-    + efRow('Notes',           efTextarea('au-notes',''))
+    + efRow('First office note', efTextarea('au-notes','')
+        + '<div style="font-size:10px;color:var(--muted);padding-top:3px">Optional. Only Gig Power staff can see office notes.</div>')
     + efRow('Profile picture', '<input id="au-photo" type="file" accept="image/*" style="width:100%;color:var(--text);font-size:12px;font-family:inherit"> <span style="font-size:10px;color:var(--muted)">optional &mdash; cropped to a thumbnail</span>')
     + '<div style="font-size:10px;color:var(--muted);padding:6px 0 0 122px">EIN <b style="color:var(--accent)">'+escapeHtml(String(ein))+'</b> will be assigned. Username = EIN. They set their own password with <b>Forgot password</b> in Crew Hub &mdash; no password is shown.</div>'
     + '<div id="au-error" style="color:var(--conflict);font-size:11px;padding:6px 0 0 122px;min-height:14px"></div>';
@@ -14659,13 +14718,19 @@ async function submitAddUser(){
     if(!r.ok || d.error) throw new Error(d.error || ('HTTP '+r.status));
     document.getElementById('entity-modal-title').textContent = 'Crew member created';
     document.getElementById('entity-modal-sub').textContent   = '';
+    // The first office note is best-effort and the record is created either way,
+    // so a failure is reported here rather than thrown — otherwise the operator
+    // would read "couldn't create" about somebody who now exists.
+    const onWarn = d.office_note_warning
+      ? '<div class="rc-conv-warn" style="margin-top:10px">' + escapeHtml(d.office_note_warning) + '</div>'
+      : '';
     document.getElementById('entity-modal-body').innerHTML =
         '<div style="font-size:13px;color:var(--text);padding:6px 0;line-height:1.7">'
       + escapeHtml(first+' '+last)+' was added to SmartStaff.<br>'
       + 'EIN / username: <b style="color:var(--accent)">'+escapeHtml(String(d.ein))+'</b><br>'
       + 'Password: none is shown. Ask them to open Crew Hub and tap <b>Forgot password</b> &mdash; '
       + 'a link goes to the email or mobile you entered. You can also use <b>Text reset link</b> on their record.'
-      + '</div>';
+      + '</div>' + onWarn;
     document.getElementById('entity-modal-actions').innerHTML =
         entityBtn('Add another','adminAddUser()')
       + entityBtn('Done','closeEntityModal()',{primary:true});
@@ -15493,15 +15558,33 @@ async function openCrewEdit(id, opts){
   // Admins get the photo as a button: hover shows "📷 Update", click opens the
   // crew photo dialog (5.84.0). Everyone else sees the plain photo.
   window._ceHdrPhoto = {id: c.id, name: window._crewEditName, ein: c.ein};
+  // Office notes are admin + operations only (addendum A3). One flag decides the
+  // header block AND the tab, so the two can never disagree.
+  const _ceOnAllowed = (window._cohort === 'admin' || window._cohort === 'operations');
   const _cePhoto = (c.id != null && window._cohort === 'admin')
     ? '<button type="button" class="ce-photo-btn" title="Update photo" onclick="ceUpdatePhoto()">'
       + _cePhotoImgHtml(c.id) + '<span class="ce-photo-ovl">\ud83d\udcf7 Update</span></button>'
     : _cePhotoImgHtml(c.id);
+  // The header's office-notes block: the LATEST note, read-only, clamped to three
+  // lines, with a byline under it. Clicking it opens the Office notes tab, which
+  // is where the thread and the composer live — there is nothing to type here.
+  //
+  // For any other cohort this is '' and the header has one fewer child, so
+  // Reliability and the photo close up on their own (addendum A3). NOT an empty
+  // div and not a "hidden" message: a leadership session should see no sign that
+  // office notes exist.
+  const _ceOnHdr = _ceOnAllowed
+    ? '<div class="ce-hdr-notes" id="ce-on-hdr" onclick="ceShowTab(\'' + String(c.id) + '\',\'officenotes\')"'
+      +   ' title="Open the Office notes tab">'
+      +   '<div class="ce-hdr-notes-label">Office notes</div>'
+      +   '<div class="ce-on-latest" id="ce-on-latest">Loading\u2026</div>'
+      +   '<div class="ce-on-byline" id="ce-on-byline"></div>'
+      + '</div>'
+    : '';
   const ceHeader =
       '<div class="ce-hdr">'
     +   '<div class="ce-hdr-left">' + crewStatsHtml({stats: c.stats}) + _ceVisaBadge(c) + '</div>'
-    +   '<div class="ce-hdr-notes"><div class="ce-hdr-notes-label">Notes</div>'
-    +     '<textarea id="ce-notes" rows="4" placeholder="No notes">' + escapeHtml(c.notes == null ? '' : String(c.notes)) + '</textarea></div>'
+    +   _ceOnHdr
     +   '<div class="ce-hdr-right">' + _cePhoto + '</div>'
     + '</div>';
 
@@ -15525,7 +15608,8 @@ async function openCrewEdit(id, opts){
     + efRow('New password',    efInput('ce-password', '', 'text') + '<div style="font-size:10px;color:var(--muted);padding-top:3px">Leave blank to keep current. Sets a new login password.</div>')
     + '<div id="ce-error" style="color:var(--conflict);font-size:11px;padding:6px 0 0;min-height:14px"></div>';
 
-  window._ceLoaded = {inductions:false, licences:false, visa:false, documents:false, payslips:false, emergency:false, dietary:false, shifts:false, hours:false, unavail:false};
+  window._ceLoaded = {inductions:false, licences:false, visa:false, documents:false, payslips:false, emergency:false, dietary:false, officenotes:false, shifts:false, hours:false, unavail:false};
+  window._ceOfficeNotes = null;   // the header's read, reused by the tab
 
   const ceTabBar =
       '<div style="display:flex;gap:2px;border-bottom:1px solid var(--border);margin-bottom:12px;flex-wrap:wrap">'
@@ -15535,7 +15619,11 @@ async function openCrewEdit(id, opts){
         // signature and commencement terms. Both tabs are absent for every other
         // cohort, not merely disabled.
         .concat(window._cohort === 'admin' ? [['visa','Visa'],['documents','Documents']] : [])
-        .concat([['payslips','Payslips'],['emergency','Emergency'],['dietary','Dietary'],['hours','Hours'],['unavail','Unavailability']])).map(function(t){
+        .concat([['payslips','Payslips'],['emergency','Emergency'],['dietary','Dietary']])
+        // Office notes: admin + operations only (addendum A3), the same way Visa
+        // and Documents are admin-only above. The tab is ABSENT, not disabled.
+        .concat(_ceOnAllowed ? [['officenotes','Office notes']] : [])
+        .concat([['hours','Hours'],['unavail','Unavailability']])).map(function(t){
         return '<button type="button" id="ce-tabbtn-'+t[0]+'" onclick="ceShowTab(\''+String(c.id)+'\',\''+t[0]+'\')" '
           + 'style="background:none;border:none;border-bottom:2px solid transparent;color:var(--muted);font-family:\'Rajdhani\',sans-serif;font-size:13px;font-weight:600;letter-spacing:.04em;padding:7px 10px;cursor:pointer">'+t[1]+'</button>';
       }).join('')
@@ -15552,6 +15640,7 @@ async function openCrewEdit(id, opts){
     + '<div id="ce-panel-payslips" style="display:none"></div>'
     + '<div id="ce-panel-emergency" style="display:none"></div>'
     + '<div id="ce-panel-dietary" style="display:none"></div>'
+    + '<div id="ce-panel-officenotes" style="display:none"></div>'
     + '<div id="ce-panel-shifts" style="display:none"></div>'
     + '<div id="ce-panel-hours" style="display:none"></div>'
     + '<div id="ce-panel-unavail" style="display:none"></div>';
@@ -15564,6 +15653,9 @@ async function openCrewEdit(id, opts){
         : '')
     + entityBtn('Save changes', "submitCrewEdit('"+String(c.id)+"')", {primary:true, id:'ce-submit'});
   ceSnapshot();
+  // One GET serves the header AND the tab: it caches into window._ceOfficeNotes
+  // and ceLoadOfficeNotes reuses it rather than reading again.
+  if(_ceOnAllowed) ceLoadOfficeNotesHeader(c.id);
   if(window._cohort === 'admin') ceLoadGradeStale(c.id);
   var _ceTab = opts.tab || 'details';
   ceShowTab(String(c.id), _ceTab);
@@ -17133,7 +17225,9 @@ async function _ceSaveDetails(id){
     emergency_phone: val('ce-ec-phone'),
     rating: val('ce-rating'),
     active: (document.getElementById('ce-active')||{value:'1'}).value,
-    notes: val('ce-notes'),
+    // No `notes` (BRIEF-office-notes §3.4): users.notes is frozen at this
+    // release and nothing in THE GOAT writes it again, and api_admin_update_crew
+    // drops the field server-side too.
     groups: Array.from(document.querySelectorAll('.ce-group:checked')).map(function(x){return x.value;}).join(',')
   };
   const pw = val('ce-password');
@@ -17168,7 +17262,7 @@ async function _ceSaveDetails(id){
 
 // ── Edit Crew Member: tabbed panels (Details / Inductions / Shifts / Unavailability) ──
 function ceShowTab(id, tab){
-  ['details','inductions','licences','visa','documents','payslips','emergency','dietary','shifts','hours','unavail'].forEach(function(t){
+  ['details','inductions','licences','visa','documents','payslips','emergency','dietary','officenotes','shifts','hours','unavail'].forEach(function(t){
     var panel = document.getElementById('ce-panel-'+t);
     var btn   = document.getElementById('ce-tabbtn-'+t);
     var on    = (t===tab);
@@ -17186,6 +17280,7 @@ function ceShowTab(id, tab){
   if(tab==='payslips'   && !window._ceLoaded.payslips){   window._ceLoaded.payslips = true;   ceLoadPayslips(id); }
   if(tab==='emergency'  && !window._ceLoaded.emergency){  window._ceLoaded.emergency = true;  ceLoadEmergency(id); }
   if(tab==='dietary'    && !window._ceLoaded.dietary){    window._ceLoaded.dietary = true;    ceLoadDietary(id); }
+  if(tab==='officenotes'&& !window._ceLoaded.officenotes){window._ceLoaded.officenotes = true; ceLoadOfficeNotes(id); }
   if(tab==='shifts'     && !window._ceLoaded.shifts){     window._ceLoaded.shifts = true;     ceLoadShifts(id); }
   if(tab==='hours'      && !window._ceLoaded.hours){      window._ceLoaded.hours = true;      ceLoadHours(id); }
   if(tab==='unavail'    && !window._ceLoaded.unavail){    window._ceLoaded.unavail = true;    ceLoadUnavail(id); }
@@ -17848,7 +17943,7 @@ function ceMessageForDeletedLicence(crewId){
 }
 
 function _ceVisibleTab(){
-  var tabs = ['details','inductions','licences','visa','documents','payslips','emergency','dietary','shifts','hours','unavail'];
+  var tabs = ['details','inductions','licences','visa','documents','payslips','emergency','dietary','officenotes','shifts','hours','unavail'];
   for(var i = 0; i < tabs.length; i++){
     var p = document.getElementById('ce-panel-' + tabs[i]);
     if(p && p.style.display === 'block') return tabs[i];
@@ -18474,6 +18569,278 @@ async function ceDietarySave(id, state){
   ceRenderDietaryView(id);
   ceMarkDietary(id);
 }
+
+// ── Office notes (BRIEF-office-notes §3.4 header, §3.5 tab) ─────────────────
+// The office's own notes on a crew RECORD: a thread, newest first, written and
+// read by admin and operations only (addendum A1). CREW NEVER SEE THESE, and
+// they are NOT the crew-facing Crew Notes tab on the Booking/Call dialogs (D8).
+//
+// ONE GET SERVES BOTH SURFACES. ceLoadOfficeNotesHeader caches the response in
+// window._ceOfficeNotes and ceLoadOfficeNotes reuses it, so opening the tab
+// after the record has loaded costs no round trip.
+//
+// APPEND-ONLY, except that the author may take back their own note within ten
+// minutes (D5). There is no edit path anywhere here, by design.
+
+const CE_ON_MAX = 4000;           // goat_office_notes_max_body()
+const CE_ON_DELETE_WINDOW = 600;  // seconds — goat_office_notes_delete_window()
+
+// GET the thread. Throws with the server's own message, which both callers show
+// in their own words; on success the thread is cached for the other surface.
+async function ceOfficeNotesFetch(id){
+  const r = await fetch('/api/admin/crew/'+encodeURIComponent(id)+'/office-notes');
+  const d = await r.json().catch(function(){ return {}; });
+  if(!r.ok || d.error) throw new Error(d.error || ('HTTP '+r.status));
+  window._ceOfficeNotes = d;
+  return d;
+}
+
+// Is `id` still the record on screen? openCrewEdit is async, so opening one crew
+// member and then another quickly leaves the first read in flight -- and these
+// notes are per-person and private, so landing one on the wrong record is not a
+// cosmetic glitch. _ceHdrPhoto.id is set fresh by every openCrewEdit.
+function ceOfficeNotesStillOpen(id){
+  var open = window._ceHdrPhoto && window._ceHdrPhoto.id;
+  return String(open == null ? '' : open) === String(id);
+}
+
+// The header block. NEVER BLANK AND SILENT: an empty thread says so and a
+// failure says so, because a blank box beside Reliability reads as "no notes"
+// and that is a different fact from "we could not ask".
+async function ceLoadOfficeNotesHeader(id){
+  if(!document.getElementById('ce-on-latest')) return;
+  try{
+    await ceOfficeNotesFetch(id);
+  }catch(e){
+    if(!ceOfficeNotesStillOpen(id)) return;
+    var box = document.getElementById('ce-on-latest');   // the modal may have moved on
+    if(box){ box.className = 'ce-on-latest empty'; box.textContent = 'Office notes unavailable'; }
+    var bl = document.getElementById('ce-on-byline');
+    if(bl) bl.textContent = '';
+    return;
+  }
+  if(!ceOfficeNotesStillOpen(id)) return;   // a newer record is loading
+  ceRenderOfficeNotesHeader();
+}
+
+// Draw the header from the cached thread. Separate from the load so adding or
+// deleting a note refreshes it without a second GET.
+function ceRenderOfficeNotesHeader(){
+  var box = document.getElementById('ce-on-latest');
+  var bl  = document.getElementById('ce-on-byline');
+  if(!box) return;
+  var notes = ((window._ceOfficeNotes || {}).notes) || [];
+  if(!notes.length){
+    box.className = 'ce-on-latest empty';
+    box.textContent = 'No office notes';
+    if(bl) bl.textContent = '';
+    return;
+  }
+  var n = notes[0];
+  box.className = 'ce-on-latest';
+  // textContent, not innerHTML: it escapes by construction, so a note
+  // containing < or & cannot become markup however it was typed.
+  box.textContent = decodeEntities(String(n.body || ''));
+  if(bl) bl.textContent = ceOfficeNoteByline(n, notes.length);
+}
+
+// "{dd/mm/yyyy HH:MM} · {author}", plus "· {n} notes" when `total` says the
+// thread has more than one. 24-hour throughout (24-hour-time rule).
+function ceOfficeNoteByline(n, total){
+  var bits = [];
+  var when = ceOfficeNoteStamp(n && n.created_at);
+  if(when) bits.push(when);
+  if(n && n.author_name) bits.push(String(n.author_name));
+  if(Number(total || 0) > 1) bits.push(total + ' notes');
+  return bits.join(' · ');
+}
+
+// Where a note came from. '' for one somebody typed here — the byline already
+// names them, and a tag on every note would be noise.
+function ceOfficeNoteSourceTag(src){
+  if(src === 'recruitment') return 'From recruitment';
+  if(src === 'migrated')    return 'Earlier notes';
+  return '';
+}
+
+// Live character count against the server's 4,000, in CODE POINTS (Array.from)
+// and not s.length: JS counts UTF-16 units, so an emoji is 2 there and 1 to the
+// PHP's mb_strlen. Counting units would refuse text the server would have taken.
+function ceOfficeNoteCount(){
+  var el  = document.getElementById('ce-on-body');
+  var out = document.getElementById('ce-on-count');
+  if(!el || !out) return;
+  var n = Array.from(String(el.value || '')).length;
+  out.textContent = n + ' / ' + CE_ON_MAX;
+  out.style.color = (n > CE_ON_MAX) ? 'var(--conflict)' : 'var(--muted)';
+}
+
+// May the Delete link be DRAWN for this note? Re-checked on every render, not
+// trusted from the read: can_delete was computed when the thread was fetched and
+// a note deletable then may not be now.
+//
+// THE SERVER IS THE AUTHORITY. office-notes-delete.php re-tests every clause in
+// SQL and answers 409; this only decides whether to offer the link, which is
+// also why comparing created_at (Melbourne wall-clock, written by PHP's date())
+// against the machine's own clock is good enough here.
+function ceOfficeNoteCanDelete(n){
+  if(!n || !n.can_delete) return false;
+  var m = String(n.created_at || '').match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2}):(\d{2})/);
+  if(!m) return false;
+  var made = new Date(Number(m[1]), Number(m[2])-1, Number(m[3]),
+                      Number(m[4]), Number(m[5]), Number(m[6]));
+  return ((Date.now() - made.getTime()) / 1000) < CE_ON_DELETE_WINDOW;
+}
+
+// The tab. Reuses the header's read when there is one.
+async function ceLoadOfficeNotes(id){
+  var panel = document.getElementById('ce-panel-officenotes');
+  if(!panel) return;
+  if(window._ceOfficeNotes){ ceRenderOfficeNotes(id); return; }
+  panel.innerHTML = '<div style="color:var(--muted);font-size:12px;padding:8px 0">Loading office notes…</div>';
+  try{
+    await ceOfficeNotesFetch(id);
+  }catch(e){
+    if(!ceOfficeNotesStillOpen(id)) return;
+    panel = document.getElementById('ce-panel-officenotes');
+    if(panel) panel.innerHTML = '<div style="color:var(--conflict);font-size:12px;padding:8px 0;line-height:1.5">Couldn’t load office notes: '+escapeHtml(e.message)+'</div>';
+    return;
+  }
+  if(!ceOfficeNotesStillOpen(id)) return;   // a newer record is loading
+  ceRenderOfficeNotes(id);
+}
+
+function ceRenderOfficeNotes(id){
+  var panel = document.getElementById('ce-panel-officenotes');
+  if(!panel) return;
+  var sid   = String(id).replace(/[^0-9]/g,'');
+  var notes = ((window._ceOfficeNotes || {}).notes) || [];
+  // Keep whatever is half-typed: a delete, or a REFUSED delete, re-renders the
+  // whole panel and must not cost somebody the note they were writing.
+  var keep = (document.getElementById('ce-on-body') || {}).value || '';
+
+  // THE COMPOSER IS AT THE TOP. Adding a note is the common action and it should
+  // not be at the foot of a thread that grows forever. No cohort check here:
+  // the tab itself is absent for anyone who may not write (addendum A3), so
+  // everyone who can see this can use it.
+  var html =
+      '<div style="padding-bottom:4px">'
+    +   '<textarea id="ce-on-body" rows="3" oninput="ceOfficeNoteCount()" '
+    +     'placeholder="Add a note — only Gig Power staff can see this" '
+    +     'style="width:100%;box-sizing:border-box;font-size:13px;padding:6px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:4px;resize:vertical"></textarea>'
+    +   '<div style="display:flex;align-items:center;gap:10px;padding-top:6px;flex-wrap:wrap">'
+    +     entityBtn('Add note', "ceOfficeNoteAdd('"+sid+"')", {primary:true, id:'ce-on-add'})
+    +     '<span id="ce-on-count" style="font-size:11px;color:var(--muted)"></span>'
+    +   '</div>'
+    +   '<div id="ce-on-error" style="color:var(--conflict);font-size:12px;padding:6px 0 0;min-height:14px;line-height:1.5"></div>'
+    + '</div>';
+
+  if(!notes.length){
+    html += '<div style="border-top:1px solid var(--border);color:var(--muted);font-size:12px;padding:10px 0">No office notes yet.</div>';
+  }
+
+  notes.forEach(function(n){
+    var tag = ceOfficeNoteSourceTag(n.source);
+    html += '<div style="border-top:1px solid var(--border);padding:9px 0">'
+         +    '<div style="font-size:13px;color:var(--text);line-height:1.55;white-space:pre-wrap">'
+         +      escapeHtml(decodeEntities(String(n.body || ''))) + '</div>'
+         +    '<div style="display:flex;align-items:center;gap:10px;padding-top:5px;flex-wrap:wrap">'
+         +      '<span style="font-size:11px;color:var(--muted)">'
+         +        escapeHtml(ceOfficeNoteByline(n, 1)) + '</span>'
+         +      (tag
+                  ? '<span style="font-size:10px;color:var(--muted);border:1px solid var(--border);border-radius:3px;padding:1px 5px">'
+                    + escapeHtml(tag) + '</span>'
+                  : '')
+         +      (ceOfficeNoteCanDelete(n)
+                  ? '<a href="#" onclick="ceOfficeNoteDelete(\'' + sid + '\',' + Number(n.id) + ');return false;" '
+                    + 'style="font-size:11px;color:var(--conflict);text-decoration:none">Delete</a>'
+                  : '')
+         +    '</div>'
+         +  '</div>';
+  });
+
+  panel.innerHTML = html;
+  var box = document.getElementById('ce-on-body');
+  if(box && keep) box.value = keep;
+  ceOfficeNoteCount();
+}
+
+async function ceOfficeNoteAdd(id){
+  var err = document.getElementById('ce-on-error');
+  var el  = document.getElementById('ce-on-body');
+  var btn = document.getElementById('ce-on-add');
+  if(err) err.textContent = '';
+  if(!el) return;
+  var text = String(el.value || '').trim();
+  if(!text){ if(err) err.textContent = 'Type the note first.'; return; }
+  // The same limit as office-notes-add.php, checked here so the operator isn't
+  // sent round a server trip for it. PHP stays the authority.
+  if(Array.from(text).length > CE_ON_MAX){
+    if(err) err.textContent = 'That note is longer than ' + CE_ON_MAX + ' characters. Shorten it.';
+    return;
+  }
+  if(btn){ btn.disabled = true; btn.textContent = 'Adding…'; }
+  var data;
+  try{
+    var r = await fetch('/api/admin/crew/'+encodeURIComponent(id)+'/office-notes', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({body: text})
+    });
+    data = await r.json().catch(function(){ return {}; });
+    if(!r.ok || data.error) throw new Error(data.error || ('HTTP '+r.status));
+  }catch(e){
+    if(btn){ btn.disabled = false; btn.textContent = 'Add note'; }
+    var err2 = document.getElementById('ce-on-error');
+    if(err2) err2.textContent = e.message;
+    return;
+  }
+  // PREPEND rather than re-read: the response carries the stored row, so the
+  // thread is right without a second round trip. The composer is cleared first
+  // so the render does not carry the text back in.
+  el.value = '';
+  window._ceOfficeNotes = window._ceOfficeNotes || {notes: [], count: 0};
+  if(!Array.isArray(window._ceOfficeNotes.notes)) window._ceOfficeNotes.notes = [];
+  if(data.note) window._ceOfficeNotes.notes.unshift(data.note);
+  window._ceOfficeNotes.count = window._ceOfficeNotes.notes.length;
+  ceRenderOfficeNotes(id);
+  ceRenderOfficeNotesHeader();
+  crewViewCardInvalidate();   // the hover card is caching the old latest note
+}
+
+async function ceOfficeNoteDelete(id, noteId){
+  var ok = await goatChoice({
+    title: 'Delete this note?',
+    html:  goatChoiceText('Delete this note? This can’t be undone.'),
+    buttons: [{label:'Delete', value:true, primary:true},
+              {label:'Keep it', value:false}]
+  });
+  if(!ok) return;
+  try{
+    var r = await fetch('/api/admin/crew/'+encodeURIComponent(id)+'/office-notes/'
+                        + encodeURIComponent(noteId) + '/delete', {method:'POST'});
+    var data = await r.json().catch(function(){ return {}; });
+    if(!r.ok || data.error) throw new Error(data.error || ('HTTP '+r.status));
+  }catch(e){
+    // A 409 is the server's ANSWER, not a fault: the ten minutes are up, or the
+    // note was never this viewer's to take back. Show it and RE-READ, so the
+    // link goes away and the thread on screen matches the server. The message is
+    // set after the re-render, which rebuilds the panel it lives in.
+    var msg = e.message;
+    try{ await ceOfficeNotesFetch(id); }catch(e2){}
+    ceRenderOfficeNotes(id);
+    ceRenderOfficeNotesHeader();
+    var err = document.getElementById('ce-on-error');
+    if(err) err.textContent = msg;
+    return;
+  }
+  var notes = ((window._ceOfficeNotes || {}).notes) || [];
+  window._ceOfficeNotes.notes = notes.filter(function(n){ return Number(n.id) !== Number(noteId); });
+  window._ceOfficeNotes.count = window._ceOfficeNotes.notes.length;
+  ceRenderOfficeNotes(id);
+  ceRenderOfficeNotesHeader();
+  crewViewCardInvalidate();
+}
+
 
 
 function licEditForm(id, licId){
@@ -22881,9 +23248,15 @@ function _ceDetailsState(){
     parts.push((el.id || el.className || el.name || '') + '=' +
       ((el.type === 'checkbox' || el.type === 'radio') ? (el.checked ? '1' : '0') + ':' + el.value : el.value));
   });
-  // Notes moved to the header (5.62.0) and is outside the panel; include it.
-  var hn = document.querySelector('.ce-hdr-notes #ce-notes');
-  if(hn) parts.push('ce-notes=' + hn.value);
+  // Unsaved text in the Office notes composer counts as dirty, so leaving the
+  // record does not silently drop a note somebody has typed but not added. The
+  // old header `notes` textarea is gone (§3.4): nothing in Details writes
+  // users.notes any more, so there is nothing of it left to snapshot.
+  // Only when there IS text: the snapshot is taken when the record opens, before
+  // the Office notes tab exists, so counting an EMPTY composer would make the
+  // record dirty the moment somebody merely opened the tab.
+  var on = document.getElementById('ce-on-body');
+  if(on && on.value.trim()) parts.push('ce-on-body=' + on.value);
   return parts.join('\u0001');
 }
 function ceSnapshot(){ window._ceSnapshot = _ceDetailsState(); }
@@ -26539,6 +26912,31 @@ function goatFmtStamp(s){
   const MO = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
   const wd = WD[new Date(Date.UTC(d[0], d[1]-1, d[2])).getUTCDay()];
   return wd+' '+d[2]+' '+MO[d[1]-1]+' '+String(t[0]||0).padStart(2,'0')+':'+String(t[1]||0).padStart(2,'0');
+}
+
+// An office note's created_at ("2026-12-01 14:05:00") -> "01/12/2026 14:05".
+// 24-HOUR, per the 24-hour-time rule, and NO Date() anywhere near it: the stamp
+// is already Melbourne local (office-notes-add.php writes PHP's date()), so
+// parsing it as a Date would re-read it in the viewer's own timezone and shift
+// every byline on a machine set to anything else.
+function ceOfficeNoteStamp(s){
+  var m = String(s||'').match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})/);
+  return m ? (m[3]+'/'+m[2]+'/'+m[1]+' '+m[4]+':'+m[5]) : '';
+}
+
+// "{dd/mm/yyyy HH:MM} · {author}", plus "· {n} notes" when the thread has more
+// than one. '' when there is nothing to say — which is also what an older
+// /api/crew-cards payload with no notes_meta gives, so the note still shows
+// with no byline rather than an empty line.
+function officeNoteBylineHtml(meta){
+  if(!meta) return '';
+  var bits = [];
+  var when = ceOfficeNoteStamp(meta.created_at);
+  if(when) bits.push(when);
+  if(meta.author_name) bits.push(String(meta.author_name));
+  if(Number(meta.count||0) > 1) bits.push(meta.count + ' notes');
+  if(!bits.length) return '';
+  return '<div class="cc-notes-byline">' + escapeHtml(bits.join(' \u00b7 ')) + '</div>';
 }
 
 /** Seconds -> "43s" / "12m" / "3.5h" / "2d". Rounded on purpose: nobody is
@@ -34599,16 +34997,20 @@ function crewViewCardBody(st){
   if(st.loading) return '<div class="cc-sh-empty">Loading\u2026</div>';
   if(st.error)   return '<div class="cc-sh-empty">Couldn\u2019t load notes and shifts.</div>';
   if(!st.card)   return '<div class="cc-sh-empty">No details on file.</div>';
-  const crew = { notes: st.card.notes, stats: st.card.stats, shifts: st.card.shifts || [] };
+  const crew = { notes: st.card.notes, notes_meta: st.card.notes_meta,
+                 stats: st.card.stats, shifts: st.card.shifts || [] };
   // A failed shift read must not read as a free diary.
   const shifts = st.shifts_ok
     ? crewShiftsHtml(crew, st.span)
     : '<div class="cc-sh-label">Shifts \u00b148h of now</div><div class="cc-sh-empty">Shifts unavailable</div>';
+  // The latest office note plus its byline — see showCrewCard for why an empty
+  // one reads as "no notes" rather than as anything about access.
   const hasNotes = crew.notes && String(crew.notes).trim();
   const notes = hasNotes
     ? '<div class="cc-notes">'+escapeHtml(decodeEntities(crew.notes))+'</div>'
+      + officeNoteBylineHtml(crew.notes_meta)
     : '<div class="cc-notes empty">No notes on file</div>';
-  return crewStatsHtml(crew) + shifts + '<div class="cc-notes-label">Notes</div>' + notes;
+  return crewStatsHtml(crew) + shifts + '<div class="cc-notes-label">Office notes</div>' + notes;
 }
 
 function crewViewCardShow(t, tok){

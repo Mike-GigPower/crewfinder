@@ -24,6 +24,7 @@ from html import unescape as _html_unescape
 import time
 from datetime import datetime, timedelta
 from flask import Flask, jsonify, request, render_template, session, redirect, url_for, Response, send_file
+from flask import has_request_context
 from bs4 import BeautifulSoup
 import requests as _requests
 import health as _health
@@ -4447,6 +4448,24 @@ def _get_unavails_for_window(ss, start_dt, end_dt):
     return out
 
 
+def _office_notes_cohort_ok():
+    """True when THIS request's session may read office notes (addendum A3).
+
+    Read from the Flask session's cohort, the way every office-notes route reads
+    it, and never from anything a client sends.
+
+    FALSE OUTSIDE A REQUEST, which is not a corner case here: fetch_crew_bulk()
+    also runs on the 15-minute crew-cache refresh thread (_do_cache_refresh ->
+    _get_all_crew), where there is no request, no session, and session.get()
+    raises outright. That rebuild discards `notes` anyway -- the cache it writes
+    holds name, phone, ids, groups, rating, inductions and postcode, never notes
+    -- so skipping the call there costs nothing, and it keeps office notes out of
+    a file that every cohort's requests go on to read."""
+    if not has_request_context():
+        return False
+    return current_cohort() in ("admin", "operations")
+
+
 def fetch_crew_bulk(ss, include_inactive=False):
     """Bulk fetch every crew member with name, mobile, rating, groups, and
     inductions in one HTTP call, via /ajax/crew/list-crew-bulk.php.
@@ -4496,12 +4515,57 @@ def fetch_crew_bulk(ss, include_inactive=False):
             "inductions": c.get("inductions") or {},
             "ein":        c.get("ein") or c.get("id"),  # prefer endpoint EIN; fall back to userID
             "postcode":   str(c.get("postcode") or "").strip(),
-            "notes":      c.get("notes") or "",          # users.notes — for the name-hover card
+            # NEVER users.notes from this payload. It is frozen pre-migration
+            # text — §4 copies it into the thread as each person's first note and
+            # nothing writes it again — so showing it would look current and
+            # would not be. list-crew-bulk.php still sends it to admin/operations
+            # for GOATs older than this release (brief §5 drops it once they have
+            # all updated), and for every other cohort and the Crew Hub service
+            # key addendum A4 has it omit the key entirely. Either way the office
+            # notes read below is the only thing that fills these three.
+            "notes":      "",            # latest office note's body
+            "notes_meta": {},            # {author_name, created_at, count} for the byline
+            "notes_text": "",            # every live body, for the Crew Finder filter
             "stats":      c.get("stats") or {},   # Late / No-show tallies for the hover card
         }
         if lic_ok:
             entry["licences"] = c.get("licences") or []
         out.append(entry)
+
+    # ── Office notes: the ONE read every consumer of crew notes goes through ──
+    # The crew record header, both hover cards and the Crew Finder notes filter
+    # all read what this sets, so exactly one place knows where a crew note comes
+    # from now.
+    #
+    # ADMIN + OPERATIONS ONLY (addendum A3), decided from the SESSION cohort. For
+    # any other cohort the call is SKIPPED rather than made and discarded, and it
+    # is NOT logged as a failure: that is the rule, not an error. The three keys
+    # then stay exactly as initialised above — empty — and there is NO FALLBACK
+    # to users.notes anywhere on this path. Nothing below may add one: the old
+    # value is still on the wire for admin/operations until §5 ships, and a
+    # fallback would hand a leadership client the pre-migration notes that A1
+    # says they must not see.
+    if out and _office_notes_cohort_ok():
+        on_map, on_err = ss_office_notes_bulk(ss, [c["id"] for c in out])
+        if on_err:
+            # Notes are not worth losing the roster over. Every caller needs the
+            # crew list far more than it needs a note, and two of them (convert's
+            # duplicate guard, Finish setup's precondition) would otherwise fail
+            # a conversion over a notes outage.
+            print(f"[office-notes] bulk failed: {on_err}")
+        else:
+            for entry in out:
+                rec = on_map.get(str(entry["id"]))
+                if not isinstance(rec, dict):
+                    continue   # absent = no live notes, which is already the state
+                latest = rec.get("latest") if isinstance(rec.get("latest"), dict) else {}
+                entry["notes"]      = latest.get("body") or ""
+                entry["notes_meta"] = {
+                    "author_name": latest.get("author_name") or "",
+                    "created_at":  latest.get("created_at") or "",
+                    "count":       int(rec.get("count") or 0),
+                }
+                entry["notes_text"] = rec.get("text") or ""
     return out, None
 
 
@@ -9002,6 +9066,10 @@ _CREW_NOTES_FOLD = (
 )
 
 
+# Unused since office notes (v5.x); kept for one release, delete after.
+# Nothing calls it: convert, the convert previews, Finish setup and Add User
+# all write crew_record_notes now and send users.notes nothing. Kept so a
+# rollback to the previous DMG needs no code, not because anything reads it.
 def _crew_notes_safe(text):
     """Fold ops-note prose into something users.notes can hold losslessly.
 
@@ -9057,6 +9125,10 @@ def _recruit_note_date(iso):
         return ""
 
 
+# Unused since office notes (v5.x); kept for one release, delete after.
+# Nothing calls it: convert, the convert previews, Finish setup and Add User
+# all write crew_record_notes now and send users.notes nothing. Kept so a
+# rollback to the previous DMG needs no code, not because anything reads it.
 def _recruit_compose_notes(ref, notes_list):
     """users.notes for a converting candidate: the provenance line plus the ops
     notes that were ticked to carry, sanitised as one string.
@@ -9269,6 +9341,10 @@ def _recruit_update_diff(current, onboarding, first="", last=""):
     return diff, name_diff
 
 
+# Unused since office notes (v5.x); kept for one release, delete after.
+# Nothing calls it: convert, the convert previews, Finish setup and Add User
+# all write crew_record_notes now and send users.notes nothing. Kept so a
+# rollback to the previous DMG needs no code, not because anything reads it.
 def _recruit_reonboard_block(composed):
     """The block appended BELOW a returning crew member's existing notes: a dated
     separator, then the same composed provenance + carried ops notes a new crew
@@ -9282,6 +9358,10 @@ def _recruit_reonboard_block(composed):
     return f"-- Re-onboarded {today.strftime('%d/%m/%Y')} --\n{composed}"
 
 
+# Unused since office notes (v5.x); kept for one release, delete after.
+# Nothing calls it: convert, the convert previews, Finish setup and Add User
+# all write crew_record_notes now and send users.notes nothing. Kept so a
+# rollback to the previous DMG needs no code, not because anything reads it.
 def _recruit_append_notes(current_notes, block):
     """Existing notes kept verbatim (history), the re-onboarding block added after
     a blank line. No existing notes -> just the block."""
@@ -9340,10 +9420,10 @@ def api_recruitment_convert_preview(cand_id):
                                  f"duplicates: {cerr}"}), 502
     email_matches, name_matches = _recruit_crew_matches(crew, first, last, email)
 
-    # The ops notes that would be carried across, composed exactly as convert will
-    # compose them, so the modal shows the REAL string rather than a description of
-    # it. Best-effort for the same reason as the convert call site: a notes outage
-    # must not stop ops previewing a conversion.
+    # The ops notes that would be carried across, built by the SAME helper convert
+    # will push, so the modal lists the REAL notes rather than a description of
+    # them. Best-effort for the same reason as the convert call site: a notes
+    # outage must not stop ops previewing a conversion.
     ref = feed_row.get("reference") or cand_id
     notes_list, nerr = _recruit_fetch_notes(cand_id)
     if nerr:
@@ -9365,8 +9445,13 @@ def api_recruitment_convert_preview(cand_id):
         "postcode":          detail.get("postcode") or "",
         "emergency_contact": detail.get("emergency_name") or "",
         "emergency_phone":   au_phone_local(detail.get("emergency_phone") or ""),
-        "notes":             _recruit_compose_notes(ref, notes_list),
     }
+    # NOT in will_send any more: notes are no longer sent to add-crew.php at all
+    # (BRIEF-office-notes §3.6). They are written afterwards as office notes, so
+    # the modal lists them separately — the provenance note, then each ticked ops
+    # note, in the order they will be written.
+    office_notes_preview, _trunc = _office_notes_from_candidate(
+        cand_id, ref, notes_list)
     # Work-rights signal for the Convert warning. Non-PII only: whether this is a
     # working-visa applicant (from the shared detail feed's work_eligibility.status)
     # and whether an admin has recorded the VEVO check (vevo_check). The warning
@@ -9385,6 +9470,7 @@ def api_recruitment_convert_preview(cand_id):
         # part from the single name field and ops should check it.
         "name_source":        name_source,
         "will_send":          will_send,
+        "office_notes":       office_notes_preview,
         "headshot_present":   bool(detail.get("headshot_url")),
         "worked_with_gigpower": worked,
         "email_matches":      email_matches,
@@ -9404,7 +9490,7 @@ def api_recruitment_convert_existing(cand_id, crew_id):
     route 404s unless crew_id is one of this candidate's matches — otherwise it
     would be a way to read any crew member's details by id.
 
-    Returns {id, ein, name, active, notes_tail, notes_append, diff, name_diff,
+    Returns {id, ein, name, active, office_notes, diff, name_diff,
     has_contract, headshot_present}. has_contract is None when the documents read
     fails — the modal then says "replace contract (if one is on file)"."""
     from html import unescape
@@ -9439,28 +9525,32 @@ def api_recruitment_convert_existing(cand_id, crew_id):
     diff, name_diff = _recruit_update_diff(
         current, _recruit_onboarding_fields(feed_row, detail), first, last)
 
-    # The block that will be appended, composed exactly as the update will compose
-    # it (best-effort notes, same as preview) so the modal shows the real text.
+    # The office notes the update will ADD — built by the same helper that pushes
+    # them, so the modal lists the real notes (best-effort fetch, as on the create
+    # preview). Nothing is appended to users.notes any more (§3.6).
     ref = feed_row.get("reference") or cand_id
     notes_list, nerr = _recruit_fetch_notes(cand_id)
     if nerr:
         notes_list = []
-    notes_append = _recruit_reonboard_block(_recruit_compose_notes(ref, notes_list))
+    office_notes_preview, _trunc = _office_notes_from_candidate(
+        cand_id, ref, notes_list, reonboard=True)
 
     # Same read the Manage Crew documents panel uses; one small call.
     docs, derr = ss_list_documents(ss, crew_id)
     has_contract = None if derr else any(
         (d or {}).get("doc_type") == "contract" for d in (docs or []))
 
-    notes = unescape(str(current.get("notes") or ""))
     return jsonify({
         "id":               crew_id,
         "ein":              str(current.get("ein") or ""),
         "name":             " ".join(p for p in (unescape(str(current.get("firstname") or "")),
                                                  unescape(str(current.get("lastname") or ""))) if p),
         "active":           str(current.get("active") or "") == "1",
-        "notes_tail":       notes[-300:],
-        "notes_append":     notes_append,
+        # NO notes_tail. It was the tail of the frozen users.notes, and §4's
+        # backfill turns that same text into the person's "Earlier notes" office
+        # note — so showing it here would print the same words twice in one modal
+        # from two angles. The preview shows only what will be ADDED.
+        "office_notes":     office_notes_preview,
         "diff":             diff,
         "name_diff":        name_diff,
         "has_contract":     has_contract,
@@ -9518,22 +9608,25 @@ def _recruit_convert_update(ss, cand_id, feed_row, detail, first, last, body):
             fields_out[d["field"]] = d["new"]
     updated_fields = list(fields_out.keys())
 
-    # 4. Always: reactivate (D3), temp password (D7), username back to the EIN so
-    #    the welcome email's "log in with your EIN" is true (update-crew.php reads
-    #    the EIN from the row itself), and the re-onboarding notes APPENDED below
-    #    the existing ones. Notes fetch is best-effort, as on the create path.
+    # 4. Always: reactivate (D3), temp password (D7), and username back to the EIN
+    #    so the welcome email's "log in with your EIN" is true (update-crew.php
+    #    reads the EIN from the row itself). Notes fetch is best-effort, as on the
+    #    create path.
+    #
+    #    NO users.notes WRITE HERE ANY MORE (BRIEF-office-notes §3.6). The
+    #    re-onboarding block used to be appended to the existing text; the notes
+    #    now go on as OFFICE NOTES at step 7c, after the commit. That also means
+    #    this step no longer touches the one field the backfill is about to copy.
     ref = feed_row.get("reference") or cand_id
     notes_list, nerr = _recruit_fetch_notes(cand_id)
     if nerr:
         print(f"[recruitment] convert-update notes fetch failed ({nerr}) — "
-              "appending the provenance line only")
+              "writing the provenance note only")
         notes_list = []
-    block = _recruit_reonboard_block(_recruit_compose_notes(ref, notes_list))
     fields_out["active"] = "1"
     temp_pw = _new_temp_password()
     fields_out["password"] = temp_pw
     fields_out["username_to_ein"] = "1"
-    fields_out["notes"] = _recruit_append_notes(current.get("notes"), block)
 
     # 5. COMMIT POINT. One UPDATE statement in update-crew.php; on error nothing
     #    has been written anywhere, so it is safe to retry.
@@ -9600,6 +9693,21 @@ def _recruit_convert_update(ss, cand_id, feed_row, detail, first, last, body):
     dietary_result  = _push_candidate_dietary(ss, target_id, detail.get("dietary"))
     dietary_warning = _dietary_legacy_warning(dietary_result)
 
+    # 7c. Office notes (BRIEF-office-notes §3.6): a DATED re-onboarding provenance
+    #     note, then every ops note ticked to carry. Best-effort, never raising.
+    #
+    #     The provenance note's origin_key carries today's date
+    #     ("reonb:<cand>:<yyyymmdd>"), so re-onboarding the same person again
+    #     later adds a new line to the thread — which is the history worth having
+    #     — while the CARRIED notes keep "rec:<cand>:<note id>" and so are never
+    #     added twice however often convert runs.
+    try:
+        office_notes_result = _push_candidate_office_notes(
+            ss, target_id, cand_id, ref, notes_list, reonboard=True)
+    except Exception as e:
+        print(f"[recruitment] convert-update office notes push crashed: {e}")
+        office_notes_result = {"ok": False, "error": "Office notes push crashed."}
+
     # 8. Contract — REPLACE the stored one (D5).
     try:
         contract_result = _push_candidate_contract(ss, target_id, detail.get("contract"),
@@ -9662,6 +9770,7 @@ def _recruit_convert_update(ss, cand_id, feed_row, detail, first, last, body):
         "contract": contract_result,
         "visa":     visa_result,
         "dietary":  dietary_result,
+        "office_notes": office_notes_result,
         "photo":    photo_result,
         "welcome":  welcome_result,
         "portal":   portal_result,
@@ -9974,6 +10083,29 @@ def api_recruitment_finish_setup(cand_id):
     except Exception as e:
         print(f"[recruitment] finish-setup dietary push crashed: {e}")
         dietary_result = {"ok": False, "error": "Dietary push crashed."}
+    try:
+        # Office notes (BRIEF-office-notes §3.6). NO GUARD READ IS NEEDED, and
+        # that is the difference from dietary above: every note carries a
+        # deterministic origin_key and office-notes-add.php does INSERT IGNORE
+        # against uq_crn_origin, so a repeat adds nothing at the database. The
+        # thread is append-only too, so there is nothing a retry could overwrite
+        # — whereas dietary-set.php WRITES and would stamp over whatever the crew
+        # member has since typed in Crew Hub, which is why that one reads first.
+        #
+        # Convert's keys, not the re-onboarding ones: Finish setup re-runs the
+        # conversion's own steps, so "rec:<cand>:prov" is the note it is retrying.
+        # The notes fetch is best-effort, as on both convert paths.
+        fs_ref = feed_row.get("reference") or cand_id
+        fs_notes, fs_nerr = _recruit_fetch_notes(cand_id)
+        if fs_nerr:
+            print(f"[recruitment] finish-setup notes fetch failed ({fs_nerr}) — "
+                  "writing the provenance note only")
+            fs_notes = []
+        office_notes_result = _push_candidate_office_notes(
+            ss, uid, cand_id, fs_ref, fs_notes)
+    except Exception as e:
+        print(f"[recruitment] finish-setup office notes push crashed: {e}")
+        office_notes_result = {"ok": False, "error": "Office notes push crashed."}
 
     # 5. Audit — outcomes and counts ONLY. No licence types, no venue names, no
     #    dietary content: the row says what happened, never what was in it.
@@ -9983,7 +10115,8 @@ def api_recruitment_finish_setup(cand_id):
                   "licences":   _finish_setup_counts(licence_results),
                   "inductions": _finish_setup_counts(induction_results),
                   "contract":   _finish_setup_outcome(contract_result),
-                  "dietary":    _finish_setup_outcome(dietary_result)})
+                  "dietary":    _finish_setup_outcome(dietary_result),
+                  "office_notes": _finish_setup_outcome(office_notes_result)})
 
     return jsonify({
         "ok":         True,
@@ -9993,6 +10126,7 @@ def api_recruitment_finish_setup(cand_id):
         "inductions": induction_results,
         "contract":   contract_result,
         "dietary":    dietary_result,
+        "office_notes": office_notes_result,
     })
 
 
@@ -10101,7 +10235,10 @@ def api_recruitment_convert(cand_id):
         "postcode":          detail.get("postcode") or "",
         "emergency_contact": detail.get("emergency_name") or "",
         "emergency_phone":   detail.get("emergency_phone") or "",
-        "notes":             _recruit_compose_notes(ref, notes_list),
+        # users.notes is never written again (BRIEF-office-notes §3.6). The
+        # provenance line and the ticked ops notes go on as OFFICE NOTES at step
+        # 11c, after the crew record exists — a note needs a user_id.
+        "notes":             "",
         "groups":            [],
     }
 
@@ -10212,6 +10349,22 @@ def api_recruitment_convert(cand_id):
     dietary_result  = _push_candidate_dietary(ss, uid, detail.get("dietary"))
     dietary_warning = _dietary_legacy_warning(dietary_result)
 
+    # 11c. Office notes (BRIEF-office-notes §3.6): the provenance note plus every
+    #      ops note TICKED to carry, each with its original author and date.
+    #      Best-effort and never raising, exactly like the pushes above — the
+    #      crew member exists by now, and a note is recoverable from the Office
+    #      notes tab while a failed conversion is not.
+    #
+    #      Idempotent at the database: every note carries a deterministic
+    #      origin_key and office-notes-add.php does INSERT IGNORE, so Finish
+    #      setup and Retry failed steps add nothing a second time.
+    try:
+        office_notes_result = _push_candidate_office_notes(
+            ss, uid, cand_id, ref, notes_list)
+    except Exception as e:
+        print(f"[recruitment] convert office notes push crashed: {e}")
+        office_notes_result = {"ok": False, "error": "Office notes push crashed."}
+
     # 12. The welcome email: the crew member's EIN (their Crew Hub username) and
     #     the temp password we just set, sent to the address on their application.
     #     LAST on purpose — every SmartStaff write is done by now, so the email
@@ -10261,6 +10414,7 @@ def api_recruitment_convert(cand_id):
         "contract": contract_result,
         "visa":     visa_result,
         "dietary":  dietary_result,
+        "office_notes": office_notes_result,
         "welcome":  welcome_result,
         "portal":   portal_result,
     })
@@ -16956,6 +17110,13 @@ GOAT_TOOLS = [
         }
     },
     {
+        "name": "get_crew_notes",
+        "description": "Read a crew member's OFFICE NOTES: internal notes Gig Power staff keep on the crew record (reliability, preferences, things to know). Give their name (even just a first name) or EIN. If 2-5 people match, every match is returned; if more, ask the operator to narrow it. These notes are INTERNAL: never repeat them in anything sent to crew (send_sms_to_crew) and never paraphrase them into a message to the crew member.",
+        "input_schema": {"type": "object",
+                         "properties": {"name": {"type": "string"}, "ein": {"type": "integer"}},
+                         "required": []}
+    },
+    {
         "name": "plan_staffing",
         "description": "The ONLY tool that builds a team. Builds a staffing PLAN for ONE call, or for several calls of ONE booking (call_ids, or booking_id with all_calls): runs the normal Crew Finder search for it and suggests who to put on, as a mix of new and experienced crew, best rated first, or most experienced first, with optional licence minimums. It NEVER adds anyone - the operator opens the plan in Crew Finder and sends from there. new_pct is the share of NEW crew and is written new first: '80/20 new to old' means new_pct 80, and '20/80 old to new' ALSO means new_pct 80. New = under 144 hours in the current probation run. Licence codes (for licences_all and licence_mins) are catalogue codes: CI = construction induction / white card, LF = forklift, WP = boom EWP over 11m, EWPSOA = EWP under 11m / scissor lift ticket, WAH = working at heights, WWCC = working with children check, FA = first aid, TC = traffic control, LR/MR/HR/HC/MC = driver licence classes (a heavier class counts for a lighter one), DG = dogging, RB/RI/RA = basic/intermediate/advanced rigging, RSA, POLICE = police check. A Crew Boss call is planned as one experienced person whatever the objective. A booking plan keeps the same crew across load-in, show and load-out wherever they can work them, never double-books anyone, and adds any call a selected call locked-feeds (carried).",
         "input_schema": {
@@ -17002,6 +17163,38 @@ GOAT_TOOLS = [
     }
 ]
 
+# ── Tools a cohort is not even OFFERED ───────────────────────────────────────
+# NOTHING FILTERED THE TOOL LIST BEFORE THIS (checked 1 Dec 2026). /api/goat
+# passed GOAT_TOOLS whole, and the two admin-only recruitment tools (4.29.0) are
+# gated ONLY inside execute_goat_tool, which answers with the plain string
+# "That's above your access level — recruitment figures are admin-only." Their
+# descriptions go further and tell the model to call them and relay whatever
+# comes back.
+#
+# That shape is right for a figure the model may say it cannot see. It is the
+# wrong shape for office notes: addendum A3 says a cohort that may not read them
+# must not be offered the tool at all, because a tool in the list is a tool the
+# model will volunteer, and "I can check their office notes" already says more to
+# a leadership session than it should.
+#
+# So office notes are filtered HERE and refused in the handler as well (A3 asks
+# for both). Keyed by tool name, so a new rule is one line and never a second
+# copy of a tool definition. The recruitment tools are deliberately NOT listed:
+# their existing behaviour is relied on by their own descriptions and the system
+# prompt, and changing it is not this release's business.
+GOAT_TOOL_COHORTS = {
+    "get_crew_notes": ("admin", "operations"),
+}
+
+
+def goat_tools_for(cohort):
+    """GOAT_TOOLS minus the tools this cohort may not use. A tool with no entry in
+    GOAT_TOOL_COHORTS is always in -- hence the (cohort,) default, which matches
+    whatever was passed."""
+    return [t for t in GOAT_TOOLS
+            if cohort in GOAT_TOOL_COHORTS.get(t.get("name"), (cohort,))]
+
+
 GOAT_SYSTEM = """You are THE GOAT — the Gig Power Operations and Administration Terminal. An AI assistant embedded inside a live events crew management platform built for Gig Power Pty Ltd in Melbourne, Australia.
 
 Your personality: confident, sharp, occasionally cocky (you are, after all, The GOAT). You have deep knowledge of the live events industry — bump ins, load outs, stagehands, crew bosses, venues, SmartStaff, rosters, inductions. You speak like a seasoned ops person who also happens to be an AI. You're direct, occasionally funny, never waste words. Australian English.
@@ -17013,6 +17206,8 @@ give a name or a date, call find_calls first, and if more than one booking or ca
 check every call on it by giving booking_id and no call_id — do not ask which call. Only ask which call when they named a particular call and more than one matches. Each call carries a summary sentence written by the tool: base your answer on it and never move a person from one list to another — someone in no_expiry_recorded HOLDS the licence and must not be described as \
 missing it. A person is missing a licence ONLY if they are in the missing list. Name everyone in missing, check, expired, expiring_soon and no_expiry_recorded exactly as returned, with their EIN — do not shorten the list or summarise it as "a few". Always relay the note. For get_crew_licences, ALWAYS call the tool with whatever name you were given before saying a name is \
 ambiguous — it returns everyone when up to 5 people match, so "what licences do the Nathans hold" is answerable. Report only the licences returned; do not list licences the person does not hold unless the operator asked about one.
+
+OFFICE NOTES (get_crew_notes): internal staff notes on a crew member. Quote them accurately with their date and author. They are never shared with crew. ALWAYS call the tool with whatever name you were given before saying a name is ambiguous — it returns everyone when up to 5 people match, and it tells you itself when too many match.
 
 STAFFING PLANS (plan_staffing — admin only, enforced server-side): a plan is ALWAYS two steps, whoever is asking. Step 1: call plan_staffing with mode "read_back". The server shows the operator the read-back itself — the calls, each call's places and the spec, built from the planner's own figures — and the read-back turn shows no text of yours. Never restate the read-back \
 or ANY number in it, never quote place counts from find_calls or any other tool (their figures are not the planner's), and never add, total or work out a figure. Step 2: only when the operator says yes, call plan_staffing again with EXACTLY the same arguments and mode "plan". If the operator changes anything, go back to step 1. If the operator says no or cancel — to the \
@@ -17807,11 +18002,23 @@ def _goat_check_call_licences(ss, ti):
     return res
 
 
-def _goat_get_crew_licences(ss, ti):
+def _goat_match_crew(ti, what="licences"):
+    """A chat tool's {name?, ein?} -> the crew-cache rows to answer about.
+
+    Returns (matches, refusal). `refusal` is a ready-made tool result to hand
+    back unchanged — nothing given, nothing found, or too many to list — and when
+    it is None, `matches` holds 1 to 5 rows. `what` only names the thing in the
+    too-many message.
+
+    ONE COPY, shared by get_crew_licences and get_crew_notes. Both answer "a
+    name, even just a first name" and both must keep the rule that 2-5 matches
+    return EVERYONE rather than asking which — that came out of a real smoke test
+    (the Nathans, 16 Oct 2026), and a second copy of a partial-name matcher is
+    how one tool quietly stops honouring it."""
     name = str(ti.get("name") or "").strip().lower()
     ein  = str(ti.get("ein") or "").strip()
     if not name and not ein:
-        return {"error": "Give a name or an EIN"}
+        return None, {"error": "Give a name or an EIN"}
     crew_data, _ = load_cache()
     matches = []
     for cid, info in crew_data.items():
@@ -17824,12 +18031,118 @@ def _goat_get_crew_licences(ss, ti):
         if all(any(qp in np for np in parts) for qp in q):
             matches.append(info)
     if not matches:
-        return {"found": False, "message": "No crew found matching that name/EIN"}
+        return None, {"found": False, "message": "No crew found matching that name/EIN"}
     if len(matches) > 5:
-        return {"found": True, "too_many": True, "match_count": len(matches),
-                "first_matches": [{"ein": m.get("ein"), "name": m.get("name")} for m in matches[:10]],
-                "message": ("%d crew match - too many to list licences for. Ask the operator "
-                            "for a surname or EIN." % len(matches))}
+        return None, {"found": True, "too_many": True, "match_count": len(matches),
+                      "first_matches": [{"ein": m.get("ein"), "name": m.get("name")}
+                                        for m in matches[:10]],
+                      "message": ("%d crew match - too many to list %s for. Ask the "
+                                  "operator for a surname or EIN." % (len(matches), what))}
+    return matches, None
+
+
+def _goat_notes_log_summary(result):
+    """What get_crew_notes writes to the terminal: the SHAPE of the answer, never
+    a note body.
+
+    The licence tools log their whole result so a wrong retelling can be told
+    apart from a wrong result (smoke test 16 Oct 2026). Office notes need exactly
+    that check and must not be logged: the bodies are the private thing this whole
+    feature exists to protect, and a terminal log gets scrolled past, copied and
+    pasted into messages. So this reports the EIN and a count per person, and
+    nothing any note said.
+
+    `result` is what execute_goat_tool returned — a JSON string, or a plain
+    refusal/error string, neither of which carries note content."""
+    import json as _j
+    try:
+        data = _j.loads(result)
+    except Exception:
+        return str(result)[:200]
+    if not isinstance(data, dict):
+        return "(unrecognised result)"
+    if not data.get("found"):
+        return _j.dumps({"found": False,
+                         "message": str(data.get("message") or data.get("error") or "")[:120]})
+    if data.get("too_many"):
+        # match_count only: the too-many result also carries first_matches with
+        # names, and a name is not needed to see what the model was told.
+        return _j.dumps({"too_many": True, "match_count": data.get("match_count")})
+    people = data.get("people") if isinstance(data.get("people"), list) else []
+    return _j.dumps({"people": [{"ein":   p.get("ein"),
+                                 "notes": len(p.get("notes") or []),
+                                 "count": p.get("count"),
+                                 "more":  p.get("more"),
+                                 "error": bool(p.get("error"))}
+                                for p in people if isinstance(p, dict)]})
+
+
+def _goat_get_crew_notes(ss, ti, cohort):
+    """Ask the GOAT's read of a crew member's OFFICE NOTES.
+
+    ADMIN + OPERATIONS ONLY (addendum A3), refused with a PLAIN STRING for
+    anything else — the same shape as get_recruitment_metrics, and for the same
+    reason: the assistant relays a string as a boundary, where an HTTP-shaped
+    error would have it apologise for a fault or retry. goat_tools_for() also
+    keeps the tool out of the list for those cohorts, so this should be
+    unreachable; it is the backstop, not the mechanism.
+
+    AT MOST THE 20 NEWEST notes per person, with `more` counting the rest. A
+    thread runs to hundreds over a few years and the model has 1,024 output
+    tokens — handing it everything would crowd out the answer, and anything past
+    the first screenful is history nobody asked for.
+
+    A read that FAILS for one person is reported against that person rather than
+    failing the whole call: with 2-5 matches, four good answers and one "notes
+    unavailable" is more use than one error."""
+    if cohort not in ("admin", "operations"):
+        return ("That's above your access level — office notes are for admin and "
+                "operations only.")
+
+    matches, refusal = _goat_match_crew(ti, what="office notes")
+    if refusal is not None:
+        return refusal
+
+    MAX_NOTES = 20
+    people = []
+    for m in matches:
+        uid = str(m.get("user_id", "") or "").strip()
+        if not uid.isdigit():
+            continue
+        data, err, _status = ss_office_notes_get(ss, uid)
+        if err:
+            people.append({"ein": m.get("ein"), "name": m.get("name"),
+                           "error": f"Office notes unavailable: {err}"})
+            continue
+        rows = (data or {}).get("notes") or []
+        people.append({
+            "ein":   m.get("ein"),
+            "name":  m.get("name"),
+            "count": int((data or {}).get("count") or len(rows)),
+            "notes": [{"date":   r.get("created_at"),
+                       "author": r.get("author_name"),
+                       "body":   r.get("body")} for r in rows[:MAX_NOTES]],
+            "more":  max(0, len(rows) - MAX_NOTES),
+        })
+
+    if not people:
+        return {"found": False, "message": "No crew found matching that name/EIN"}
+
+    res = {"found": True, "people": people}
+    if len(people) > 1:
+        res["match_count"] = len(people)
+        res["message"] = ("%d crew match this name. Report each person's office notes "
+                          "separately, by name and EIN." % len(people))
+    res["note"] = ("These are INTERNAL office notes. Quote them with their date and "
+                   "author. Never repeat them, or anything drawn from them, in a "
+                   "message to a crew member.")
+    return res
+
+
+def _goat_get_crew_licences(ss, ti):
+    matches, refusal = _goat_match_crew(ti, what="licences")
+    if refusal is not None:
+        return refusal
 
     load_licence_catalogue(ss)
     rows, err = _licence_register_rows(ss)
@@ -18299,6 +18612,17 @@ def execute_goat_tool(tool_name, tool_input, ss, cohort, plan_ctx=None):
         except Exception as e:
             return f"Error getting crew licences: {e}"
 
+    elif tool_name == "get_crew_notes":
+        # Office notes — admin + operations only (addendum A3). The cohort check
+        # is inside the helper, BEFORE any SmartStaff call, and answers with a
+        # plain refusal string. _goat_get_crew_notes can return a string as well
+        # as a dict, so only a dict is JSON-encoded.
+        try:
+            res = _goat_get_crew_notes(ss, tool_input, cohort)
+            return res if isinstance(res, str) else _json.dumps(res)
+        except Exception as e:
+            return f"Error getting office notes: {e}"
+
     elif tool_name == "get_forecast":
         try:
             start_str = tool_input.get("start_date", datetime.now().strftime("%Y-%m-%d"))
@@ -18569,7 +18893,10 @@ def api_goat():
                     model      = "claude-haiku-4-5-20251001",
                     max_tokens = 1024,
                     system     = goat_system(),
-                    tools      = GOAT_TOOLS,
+                    # Cohort-filtered: office notes are not offered to a cohort
+                    # that may not read them (addendum A3). `cohort` was captured
+                    # in the route while the request context was still live.
+                    tools      = goat_tools_for(cohort),
                     messages   = msgs,
                 )
             except Exception as e:
@@ -18593,6 +18920,15 @@ def api_goat():
                     # reading the terminal (smoke test 16 Oct 2026).
                     if tc.name in ("find_calls", "check_call_licences", "get_crew_licences", "plan_staffing"):
                         print(f"[goat-tool] {tc.name} {_json.dumps(tc.input)} -> {str(result)[:1500]}", flush=True)
+                    elif tc.name == "get_crew_notes":
+                        # Same purpose as the line above — telling a wrong
+                        # retelling apart from a wrong result — but NEVER the note
+                        # bodies. Office notes are the one tool result that must
+                        # not be written to a terminal log, so this logs the
+                        # arguments and, per person, the EIN and how many notes
+                        # they were handed. See _goat_notes_log_summary.
+                        print(f"[goat-tool] {tc.name} {_json.dumps(tc.input)} -> "
+                              f"{_goat_notes_log_summary(result)}", flush=True)
 
                     try:
                         parsed = _json.loads(result)
@@ -20123,9 +20459,15 @@ def api_crew_cards():
                 mine.append({k: s.get(k) for k in
                              ("start", "end", "venue", "call_name", "booking_name", "status")})
         cards[str(c["id"])] = {
-            "notes":  c.get("notes") or "",
-            "stats":  c.get("stats") or {},
-            "shifts": mine,
+            # `notes` is the LATEST office note's body and `notes_meta` its
+            # byline ({author_name, created_at, count}), both set by
+            # fetch_crew_bulk. Empty for any cohort but admin/operations
+            # (addendum A3), which the card renders as "no notes" — the same as a
+            # crew member who has none, and deliberately not a "hidden" message.
+            "notes":      c.get("notes") or "",
+            "notes_meta": c.get("notes_meta") or {},
+            "stats":      c.get("stats") or {},
+            "shifts":     mine,
         }
     return jsonify({
         "cards":      cards,
@@ -20175,9 +20517,13 @@ def api_admin_add_user():
         "postcode":          form.get("postcode", ""),
         "emergency_contact": form.get("emergency_contact", ""),
         "emergency_phone":   form.get("emergency_phone", ""),
-        "notes":             form.get("notes", ""),
+        # users.notes is never written again (BRIEF-office-notes §3.6). The form's
+        # text becomes the record's FIRST OFFICE NOTE instead, pushed below once
+        # the crew id exists — a note needs a user_id, and there isn't one yet.
+        "notes":             "",
         "groups":            form.getlist("groups"),
     }
+    first_note = str(form.get("notes", "") or "").strip()
 
     # The EIN is fetched server-side at submit (not trusted from the client), so
     # two operators adding at once can't collide on a stale prefill value.
@@ -20195,9 +20541,39 @@ def api_admin_add_user():
     uid, err = ss_create_crew(ss, data, ein, temp_pw, photo=photo)
     if err:
         return jsonify({"error": err}), 502
+
+    # The first office note, now that the record exists and its id is known.
+    # BEST-EFFORT, and in that order on purpose: the crew member is created
+    # whether or not the note lands, because a lost note is retyped on the Office
+    # notes tab in seconds while a half-created record is not recoverable at all.
+    # A failure is reported as office_note_warning and the UI shows it.
+    # ELEVATED SESSIONS DO NOT GET A FIRST NOTE. office-notes-add.php bylines from
+    # the session user, so a note written while elevated would name the admin
+    # account rather than whoever typed it — and an office note with the wrong
+    # byline is worse than one that was never written, because nothing afterwards
+    # shows it was wrong. The crew member is still created either way: refusing a
+    # whole record over a note would cost far more than the note does.
+    office_note_warning = None
+    if first_note and session.get("sid") in _pre_elevation:
+        office_note_warning = ("Admin elevation was on, so the first note wasn't "
+                               "saved — drop elevation and add it from the Office "
+                               "notes tab.")
+    elif first_note and str(uid or "").isdigit():
+        _d, nerr, _st = ss_office_notes_add(ss, {
+            "subject": int(uid),
+            "body":    first_note,
+            "source":  "goat",
+        })
+        if nerr:
+            print(f"[office-notes] add-user first note failed for {uid}: {nerr}")
+            office_note_warning = (f"The crew member was created, but the first "
+                                   f"office note wasn't saved ({nerr}). Add it on "
+                                   f"their Office notes tab.")
+
     # No password in the response (5.129.0): the operator never sees one. The
     # person sets their own with Forgot password in Crew Hub.
-    return jsonify({"id": uid, "ein": ein, "username": str(ein)})
+    return jsonify({"id": uid, "ein": ein, "username": str(ein),
+                    "office_note_warning": office_note_warning})
 
 
 @app.route("/api/booking/<booking_id>", methods=["POST"])
@@ -25180,9 +25556,16 @@ def api_admin_update_crew(crew_id):
     ss = get_ss_session()
     if not ss:
         return jsonify({"error": "Not logged in"}), 401
+    # "notes" IS DELIBERATELY NOT HERE (BRIEF-office-notes §3.4). users.notes is
+    # frozen at the office-notes release: §4 copies it into crew_record_notes as
+    # each person's first note, and nothing in THE GOAT writes it again. Leaving
+    # it in the tuple would let a stale open window's Details save overwrite the
+    # text the backfill is about to copy — or, after the backfill, write a value
+    # nothing displays. The Details form no longer sends it either; this is the
+    # server-side half of the same rule.
     allowed = ("firstname", "lastname", "mobile", "phone", "dob", "address", "suburb", "state",
                "postcode", "email", "emergency_contact", "emergency_phone",
-               "notes", "active", "rating", "groups", "password")
+               "active", "rating", "groups", "password")
     body = request.get_json(silent=True) or {}
     fields = dict((k, body[k]) for k in allowed if k in body and body[k] is not None)
     data, err = ss_update_crew(ss, crew_id, fields)
@@ -27094,6 +27477,442 @@ def _dietary_legacy_warning(result):
     return (f"Dietary requirements from the application weren't saved "
             f"({result.get('error')}). Add them on the crew record's Dietary tab.")
 
+
+# ── Office notes (crew record header + Office notes tab, hover cards, chat) ──
+# Four routes proxying smartstaff/office-notes-*.php on the OPERATOR'S OWN
+# SmartStaff session, plus the bulk read fetch_crew_bulk() uses.
+#
+# ADMIN + OPERATIONS ONLY, READ AND WRITE ALIKE (BRIEF-office-notes addendum A1).
+# NOT READ_ALL_COHORTS and NOT LEADERSHIP_COHORTS -- both include `leadership`,
+# which this feature deliberately refuses. That is a CHANGE FROM TODAY:
+# leadership currently reads users.notes on Crew Finder hover cards via
+# list-crew-bulk.php, and after this release it does not. Intended, and said so
+# in the changelog ("Office notes are visible to admin and operations only").
+#
+# Gated again in PHP by goat_office_notes_allowed(), which reads the cohort from
+# the SmartStaff SESSION and never goat_can_read_all(): that function also admits
+# the Crew Hub service key, which is exactly the path that must never see these.
+#
+# CREW NEVER SEE THESE. No Crew Hub surface reads them, and nothing here puts
+# them on a crew-facing payload. Ask the GOAT may read them (get_crew_notes) and
+# is told never to repeat them in anything sent to a crew member.
+
+
+def _ss_office_notes_response(resp):
+    """Shared (dict, error, status) decoding for the office-notes PHP endpoints.
+
+    Modelled on _ss_dietary_response, with one difference that earns its own
+    function: these endpoints answer 400 "Not a crew record", 409 "This note can
+    no longer be deleted" and 401 "Not authenticated", and every one of those is
+    an ANSWER the operator should see, not a fault. So PHP's status and message
+    pass through verbatim for any non-200, and only an unreadable body becomes a
+    502."""
+    if resp.status_code == 403:
+        return None, "Not permitted", 403
+    try:
+        data = resp.json()
+    except Exception as e:
+        if resp.status_code != 200:
+            return None, f"HTTP {resp.status_code}: {(resp.text or '')[:200]}", 502
+        return None, f"bad JSON: {e}", 502
+    if resp.status_code != 200 or (isinstance(data, dict) and data.get("error")):
+        msg = data.get("error") if isinstance(data, dict) else ""
+        return None, (msg or f"HTTP {resp.status_code}"), (resp.status_code if resp.status_code != 200 else 502)
+    return data, None, 200
+
+
+def ss_office_notes_get(ss, subject_id, detail_out=None):
+    """One crew member's LIVE office-note thread via office-notes-get.php.
+    Returns (dict, error, status).
+
+    dict is {ok, user_id, notes: [...], count}, newest first, deleted notes
+    already filtered out, each note {id, body, author_name, created_at, source,
+    mine, can_delete}. `can_delete` is advisory -- the endpoint re-tests every
+    clause of the 10-minute rule itself on the delete."""
+    url = f"{BASE_URL}/ajax/crew/office-notes-get.php"
+    try:
+        resp = ss.get(url, params={"subject": int(subject_id)}, timeout=30)
+    except Exception as e:
+        return None, _ss_failed(e, "office-notes-get.php", detail_out, kind="read"), 502
+    return _ss_office_notes_response(resp)
+
+
+def ss_office_notes_add(ss, payload, detail_out=None):
+    """Write ONE office note via office-notes-add.php on the operator's session.
+    Returns (dict, error, status); dict is {ok, inserted, note}.
+
+    payload: {subject, body, source, created_at?, author_name?, origin_key?}.
+    source "goat" is the composer -- the PHP stamps the author and the time from
+    the session and IGNORES any author_name/created_at in the body. source
+    "recruitment" is convert's path, which supplies the application's own author
+    and date. source "migrated" is REFUSED (400): it belongs to the one-time SQL
+    backfill alone.
+
+    `inserted: false` IS A SUCCESS, not an error. With an origin_key the endpoint
+    does INSERT IGNORE, so convert / Finish setup / Retry failed steps can run
+    any number of times; false means the note was already there and comes back
+    with the existing row."""
+    url = f"{BASE_URL}/ajax/crew/office-notes-add.php"
+    try:
+        resp = ss.post(url, json=payload, timeout=30)
+    except Exception as e:
+        return None, _ss_failed(e, "office-notes-add.php", detail_out), 502
+    return _ss_office_notes_response(resp)
+
+
+def ss_office_notes_delete(ss, subject_id, note_id):
+    """Soft-delete one of the CALLER'S OWN office notes via
+    office-notes-delete.php. Returns (dict, error, status).
+
+    409 "This note can no longer be deleted" is the endpoint's single refusal for
+    everything it will not do -- outside the window, somebody else's note, a
+    migrated or recruitment note, no such note -- deliberately not told apart.
+
+    A REPEAT delete of your own already-deleted note is a SUCCESS. The PHP gates
+    on the row's own state rather than on rowCount(), so a double-clicked Delete
+    does not come back as a refusal for a note that is in fact gone."""
+    url = f"{BASE_URL}/ajax/crew/office-notes-delete.php"
+    try:
+        resp = ss.post(url, json={"subject": int(subject_id), "id": int(note_id)},
+                       timeout=30)
+    except Exception as e:
+        return None, _ss_failed(e, "office-notes-delete.php"), 502
+    return _ss_office_notes_response(resp)
+
+
+# fetch_crew_bulk() sends one id per crew member it is about to return, and
+# office-notes-bulk.php caps a single call at 3,000. Chunked here rather than
+# left to fail: include_inactive=True rosters grow forever, and the day one
+# crosses the cap the whole roster would silently lose its notes.
+OFFICE_NOTES_BULK_CHUNK = 3000
+
+
+def ss_office_notes_bulk(ss, user_ids):
+    """{user_id: {latest: {body, author_name, created_at}, count, text}} for many
+    crew via office-notes-bulk.php. Returns (dict, error).
+
+    Ids with no live notes are ABSENT, exactly as dietary-flags.php leaves out
+    ids with no row -- and so are ids that are not crew records, which the
+    endpoint drops silently rather than failing a whole roster fetch over one
+    stale id.
+
+    `text` is every live body newest-first, joined with newlines and cut at 8,000
+    characters. It exists for the Crew Finder notes filter and is never
+    displayed."""
+    url = f"{BASE_URL}/ajax/crew/office-notes-bulk.php"
+    ids = []
+    for raw in (user_ids or []):
+        try:
+            n = int(raw)
+        except (TypeError, ValueError):
+            continue
+        if n > 0:
+            ids.append(n)
+    if not ids:
+        return {}, None
+    out = {}
+    for i in range(0, len(ids), OFFICE_NOTES_BULK_CHUNK):
+        chunk = ids[i:i + OFFICE_NOTES_BULK_CHUNK]
+        try:
+            resp = ss.post(url, json={"user_ids": chunk}, timeout=30)
+        except Exception as e:
+            return None, f"request failed: {e}"
+        data, err, _status = _ss_office_notes_response(resp)
+        if err:
+            return None, err
+        notes = data.get("notes") if isinstance(data, dict) else None
+        if isinstance(notes, dict):
+            out.update(notes)
+    return out, None
+
+
+def _office_notes_elevation_block():
+    """409 while this session is elevated, else None. WRITE PATHS ONLY.
+
+    office-notes-add.php stamps author_user_id and author_name from the SESSION
+    user, so a note written while elevated would be bylined with the admin
+    account instead of whoever typed it -- and a thread of notes is only worth
+    keeping if every byline names the person who actually wrote it.
+
+    Delete is gated the same way, for a sharper reason: the endpoint lets only
+    the AUTHOR delete, so an elevated session's delete would be aimed at the
+    admin account's own notes rather than the operator's."""
+    if session.get("sid") in _pre_elevation:
+        return jsonify({
+            "error": "Drop admin elevation before writing office notes "
+                     "— the note has to name you, not the admin account."
+        }), 409
+    return None
+
+
+@app.route("/api/admin/crew/<crew_id>/office-notes", methods=["GET"])
+@require_cohort("admin", "operations")
+def api_admin_crew_office_notes(crew_id):
+    """One crew member's office-note thread. ONE call serves both the record
+    header and the Office notes tab -- the client caches it in
+    window._ceOfficeNotes and the tab reuses the header's read."""
+    if not str(crew_id or "").isdigit():
+        return jsonify({"error": "Bad crew id"}), 400
+    ss = get_ss_session()
+    if not ss:
+        return jsonify({"error": "Not logged in"}), 401
+    data, err, status = ss_office_notes_get(ss, crew_id)
+    if err:
+        return jsonify({"error": err}), (status if 400 <= status < 500 else 502)
+    return jsonify(data)
+
+
+@app.route("/api/admin/crew/<crew_id>/office-notes", methods=["POST"])
+@require_cohort("admin", "operations")
+def api_admin_crew_office_notes_add(crew_id):
+    """Add one office note from the tab's composer.
+
+    THE BODY SUPPLIES ONLY `body`. The subject is the URL's crew id and the
+    source is always "goat", so the PHP stamps the author and the time from the
+    session: a client cannot write a note bylined to somebody else, or dated to
+    another day, however it shapes the request."""
+    blocked = _office_notes_elevation_block()
+    if blocked:
+        return blocked
+    if not str(crew_id or "").isdigit():
+        return jsonify({"error": "Bad crew id"}), 400
+    ss = get_ss_session()
+    if not ss:
+        return jsonify({"error": "Not logged in"}), 401
+    body = request.get_json(silent=True) or {}
+    text = str(body.get("body") or "").strip()
+    if not text:
+        return jsonify({"error": "The note is empty"}), 400
+    data, err, status = ss_office_notes_add(ss, {
+        "subject": int(crew_id),
+        "body":    text,
+        "source":  "goat",
+    })
+    if err:
+        # A PHP refusal is the operator's to fix (empty note, too long, not a
+        # crew record): its own 4xx and message, not a 502 that reads as
+        # breakage. Same rule as the dietary write.
+        return jsonify({"error": err}), (status if 400 <= status < 500 else 502)
+    return jsonify(data)
+
+
+@app.route("/api/admin/crew/<crew_id>/office-notes/<note_id>/delete", methods=["POST"])
+@require_cohort("admin", "operations")
+def api_admin_crew_office_notes_delete(crew_id, note_id):
+    """Take back one of YOUR OWN office notes, inside the 10-minute window.
+
+    The PHP is the authority on every clause of that rule; this route carries the
+    request and passes its 409 straight back for the tab to show."""
+    blocked = _office_notes_elevation_block()
+    if blocked:
+        return blocked
+    if not str(crew_id or "").isdigit() or not str(note_id or "").isdigit():
+        return jsonify({"error": "Bad crew or note id"}), 400
+    ss = get_ss_session()
+    if not ss:
+        return jsonify({"error": "Not logged in"}), 401
+    data, err, status = ss_office_notes_delete(ss, crew_id, note_id)
+    if err:
+        return jsonify({"error": err}), (status if 400 <= status < 500 else 502)
+    return jsonify(data)
+
+
+@app.route("/api/admin/office-notes-bulk", methods=["POST"])
+@require_cohort("admin", "operations")
+def api_admin_office_notes_bulk():
+    """Office notes for many crew at once. Its OWN path rather than
+    /api/admin/crew/<crew_id>/..., so it can never be shadowed by the string
+    <crew_id> rule above it -- the same reason /api/admin/dietary-flags has
+    one."""
+    body = request.get_json(silent=True) or {}
+    ss = get_ss_session()
+    if not ss:
+        return jsonify({"error": "Not logged in"}), 401
+    notes, err = ss_office_notes_bulk(ss, body.get("user_ids"))
+    if err:
+        return jsonify({"error": err}), (403 if err == "Not permitted" else 502)
+    return jsonify({"notes": notes})
+
+
+def _recruit_note_stamp(iso):
+    """A candidate note's created_at as Melbourne local "Y-m-d H:i:s" -- what
+    crew_record_notes.created_at holds, and what office-notes-add.php accepts
+    verbatim for source "recruitment". '' when it cannot be read.
+
+    THE TIMEZONE IS THE POINT. The edge function sends ISO 8601, normally UTC
+    with a trailing Z, and Melbourne is UTC+10/+11: a note written at 21:00 UTC
+    belongs to the NEXT day here, so storing the raw stamp would date about a
+    quarter of the clock to the wrong day on a permanent record.
+
+    Parsed with a regex rather than datetime.fromisoformat(): this runs on Python
+    3.9, where fromisoformat rejects a trailing "Z" outright and accepts
+    fractional seconds only at exactly 3 or 6 digits -- both of which the feed
+    has sent. _recruit_note_date() sidesteps the same problem by slicing the
+    first 10 characters, which is not an option when the time matters."""
+    s = str(iso or "").strip()
+    if not s:
+        return ""
+    import re as _re
+    m = _re.match(r"^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2}):(\d{2})"
+                  r"(?:\.\d+)?\s*(Z|z|[+-]\d{2}:?\d{2})?$", s)
+    if not m:
+        return ""
+    try:
+        base = datetime(*[int(m.group(i)) for i in range(1, 7)])
+    except ValueError:
+        return ""
+    off = m.group(7)
+    # No offset at all -> treated as UTC. The feed has always sent one, and UTC
+    # is what every other reader of it assumes; guessing "already local" would
+    # shift a stamp by eleven hours the one time that assumption broke.
+    minutes = 0
+    if off and off not in ("Z", "z"):
+        digits = off[1:].replace(":", "")
+        minutes = (1 if off[0] == "+" else -1) * (int(digits[:2]) * 60 + int(digits[2:4]))
+    utc = base - timedelta(minutes=minutes)
+    try:
+        from zoneinfo import ZoneInfo
+        return (utc.replace(tzinfo=ZoneInfo("UTC"))
+                   .astimezone(ZoneInfo("Australia/Melbourne"))
+                   .strftime("%Y-%m-%d %H:%M:%S"))
+    except Exception:
+        return utc.strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _office_notes_from_candidate(cand_id, ref, notes_list, reonboard=False):
+    """The office notes a conversion will add, in the order they are written:
+    the provenance note first, then one note per ops note TICKED TO CARRY.
+
+    Returned as a list of partial add-payloads -- {body, author_name, created_at,
+    origin_key} -- with `subject` and `source` added by the pusher. Shared with
+    the convert previews, so the modal lists exactly what the push will write
+    rather than a description of it.
+
+    THE carry_to_crew FILTER STAYS. Notes are opt-in (recruitment decision 2a)
+    and this is the fifth and last layer a default passes through: column
+    default, edge function !!, app.py bool(), the DOM checkbox, and here. See
+    _recruit_compose_notes' docstring. An unticked note must never reach a
+    permanent employee record, office note or not.
+
+    NO ASCII FOLD AND NO LENGTH FITTING ACROSS NOTES. _crew_notes_safe /
+    CREW_NOTES_MAX existed because users.notes is latin1 and one column held the
+    whole thread, so a long note had to cost an older one. crew_record_notes is
+    utf8mb4 with one note per row and its own 4,000-character limit, so a single
+    over-long note is cut to 4,000 with a trailing ellipsis and nothing is
+    dropped. The second return value counts the notes that were cut, for the
+    step result.
+
+    PROVENANCE ORIGIN KEYS DIFFER, CARRIED ONES DO NOT. A re-onboarding gets its
+    own dated provenance note ("reonb:<cand>:<yyyymmdd>"), but a carried note
+    keeps "rec:<cand>:<note id>" whichever path writes it -- so re-onboarding
+    somebody who was converted before re-adds nothing, which is what the
+    append-only thread wants."""
+    MAX = 4000
+    cand_id = str(cand_id or "").strip()
+    try:
+        from zoneinfo import ZoneInfo
+        now = datetime.now(ZoneInfo("Australia/Melbourne"))
+    except Exception:
+        now = datetime.now()
+    now_str = now.strftime("%Y-%m-%d %H:%M:%S")
+
+    if reonboard:
+        prov_body = (f"Re-onboarded {now.strftime('%d/%m/%Y')} from recruitment "
+                     f"application {ref}.")
+        prov_key = f"reonb:{cand_id}:{now.strftime('%Y%m%d')}"
+    else:
+        prov_body = f"Converted from recruitment application {ref}."
+        prov_key = f"rec:{cand_id}:prov"
+
+    out = [{"body": prov_body, "author_name": "Recruitment",
+            "created_at": now_str, "origin_key": prov_key}]
+    truncated = 0
+
+    for n in (notes_list or []):
+        if not isinstance(n, dict) or not n.get("carry_to_crew"):
+            continue
+        body = str(n.get("body") or "").strip()
+        if not body:
+            continue
+        nid = str(n.get("id") or "").strip()
+        if not nid:
+            # No id means no stable origin_key, and without one a retry would
+            # add the note again. Skipped rather than written unkeyed.
+            print("[recruitment] office note with no id skipped (no origin_key)")
+            continue
+        if len(body) > MAX:
+            body = body[:MAX - 1].rstrip() + "…"
+            truncated += 1
+        out.append({
+            "body":        body,
+            "author_name": (str(n.get("author_name") or "").strip() or "Recruitment"),
+            "created_at":  _recruit_note_stamp(n.get("created_at")) or now_str,
+            "origin_key":  f"rec:{cand_id}:{nid}",
+        })
+
+    return out, truncated
+
+
+def _push_candidate_office_notes(ss, crew_id, cand_id, ref, notes_list,
+                                 reonboard=False):
+    """Convert and Finish setup: put the provenance note and the candidate's
+    ticked ops notes onto the crew record as OFFICE NOTES (BRIEF-office-notes
+    §3.6). NEVER RAISES and never fails the conversion -- it runs after the
+    SmartStaff crew write, and nothing after that write may fail the request.
+
+    Returns a step result shaped like _push_candidate_dietary:
+        None                          nothing to push
+        {"ok": True, ...}             pushed
+        {"ok": False, "error": ..}    failed; `detail` carries the raw text
+
+    NO GUARD READ, unlike _push_candidate_dietary. Every note carries a
+    deterministic origin_key and office-notes-add.php does INSERT IGNORE against
+    uq_crn_origin (user_id, origin_key), so Finish setup and Retry failed steps
+    are idempotent at the database and a guard would buy nothing. The thread is
+    append-only as well, so there is nothing a retry could overwrite -- which is
+    the whole difference from dietary, where the retry would stamp over whatever
+    the crew member had since typed in Crew Hub.
+
+    ONE AT A TIME, not in a pool: the SmartStaff box has per-session file-lock
+    contention under concurrent writes, which is why convert's own pushes are
+    sequential."""
+    try:
+        pushes, truncated = _office_notes_from_candidate(
+            cand_id, ref, notes_list, reonboard=reonboard)
+        if not pushes:
+            return None
+
+        ok = 0
+        fails = []
+        for p in pushes:
+            payload = dict(p)
+            payload["subject"] = int(crew_id)
+            payload["source"] = "recruitment"
+            det = {}
+            _data, err, _status = ss_office_notes_add(ss, payload, detail_out=det)
+            if err:
+                print(f"[recruitment] office note push failed "
+                      f"({p.get('origin_key')}): {err}")
+                fails.append(err)
+            else:
+                ok += 1
+
+        if fails:
+            return {"ok": False,
+                    "error": (f"{len(fails)} of {len(pushes)} office notes weren't "
+                              f"saved: {fails[0]}"),
+                    "detail": "; ".join(fails[:5])}
+
+        res = {"ok": True, "count": ok}
+        if truncated:
+            res["warning"] = (f"{truncated} note(s) were longer than 4,000 "
+                              f"characters and were cut.")
+        return res
+    except Exception as e:
+        print(f"[recruitment] convert office notes push crashed: {e}")
+        return {"ok": False,
+                "error": "Notes from the application weren't saved as office notes.",
+                "detail": str(e)[:500]}
 
 # Admin licence CRUD for the Manage Crew -> Licences tab. Each route proxies to
 # one smartstaff/admin-*-license*.php endpoint on the admin session, exactly like

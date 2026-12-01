@@ -147,6 +147,31 @@
 
 	$crew_by_id = array();
 
+	/*
+	/* OFFICE NOTES (addendum A4). `u.notes` is the FROZEN pre-migration text:
+	/* after the office-notes release nothing writes it again, and the live
+	/* thread lives in crew_record_notes, which only admin and operations may
+	/* read.
+	/*
+	/* This endpoint is gated on goat_can_read_all(), which also admits
+	/* leadership AND the Crew Hub service key. Neither may see office notes, so
+	/* neither gets a `notes` key at all -- not an empty one, which a consumer
+	/* could mistake for "this person has no notes".
+	/*
+	/* goat_user_cohort() and not goat_can_read_all(): the cohort must come from
+	/* a real SmartStaff SESSION, so the service-key path (no session -> null)
+	/* can never satisfy it. Same rule and same reasoning as
+	/* goat_office_notes_allowed() in office-notes-lib.php; this file does not
+	/* include that lib, so the test is spelled out rather than borrowed.
+	/*
+	/* THIS IS A STOPGAP, NOT BRIEF §5. `u.notes` is still SELECTed and is still
+	/* on the wire for admin and operations, because GOATs older than this
+	/* release read crew.notes from here. §5 removes the column from the SELECT
+	/* and this block with it, once every running copy has updated.
+	*/
+
+	$notes_ok = in_array(goat_user_cohort(), array('admin', 'operations'), true);
+
 	while ($row = mysql_fetch_object($crew_result))
 	{
 		/* "Lastname, Firstname" — matches what the scraper currently returns */
@@ -178,6 +203,11 @@
 				'over_12mo'   => false,   /* set by section 4 below */
 			),
 		);
+
+		/* Leadership and the service key: no `notes` key at all. See above. */
+
+		if (!$notes_ok)
+			unset($crew_by_id[(int) $row->id]['notes']);
 	}
 
 	if (count($crew_by_id) == 0)
