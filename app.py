@@ -11609,11 +11609,11 @@ _PLAN_CLUE_FAMILY = {
 _PLAN_NON_SKILL_GROUPS = {
     "venue/client": ("mcec", "mcg", "mopt"),
     # Remove "own car" and "pt only" once the groups are retired
-    # (BRIEF-crew-transport §8). They stay LISTED HERE on purpose until then:
-    # the memberships are still on the records until §8 step 1 runs, and a group
-    # that is not listed here counts as a SKILL -- so dropping them early would
-    # make "Wardrobe + Own Car" read as two skills and stop that person being
-    # Wardrobe-only for D45.
+    # (BRIEF-crew-transport-addendum-3 §F8 step 4). They stay LISTED HERE on
+    # purpose until then: the memberships are still on the records until that
+    # step runs, and a group that is not listed here counts as a SKILL -- so
+    # dropping them early would make "Wardrobe + Own Car" read as two skills and
+    # stop that person being Wardrobe-only for D45.
     "attribute":    ("own car", "pt only", "joat", "phd."),
     "licence-type": ("ci card", "ewp", "fork", "truck"),
 }
@@ -27671,7 +27671,8 @@ def _transport_elevation_block():
     read attributes to anybody."""
     if session.get("sid") in _pre_elevation:
         return jsonify({
-            "error": "Drop admin elevation before editing how someone gets to gigs "
+            "error": "Drop admin elevation before editing someone's "
+                     "vehicle-for-regional-events answer "
                      "— the record has to name you, not the admin account."
         }), 409
     return None
