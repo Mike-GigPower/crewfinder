@@ -26,10 +26,22 @@ section 3 says what to run on prod (section 1, then 2a by inspection).
 The fixtures all use `user_id = 999999`, and 2f wraps the clean-up in
 `START TRANSACTION` / `COMMIT` so a mistyped `WHERE` can be rolled back.
 
-**Watch 2b.** It inserts `mode = 'bicycle'` and must **fail**. If it instead
-succeeds and stores `''`, this box is not in strict mode, and that has to be
-settled before the endpoints are trusted — the ENUM is the only thing stopping
-a bad mode reaching the table from phpMyAdmin.
+**Watch 2b.** It inserts `mode = 'bicycle'` and must **fail with error 4025,
+`CONSTRAINT chk_ct_mode failed`**. A warning with no error means `chk_ct_mode`
+is not on the table — go back to 2a.
+
+**Why there is a CHECK on `mode` as well as an ENUM:** this box is **not in
+strict mode**. Proved on `smartst_test` on 1 Dec — before the constraint
+existed, that same insert was *accepted* with warning 1265 and stored
+`mode = ''`, the ENUM's invalid-value sentinel. An ENUM is not a guard here. A
+CHECK is enforced whatever the `sql_mode` is, so `chk_ct_mode` is what actually
+makes a bad mode impossible, and 2b is now its regression test.
+
+`smartst_test` was created before the finding, so the `CREATE TABLE IF NOT
+EXISTS` is a no-op there and the constraint went on by hand — section 1 carries
+the `ALTER TABLE`, and the warning that MariaDB validates existing rows, so any
+leftover `mode = ''` fixture has to go first. **On prod the table does not exist
+yet, so the `CREATE` carries both constraints and no `ALTER` is needed.**
 
 The crew groups `Own Car` (1) and `PT Only` (20) are **not touched** by this
 migration, or by §6's backfill. §8 retires them, after the DMG.
@@ -479,6 +491,17 @@ GOAT, which is the whole point of the §7 notice.
   filter does not run on absent data. THE GOAT can only tell "nobody matched"
   from "I could not check" if this returns a 500. §9 test 5 proves it by
   renaming the file on test.
+- **This MariaDB is not in strict mode, so the application layer is the length
+  check.** An over-long `VARCHAR` truncates silently here rather than being
+  refused, so a 256-character note would be stored cut to 255 with a warning
+  nobody reads. `transport-set.php` enforces the 255 limit itself in PHP
+  (`goat_transport_len()` against `goat_transport_max_note()`) and answers 400
+  — **it must keep doing so**, and the same applies to `dietary-set.php`'s 300
+  and `office-notes-add.php`'s 4,000, which were written against the same box
+  for the same reason. The §9 validation test sends a 256-character note
+  precisely to prove the PHP check is still there. `mode` and `updated_source`
+  are covered at the database by `chk_ct_mode` and `chk_ct_source`, which hold
+  whatever the `sql_mode` is; the lengths are not, and cannot be.
 - **Which timezone the clock is in is still open**, exactly as it is for
   dietary and office notes. `updated_at` and `confirmed_at` are written with
   PHP's `date('Y-m-d H:i:s')`; nothing in `ajax/crew/` calls

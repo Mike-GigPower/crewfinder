@@ -7,8 +7,32 @@
 -- Server is MariaDB 11.4.13. InnoDB + utf8mb4_unicode_ci DELIBERATELY, against
 -- the MyISAM / latin1_swedish_ci house default -- the same choice and the same
 -- collation as MIGRATION-crew-dietary.sql and MIGRATION-crew-record-notes.sql.
--- InnoDB is what makes the CHECK constraint below enforced rather than
+-- InnoDB is what makes the CHECK constraints below enforced rather than
 -- decorative.
+--
+-- THIS BOX IS NOT IN STRICT MODE. Proved on smartst_test, 1 Dec 2026: the
+-- section 2b insert of mode = 'bicycle' was ACCEPTED with warning 1265 ("Data
+-- truncated for column 'mode'") and stored mode = '' -- the ENUM's
+-- invalid-value sentinel. It did not error and it did not roll back.
+--
+-- TWO CONSEQUENCES, and both are already handled:
+--
+--   1. AN ENUM IS NOT A GUARD HERE. It silently coerces anything it does not
+--      recognise to ''. So `mode` carries chk_ct_mode as well, below -- a
+--      CHECK constraint is enforced whatever the sql_mode is, and '' fails it
+--      exactly as 'bicycle' would have. The ENUM is kept for the storage and
+--      the self-documentation; the CHECK is what makes a bad mode impossible.
+--
+--   2. OVER-LONG VARCHARs TRUNCATE SILENTLY, rather than being refused. A
+--      256-character `note` would be stored cut to 255 with a warning nobody
+--      reads. transport-set.php therefore enforces the 255 limit ITSELF, in
+--      PHP, before the write (goat_transport_len() against
+--      goat_transport_max_note()) and answers 400 -- it must keep doing so,
+--      and the same is true of dietary-set.php's 300 and
+--      office-notes-add.php's 4,000, for the same reason.
+--
+-- Changing sql_mode on this box is not in scope here, and would be a decision
+-- taken across the whole of SmartStaff rather than for one table.
 --
 -- There is NO foreign key to `users`. `users` is MyISAM and cross-engine
 -- foreign keys do not exist. Referential integrity to `users` is the
@@ -36,8 +60,10 @@
 -- `user_id` is a SmartStaff users.id. NEVER an EIN. users.id is signed
 -- int(11); INT UNSIGNED matches crew_dietary and the emergency tables.
 --
--- `mode` is the vocabulary of BRIEF §0.2 as an ENUM, so a bad code cannot be
--- stored even by hand in phpMyAdmin. transport-lib.php's
+-- `mode` is the vocabulary of BRIEF §0.2, as an ENUM *and* as chk_ct_mode, so
+-- a bad code cannot be stored even by hand in phpMyAdmin -- see the
+-- non-strict-mode note in the header for why the ENUM alone was not enough.
+-- A new code is a change to BOTH, in the same ALTER. transport-lib.php's
 -- goat_transport_modes() is the authoritative copy for labels and display
 -- order; THIS ENUM AND THAT ARRAY MUST AGREE. Adding a code is a change to
 -- this table and to all five label copies at once (addendum B1).
@@ -72,8 +98,26 @@ CREATE TABLE IF NOT EXISTS crew_transport (
   updated_source VARCHAR(10) NOT NULL,
   PRIMARY KEY (user_id),
   KEY idx_ct_mode (mode),
+  CONSTRAINT chk_ct_mode   CHECK (mode IN ('car','pt','lift','other')),
   CONSTRAINT chk_ct_source CHECK (updated_source IN ('crewhub','goat','apply','migrated'))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- IF THE TABLE ALREADY EXISTS, the statement above is a NO-OP (IF NOT EXISTS)
+-- and chk_ct_mode will NOT land. That is the case on smartst_test, which was
+-- created before the non-strict finding; Mike has already added the constraint
+-- there by hand. For any other box in that position:
+--
+--   ALTER TABLE crew_transport
+--     ADD CONSTRAINT chk_ct_mode CHECK (mode IN ('car','pt','lift','other'));
+--
+-- MariaDB VALIDATES EXISTING ROWS when adding a CHECK, so clear out any row
+-- the pre-CHECK 2b insert left behind FIRST or the ALTER fails:
+--
+--   SELECT user_id, mode FROM crew_transport WHERE mode NOT IN ('car','pt','lift','other');
+--   -- expect no rows; delete any (the 999999 fixture) before the ALTER.
+--
+-- On PROD the table does not exist yet, so the CREATE above carries both
+-- constraints and no ALTER is needed.
 
 -- idx_ct_mode: transport-flags.php reads by `user_id IN (...)`, which is the
 -- primary key and does not need it. The index is for the §6 / §6b verification
@@ -88,11 +132,15 @@ CREATE TABLE IF NOT EXISTS crew_transport (
 -- schema-resolution quirk from an information_schema context on this box.
 -- Swap to 'smartst_smartstaff' when verifying prod.
 
--- 2a. Engine, collation, the ENUM and the CHECK actually landed
+-- 2a. Engine, collation, the ENUM and BOTH CHECKs actually landed
 SHOW CREATE TABLE crew_transport;
 -- EXPECT: ENGINE=InnoDB, CHARSET=utf8mb4, COLLATE=utf8mb4_unicode_ci,
 --         mode enum('car','pt','lift','other'), KEY `idx_ct_mode`,
---         CONSTRAINT `chk_ct_source`.
+--         CONSTRAINT `chk_ct_mode` AND CONSTRAINT `chk_ct_source`.
+--
+-- IF `chk_ct_mode` IS MISSING, STOP -- the table predates it and the ALTER in
+-- section 1 has not been run here. Without it a bad mode stores as '' on this
+-- box, which is the whole reason the constraint exists.
 
 SELECT TABLE_NAME, ENGINE, TABLE_COLLATION
 FROM information_schema.TABLES
@@ -101,14 +149,25 @@ WHERE TABLE_SCHEMA = 'smartst_test'
 -- EXPECT: one row, InnoDB, utf8mb4_unicode_ci.
 
 -- 2b. A bad `mode` is refused. MUST FAIL.
+--
+-- THIS IS THE TEST THAT FOUND THE NON-STRICT SETTING. Before chk_ct_mode
+-- existed, this insert SUCCEEDED here with warning 1265 and stored mode = ''.
+-- It is now the regression test for the constraint that stops that.
 INSERT INTO crew_transport
   (user_id, mode, note, confirmed_at, updated_at, updated_by, updated_source)
 VALUES (999999, 'bicycle', NULL, NULL, NOW(), 999999, 'goat');
--- EXPECT: error 1265 -- Data truncated for column 'mode' (or, on a strict
---         setting, 1292 Incorrect enum value). It must NOT insert, and it must
---         NOT quietly store '' -- if it stores an empty string, this box is
---         NOT in strict mode and that has to be settled before §2's endpoints
---         are trusted. Re-check with the SELECT in 2d.
+-- EXPECT: error 4025 -- CONSTRAINT `chk_ct_mode` failed.
+--
+-- The ENUM still coerces 'bicycle' to '' first, and warning 1265 may still be
+-- reported; chk_ct_mode then rejects '' and the row does not land. What
+-- matters is that the statement ERRORS and inserts nothing.
+--
+-- ANYTHING OTHER THAN AN ERROR IS A FAILURE. A warning with no error means
+-- chk_ct_mode is not on this table -- go back to 2a. Confirm either way:
+
+SELECT COUNT(*) AS should_be_zero FROM crew_transport WHERE user_id = 999999;
+-- EXPECT: 0. If it is 1, inspect the row -- `mode` will be '' -- delete it,
+--         and do not proceed until 2a shows chk_ct_mode.
 
 -- 2c. A bad `updated_source` is refused. MUST FAIL.
 INSERT INTO crew_transport
