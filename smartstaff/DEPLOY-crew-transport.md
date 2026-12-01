@@ -34,39 +34,82 @@ backfills, the GOAT release and the unhide are **release day** and come after.
 
 ---
 
+## Results, 1 Dec 2026 — §F8 step 2 is **done on both boxes**
+
+| | |
+|---|---|
+| `smartst_test` | migration run; **§3 tests 0–11 all pass** |
+| prod | migration run (found already on v2 — see §0); **smoke pass** |
+
+Both boxes are on these four files, `sha256` short:
+
+| File | |
+|---|---|
+| `transport-lib.php` | `e283cfec` |
+| `transport-get.php` | `eea52c30` |
+| `transport-set.php` | `5ec73ddb` |
+| `transport-flags.php` | `e21460df` |
+
+Full hashes are in the 02a1367 commit message's hand-back; `shasum -a 256` on
+each box must match these before anything is called live.
+
+**So the steps below are now a re-run and a rollback reference, not a to-do.**
+Read §0 before touching either box again — its `SHOW COLUMNS` check exists
+because of what was found on prod that day. The remaining §F work (the
+backfills §F3, THE GOAT §F5, Crew Hub §F6, the Apply form §F4) is release day
+and belongs to other sessions.
+
+---
+
 ## 0. The prod gate — run this **before** anything else
 
 The v2 migration **drops** `crew_transport`. That is only safe while the table
 holds nothing but test rows. §F1: "The table holds only test rows on test, and
 one test row (EIN 5925) on prod."
 
-**In phpMyAdmin, on prod (`smartst_smartstaff`):**
+**In phpMyAdmin, on prod (`smartst_smartstaff`), run BOTH:**
 
 ```sql
 SELECT COUNT(*) AS rows_now FROM crew_transport;
 ```
 
-**Expect exactly `1`** — the EIN 5925 test row, `users.id` 9734, from the 1 Dec
-prod test.
+```sql
+SHOW COLUMNS FROM crew_transport;
+```
 
-**If it is not exactly 1, STOP.** Do not run the migration.
+**The count alone is not enough, and 1 Dec proved it.** Prod was found with
+`COUNT(*) = 0` — which this runbook originally read as "you are on the wrong
+database" — when in fact **section 1 had already been run there earlier that
+day** and the table was already on v2, empty and correct. Reading the count on
+its own would have had somebody hunting a connection problem that did not
+exist, or re-running a `DROP` against the right table for the wrong reason.
 
-- **More than 1** → crew have answered the live v1 form between the §F0 hide and
-  now. Those answers must be **mapped** to `has_vehicle` (§E2: `car` → 1,
-  `pt` / `lift` → 0, `other` and free text → no row) and re-inserted, not
-  dropped. Mike decides; this runbook does not cover it.
-- **0** → you are not on the database you think you are. Check before creating
-  anything.
+`SHOW COLUMNS` is what tells the two apart. **Read it first:**
 
-Record the row before it goes:
+| `SHOW COLUMNS` shows | You are on | Then |
+|---|---|---|
+| `has_vehicle`, no `mode`, no `note` | **v2 already** | Section 1 has run here. **Skip it** — do not re-`DROP`. Go to §2. |
+| `mode` + `note`, no `has_vehicle` | **v1 still** | Read the count below. |
+| the table does not exist | **neither** | Wrong database, or someone dropped it. Check before creating anything. |
+
+**On v1, then, the count:**
+
+| `COUNT(*)` | Means | Then |
+|---|---|---|
+| exactly **1** | the EIN 5925 test row, `users.id` 9734, from the 1 Dec prod test | **Go ahead.** Record it (below), then section 1. |
+| **more than 1** | crew have answered the live v1 form between the §F0 hide and now | **STOP.** Those answers must be **mapped** to `has_vehicle` (§E2: `car` → 1, `pt` / `lift` → 0, `other` and free text → no row) and re-inserted, not dropped. Mike decides; this runbook does not cover it. |
+| **0** | the v1 table exists but is empty — the 1 Dec test row was cleaned up | Nothing to lose. Go ahead. |
+
+Record the row before it goes (v1 only — these columns do not exist on v2):
 
 ```sql
 SELECT user_id, mode, note, confirmed_at, updated_at, updated_source
 FROM crew_transport;
 ```
 
-The same two statements are **section 0** of the migration file, so they can be
-run from there.
+The count and this row dump are **section 0** of the migration file and can be
+run from there. **`SHOW COLUMNS` is not in that file** — it was added here after
+the 1 Dec finding; run it from this page.
 
 ---
 
@@ -131,12 +174,38 @@ served at `/ajax/crew/`.
 
 **All four are MODIFIED, not new.** That is the difference from v1's deploy:
 there are v1 copies live on test and on prod, so **keep them** — a rollback is
-putting the v1 four back, not deleting four files. Take a copy before
-overwriting:
+putting the v1 four back, not deleting four files.
+
+**Back them up OUTSIDE THE DOCROOT**, into a per-box directory in the home
+directory:
 
 ```bash
-for f in transport-lib.php transport-get.php transport-set.php transport-flags.php; do cp "$f" "$f.v1"; done
+mkdir -p ~/backups/transport-v1-test
 ```
+
+```bash
+for f in transport-lib.php transport-get.php transport-set.php transport-flags.php; do cp "$f" ~/backups/transport-v1-test/; done
+```
+
+On prod, `transport-v1-prod` instead — one directory per box, never a shared
+one. The two sets of four files are not interchangeable and a rollback that
+restored test's copies onto prod would be silent.
+
+```bash
+ls -l ~/backups/transport-v1-test/
+```
+
+Expect the four files. **Then** overwrite the live ones.
+
+> **Never `cp "$f" "$f.v1"` in place.** Apache here serves `*.php.v1` as
+> **plain text** — the handler is matched on the `.php` suffix, which
+> `.php.v1` does not have — so a backup sitting beside the live file publishes
+> the full source of all four endpoints to anyone who guesses the name,
+> `transport-lib.php.v1` included. That is the file carrying the service-key
+> and cohort reasoning. The same applies to `.bak`, `.old`, `.orig` and a
+> dated suffix: **anything after `.php` takes the handler off.** This is why
+> the `.pre-slice2` copies elsewhere in this repo are a problem wherever they
+> are on a live box, not a pattern to follow.
 
 **The v1 endpoints and the v2 table are incompatible in both directions**, so
 the migration and the PHP go together: v1 PHP against the v2 table fails on
@@ -559,18 +628,31 @@ rm -f /tmp/ct-*.json
    fixtures on prod**, and no test rows — the §F3 verification counts are read
    straight off this table and a stray `999999` row would show up in them.
 3. The same four PHP files to prod `ajax/crew/`, `sha256sum` against local
-   **then** `php -l` each. Copy the v1 files to `.v1` first.
+   **then** `php -l` each. Back the v1 four up to
+   `~/backups/transport-v1-prod/` first — **outside the docroot**, for the
+   reason in §2.
 
 **The table and the PHP go together on each box**, for the reason in §2: the v1
 and v2 shapes are incompatible in both directions. Nothing calls either until
 the §F5 GOAT ships, so both can sit live on prod ahead of the release — which is
 the order §F8 wants (step 2 before step 3).
 
-**Rollback** is the v1 four PHP files plus
-[`MIGRATION-crew-transport.sql`](MIGRATION-crew-transport.sql) section 1 re-run
-— and it loses every v2 answer, because the shapes do not map back (`false`
-could have been `pt` or `lift`). Before release day there is nothing to lose;
-after the backfills there is.
+**Rollback, both halves — the PHP alone is not a rollback.** The v1 endpoints
+against the v2 table fail on `Unknown column 'mode'`, so restoring the files
+without restoring the table leaves the box broken in the other direction:
+
+1. **The files:** copy the four back out of `~/backups/transport-v1-<box>/`
+   into `ajax/crew/`, then `php -l` each and `sha256sum` them against that
+   backup directory.
+2. **The table:** `DROP TABLE crew_transport`, then
+   [`MIGRATION-crew-transport.sql`](MIGRATION-crew-transport.sql) section 1
+   (the v1 `CREATE`) — the one case where running that superseded file is
+   correct. On a box where it lands as a no-op because the table is still
+   there, check `SHOW COLUMNS` shows `mode` and `note` before trusting it.
+
+**It loses every v2 answer**, because the shapes do not map back — `false`
+could have been `pt` or `lift`, and v1 has no "no vehicle" value to put it in.
+Before release day there is nothing to lose; after the §F3 backfills there is.
 
 ---
 
