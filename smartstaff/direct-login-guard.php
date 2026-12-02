@@ -18,8 +18,7 @@
 /* Steps 1-9 fail OPEN at every uncertainty (missing resolver, missing table, failed
 /* query). Step 9.5 (the runtime exempt list) is the deliberate exception and fails
 /* CLOSED -- see the comment there for why.
-/* PHP 5.x -- no ??, no short array syntax, mysql_* only.
-*/
+
 
 /* Make the cohort resolver available (goat_user_cohort / goat_service_key_ok).
 /* global.php does not include cohort.php by default. Absent file -> we fail open
@@ -116,14 +115,12 @@ if (!function_exists('goat_direct_login_guard'))
             return;
 
         /* 9. Read the toggle. Paranoid: absent table / failed query / not '1' -> OFF. */
-        $blocked = false;
-        $tog = mysql_query("SELECT setting_value FROM goat_settings WHERE setting_key = 'direct_login_block' LIMIT 1");
-        if ($tog !== false && mysql_num_rows($tog) > 0)
-        {
-            $trow = mysql_fetch_object($tog);
-            if (trim($trow->setting_value) === '1')
-                $blocked = true;
-        }
+                $blocked = false;
+        $gdb  = db::getInstance();
+        $trow = $gdb->selectFirst('setting_value', 'goat_settings',
+                                  "setting_key = 'direct_login_block'");
+        if ($trow && trim($trow->setting_value) === '1')
+            $blocked = true;
         if (!$blocked)
             return;
 
@@ -142,10 +139,10 @@ if (!function_exists('goat_direct_login_guard'))
         /*     so recovery access always survives. */
         if ($ein > 0)
         {
-            $ex = mysql_query("SELECT ein FROM goat_direct_login_exempt "
-                            . "WHERE ein = " . $ein . " "
-                            . "AND (expires_at IS NULL OR expires_at > NOW()) LIMIT 1");
-            if ($ex !== false && mysql_num_rows($ex) > 0)
+            $ex = $gdb->selectFirst('ein', 'goat_direct_login_exempt',
+                                    'ein = ' . $ein . ' '
+                                  . 'AND (expires_at IS NULL OR expires_at > NOW())');
+            if ($ex)
                 return;
         }
 
