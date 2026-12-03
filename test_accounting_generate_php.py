@@ -51,6 +51,14 @@ GATED = {
 # test_the_retired_user_set_is_gone_from_every_tracked_file.
 RETIRED = "GOAT_" + "ACCOUNTING_USERS"
 
+# Every PHP file slice C0 wrote or touched. Nothing else linted these: the
+# slice B list above is three files, and a converted endpoint that no longer
+# parses is a 500 on a page Mike uses weekly.
+GET_ACCESS = os.path.join(SS, "get-accounting-access.php")
+SET_ACCESS = os.path.join(SS, "set-accounting-access.php")
+C0_PHP = [ACCESS_LIB, GET_ACCESS, SET_ACCESS] + \
+         [os.path.join(SS, f) for f in sorted(GATED)]
+
 
 def read(path):
     with io.open(path, encoding="utf-8") as fh:
@@ -271,6 +279,46 @@ class HouseRules(unittest.TestCase):
         code = strip_comments(read(ACCESS_LIB))
         self.assertNotIn("CURDATE", code.upper())
         self.assertIn("Australia/Melbourne", read(ACCESS_LIB))
+
+    def test_the_owners_come_back_with_their_names(self):
+        """An owner MAKES grants and never holds one, so there is no grant row
+        to read a name off and the Access tab drew Mike as "#10261". One
+        lookup by id, and the entry survives a missing users row so that the
+        owner list stays the authority on who owns Accounting."""
+        code = strip_comments(read(GET_ACCESS))
+        self.assertIn("SELECT id, firstname, lastname FROM users", code)
+        self.assertIn("$out['owners'] = $ownerRows", code)
+        # Not the bare id list it used to be.
+        self.assertNotIn("array_values($owners)", code)
+
+    def test_the_owner_lookup_binds_its_ids(self):
+        """The ids are ints from code, not input, but an IN list built by
+        string concatenation is the habit that goes wrong the first time one
+        of them is not."""
+        code = strip_comments(read(GET_ACCESS))
+        self.assertIn("array_fill(0, count($owners), '?')", code)
+        self.assertIn("array_map('intval', $owners)", code)
+
+    @unittest.skipUnless(PHP, "php not installed")
+    def test_every_c0_php_file_lints(self):
+        """The lib, the two new endpoints, and all six converted ones. The
+        server is PHP 5.6 and the local php is 8.x, so this catches a broken
+        file but not 5.6-only syntax -- test_no_php_7_only_syntax does that."""
+        for path in C0_PHP:
+            out = subprocess.run([PHP, "-l", path], capture_output=True, text=True)
+            self.assertEqual(out.returncode, 0,
+                             "%s: %s" % (os.path.basename(path), out.stdout))
+
+    def test_no_php_7_only_syntax_in_the_c0_files(self):
+        """Same rules as ALL_NEW: the server is 5.6 and the local php would
+        accept every one of these quietly."""
+        for path in C0_PHP:
+            code = strip_comments(read(path))
+            name = os.path.basename(path)
+            self.assertNotIn("??", code, name)
+            self.assertNotIn("?->", code, name)
+            self.assertNotRegex(code, r"=>\s*\[", name)
+            self.assertNotRegex(code, r"=\s*\[\s*\]", name)
 
     def test_the_lib_checks_goat_pdo_for_null(self):
         """goat_pdo() returns NULL when it cannot resolve credentials rather

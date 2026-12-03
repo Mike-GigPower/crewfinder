@@ -1141,13 +1141,20 @@ body.cohort-readonly #unavail-add-section{display:none}
    flex-direction:row for the CrewFinder split pane, which clips a single
    centred column and puts its lower half out of reach. The placeholders were
    short enough never to show it; an invoice list is not. */
-#tab-invoicing,#tab-payroll,#tab-accounting-dashboard{overflow-y:auto;flex-direction:column}
+#tab-invoicing,#tab-payroll,#tab-accounting-dashboard,
+#tab-accounting-access{overflow-y:auto;flex-direction:column}
 #tab-accounting-dashboard .admin-hub{max-width:880px;margin:0 auto;padding:26px 22px 40px}
 /* Invoicing is WIDER than the other hubs: nine columns of invoice need about
    1,200px, and 880 would wrap the money. Payroll joins it (slice C1): the
    lines that open under a person are the workslip PDF's six columns, and 880
-   wraps the gross. The dashboard stays as it was. */
-#tab-invoicing .admin-hub,#tab-payroll .admin-hub{max-width:1200px;margin:0 auto;padding:26px 22px 40px}
+   wraps the gross. Access joins them both (slice C0) so the two tabs either
+   side of it do not change width as you move between them. The dashboard
+   stays as it was.
+   THERE IS NO BARE .admin-hub RULE: every hub's width, centring AND padding
+   come from its own id here, so a new panel left out of this list gets none of
+   the three and sits flush against the left edge of the page. */
+#tab-invoicing .admin-hub,#tab-payroll .admin-hub,
+#tab-accounting-access .admin-hub{max-width:1200px;margin:0 auto;padding:26px 22px 40px}
 /* ── Accounting › Payroll (slice C1, read only) ── */
 .pay-bar{display:flex;align-items:center;gap:8px;margin:18px 0 6px;flex-wrap:wrap}
 .pay-bar-lbl{font-family:'Bebas Neue',sans-serif;font-size:12px;letter-spacing:.12em;
@@ -47046,7 +47053,11 @@ var _accState = {data: null};
 // "Last, First", from a row's two name fields. Unknown either way is a dash:
 // a grant whose account was deleted still has to list (the PHP LEFT JOINs for
 // exactly that reason) rather than drawing "undefined, undefined".
-function accName(last, first){
+// ARGUMENTS IN THE ORDER THE DATA HAS THEM, output in the order people read.
+// Every caller holds a (firstname, lastname) pair, so a signature of
+// (last, first) was a trap: it read correctly and rendered every name
+// backwards. Takes first then last; returns "Last, First".
+function accName(first, last){
   var l = decodeEntities(last == null ? '' : String(last)).trim();
   var f = decodeEntities(first == null ? '' : String(first)).trim();
   if(!l && !f) return '—';
@@ -47103,17 +47114,15 @@ function accBlockHtml(area, label, d){
   var grants = (d.grants || []).filter(function(g){
     return g.area === area && g.state === 'active';
   });
+  // Named by the PHP since the first round of testing: an owner MAKES grants
+  // and never holds one, so there was no grant row to read a name off and the
+  // tab drew Mike as "#10261". accName() handles a null pair on its own, so a
+  // deleted account degrades to a dash rather than to an id.
   var owners = d.owners || [];
-  var byId = {};
-  (d.grants || []).forEach(function(g){ byId[g.user_id] = g; });
 
   var rows = '';
-  owners.forEach(function(oid){
-    // An owner's own name is not in `admins` (the picker excludes them) and may
-    // not be in `grants` either, so the id is the honest fallback.
-    var g = byId[oid];
-    var nm = g ? accName(g.user_firstname, g.user_lastname) : ('#' + Number(oid));
-    rows += '<tr><td>' + nm + '</td>'
+  owners.forEach(function(o){
+    rows += '<tr><td>' + accName(o.firstname, o.lastname) + '</td>'
           + '<td class="acc-owner">Owner</td><td class="acc-owner">—</td>'
           + '<td class="acc-owner">—</td><td class="acc-owner">—</td><td></td></tr>';
   });

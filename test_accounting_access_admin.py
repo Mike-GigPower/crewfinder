@@ -35,7 +35,9 @@ GRANT_ID = 41
 ACCESS_ALL = {
     "user_id": OWNER, "owner": True, "areas": ["invoicing", "payroll"],
     "today": "2026-12-03",
-    "owners": [OWNER],
+    # Objects, not bare ids: an owner makes grants and never holds one, so
+    # there is no grant row to read a name off (the "#10261" bug).
+    "owners": [{"id": OWNER, "firstname": "Mike", "lastname": "Lack"}],
     "admins": [{"id": 10259, "firstname": "Rich", "lastname": "Cosgriff",
                 "username": "rich"}],
     "grants": [{
@@ -198,6 +200,22 @@ class OwnerGate(Base):
         # ?all=1 is what makes it the roster rather than just "my own areas".
         self.assertEqual(self.calls[0][0], "get-accounting-access.php")
         self.assertEqual(self.calls[0][1], {"all": "1"})
+
+    def test_the_owners_come_back_with_their_names(self):
+        """Flask proxies them as they are. The page draws an owner as a fixed
+        row in both blocks, and before this it had no name to draw."""
+        r, body = self.as_owner("/api/accounting/access")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(body["owners"],
+                         [{"id": OWNER, "firstname": "Mike", "lastname": "Lack"}])
+
+    def test_the_session_users_own_owner_and_areas_are_unchanged(self):
+        """`owners` is the list; `owner` and `areas` are still about THE
+        SESSION USER, and nothing about this fix touches them."""
+        r, body = self.as_owner("/api/accounting/access")
+        self.assertIs(body["owner"], True)
+        self.assertEqual(body["areas"], ["invoicing", "payroll"])
+        self.assertEqual(body["user_id"], OWNER)
 
     def test_the_names_are_passed_through_still_encoded(self):
         """Flask decodes NOTHING (§5.3). The page runs decodeEntities() then

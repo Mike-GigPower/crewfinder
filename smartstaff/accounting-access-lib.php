@@ -12,10 +12,13 @@
 	/* accounting endpoint includes it and calls goat_accounting_gate($area)
 	/* in place of the two checks it used to make by hand.
 	/*
-	/* WHAT IT REPLACES. Until C0, who may use Accounting was a set typed into
-	/* code -- ACCOUNTING_USERS in app.py and $GOAT_ACCOUNTING_USERS repeated
-	/* by hand in six PHP files. Adding one person meant editing seven places
-	/* and cutting a release, and nobody could delegate at all. Now there are
+	/* WHAT IT REPLACES. Until C0, who may use Accounting was a set of userIDs
+	/* typed into code -- one in app.py and a copy of it in each of six PHP
+	/* files. Adding one person meant editing seven places and cutting a
+	/* release, and nobody could delegate at all. (The retired names are not
+	/* written out here on purpose: `git grep` for them is the check that no
+	/* copy of that set survived, and a mention in a comment would fail it.)
+	/* Now there are
 	/* exactly two sources: the OWNERS below, in code, and the GRANTS in
 	/* goat_accounting_access, which owners manage from THE GOAT.
 	/*

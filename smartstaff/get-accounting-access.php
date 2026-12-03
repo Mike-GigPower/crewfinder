@@ -20,7 +20,11 @@
 	/*   (no parameters)
 	/*     -> {user_id, owner, areas:[...]}
 	/*   ?all=1   OWNERS ONLY
-	/*     -> the above PLUS {grants:[...], admins:[...], today}
+	/*     -> the above PLUS {grants:[...], admins:[...], owners:[...], today}
+	/*
+	/* `owner` and `areas` are about THE SESSION USER and are unchanged.
+	/* `owners` is the whole owner list, each {id, firstname, lastname}, and is
+	/* only in the ?all=1 answer.
 	/*
 	/* READ ONLY. Nothing in this file writes to any table. Granting and
 	/* removing are set-accounting-access.php.
@@ -237,9 +241,57 @@
 			);
 		}
 
+		/*
+		/* 3. the owners, WITH THEIR NAMES.
+		/*
+		/* The ids alone used to be enough because the page could find a name
+		/* on any grant row, but an owner makes grants and never holds one, so
+		/* the Access tab drew Mike as "#10261". One lookup by id, in the order
+		/* the lib declares them.
+		/*
+		/* AN OWNER IS NEVER DROPPED FOR WANT OF A ROW. If users has no record
+		/* for the id -- deleted, or a typo in the lib -- the entry still comes
+		/* back with null names, because the owner list is the authority on who
+		/* owns Accounting and this query is only looking up how to spell them.
+		*/
+		$ownerRows = array();
+
+		if (count($owners) > 0)
+		{
+			try
+			{
+				$marks = implode(',', array_fill(0, count($owners), '?'));
+
+				$st = $pdo->prepare('SELECT id, firstname, lastname FROM users'
+				                   . ' WHERE id IN (' . $marks . ')');
+				$st->execute(array_map('intval', $owners));
+
+				$found = array();
+
+				foreach ($st->fetchAll() as $row)
+					$found[(int) $row['id']] = $row;
+			}
+			catch (Exception $e)
+			{
+				gaccess_query_failed('owners', $e);
+			}
+
+			foreach ($owners as $oid)
+			{
+				$oid = (int) $oid;
+				$row = isset($found[$oid]) ? $found[$oid] : null;
+
+				$ownerRows[] = array(
+					'id'        => $oid,
+					'firstname' => $row === null ? null : $row['firstname'],
+					'lastname'  => $row === null ? null : $row['lastname']
+				);
+			}
+		}
+
 		$out['grants'] = $grants;
 		$out['admins'] = $picker;
-		$out['owners'] = array_values($owners);
+		$out['owners'] = $ownerRows;
 		$out['today']  = $today;
 	}
 

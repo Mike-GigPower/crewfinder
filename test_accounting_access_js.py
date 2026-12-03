@@ -101,6 +101,26 @@ class ScriptParses(unittest.TestCase):
         i = src.index('id="tab-btn-accounting-access"')
         self.assertIn("display:none", src[i:i + 200])
 
+    def test_the_panel_gets_the_same_width_and_centring_as_payroll(self):
+        """There is no bare .admin-hub rule: width, centring and padding all
+        come from a per-id selector, so a panel left out of these two lines
+        gets none of them and sits flush against the left edge."""
+        src = H.page()
+        i = src.index("#tab-accounting-access .admin-hub")
+        rule = src[i:src.index("}", i)]
+        self.assertIn("max-width:1200px", rule)
+        self.assertIn("margin:0 auto", rule)
+        # and the same selector really is the one Payroll uses
+        self.assertIn("#tab-payroll .admin-hub", src[i - 120:i])
+
+    def test_the_panel_can_scroll_like_the_other_accounting_hubs(self):
+        """.tab-panel is overflow:hidden and flex-direction:row for the Crew
+        Finder split pane. Without this override Past access goes out of reach
+        as it grows -- the same bug the placeholders were too short to show."""
+        src = H.page()
+        i = src.index("#tab-accounting-access{overflow-y:auto")
+        self.assertIn("flex-direction:column", src[i:src.index("}", i)])
+
     def test_the_group_knows_about_the_new_child(self):
         """TAB_GROUPS drives the group button's visibility and the palette, so
         a child missing from it is a tab with no way back to it."""
@@ -195,12 +215,16 @@ class NamesAndDates(unittest.TestCase):
         return H.run(PRELUDE + FUNCS + "console.log(JSON.stringify(%s(%s)));"
                      % (fn, ", ".join(json.dumps(a) for a in args)))
 
-    def test_a_name_is_last_comma_first(self):
-        self.assertEqual(self.fmt("accName", "Cosgriff", "Rich"), "Cosgriff, Rich")
+    def test_a_name_is_taken_in_data_order_and_drawn_in_reading_order(self):
+        """accName(first, last) -> "Last, First". THE ARGUMENT ORDER IS THE
+        POINT: every caller holds a (firstname, lastname) pair, so a signature
+        of (last, first) read correctly at each call site and rendered every
+        name in the app backwards."""
+        self.assertEqual(self.fmt("accName", "Rich", "Cosgriff"), "Cosgriff, Rich")
 
     def test_a_missing_half_does_not_draw_a_stray_comma(self):
-        self.assertEqual(self.fmt("accName", "Cosgriff", ""), "Cosgriff")
-        self.assertEqual(self.fmt("accName", "", "Rich"), "Rich")
+        self.assertEqual(self.fmt("accName", "", "Cosgriff"), "Cosgriff")
+        self.assertEqual(self.fmt("accName", "Rich", ""), "Rich")
 
     def test_a_deleted_account_draws_a_dash_not_undefined(self):
         """The PHP LEFT JOINs users so a grant whose account went away still
@@ -211,8 +235,30 @@ class NamesAndDates(unittest.TestCase):
         """decodeEntities() then escapeHtml(): decode to get the real
         characters, escape to make them text again. The stub decoder is
         identity, so what this proves is that escaping happens at all."""
-        self.assertEqual(self.fmt("accName", "<script>", "Rich"),
+        self.assertEqual(self.fmt("accName", "Rich", "<script>"),
                          "&lt;script&gt;, Rich")
+
+    def test_every_call_site_hands_it_firstname_then_lastname(self):
+        """The guard on the bug above. Each pair is read out of the page and
+        checked by SUFFIX, so a reversed call is a failure here rather than a
+        backwards name nobody notices until a name has two obvious halves."""
+        import re as _re
+        raw = _re.findall(r"accName\(([^)]*)\)", H.page())
+        pairs = []
+        for call in raw:
+            args = [x.strip() for x in call.split(",") if x.strip()]
+            if args == ["first", "last"]:
+                continue                      # the definition itself
+            if not args:
+                continue                      # "accName()" in a comment
+            self.assertEqual(len(args), 2, call)
+            pairs.append(args)
+        # Seven real call sites today. A new one is meant to fail here, so that
+        # its argument order gets looked at rather than assumed.
+        self.assertEqual(len(pairs), 7, pairs)
+        for a, b in pairs:
+            self.assertTrue(a.endswith("firstname"), (a, b))
+            self.assertTrue(b.endswith("lastname"), (a, b))
 
     def test_a_day_reads_as_a_person_would_write_it(self):
         self.assertEqual(self.fmt("accDay", "2026-12-12"), "12 Dec 2026")
