@@ -39,7 +39,7 @@ from test_accounting_payroll import WAGES_FIXTURE, buckets, row
 FUNCS = H.extract(
     "paySafe", "payMoney", "payHours", "payInt", "payLineDate", "payTotals",
     "payStripHtml", "payCallText", "payPersonMatches", "payPeopleHtml",
-    "payLinesHtml", "payCatsHtml",
+    "payLinesHtml", "payCatsHtml", "payDocLinks",
 ) if H.NODE else ""
 
 # _payState is module-level page state, not a function, so the harness cannot
@@ -107,6 +107,7 @@ def render(summary, we):
       people: payPeopleHtml(d, we, 'dlg'),
       next:   payPeopleHtml(d, 0, 'next'),
       cats:   payCatsHtml(d),
+      links:  payDocLinks(we),
       totals: payTotals(d)
     }));
     """ % (json.dumps(summary), we))
@@ -225,6 +226,63 @@ class WhatTheTableDraws(unittest.TestCase):
         rows = [row(userID=900, ein="", calculated=buckets((4, "40.00", "Ordinary", "ORD")))]
         out = render(P.pay_run_summary(rows), WE)
         self.assertIn(">none<", out["people"])
+
+
+@unittest.skipUnless(H.NODE, "node not installed")
+class PrintAllNotPdf(unittest.TestCase):
+    """A1: the all-crew button is Print all, and it points at /print.
+
+    SmartStaff's ?action=pdf on a whole run is refused by the host, and the
+    route behind the old button is gone — so a leftover /pdf link here would
+    be a 404 on the one button payroll reaches for every week.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.out = render(P.pay_run_summary(list(WAGES_FIXTURE)), WE)
+
+    def test_the_list_row_and_the_strip_both_link_to_print(self):
+        for where in ("links", "strip"):
+            self.assertIn("/api/accounting/payruns/%d/print" % WE,
+                          self.out[where], where)
+            self.assertIn("/api/accounting/payruns/%d/wages" % WE,
+                          self.out[where], where)
+
+    def test_the_strip_says_print_all(self):
+        self.assertIn("Print all", self.out["strip"])
+        self.assertNotIn("PDF (all)", self.out["strip"])
+
+    def test_it_opens_in_a_new_tab_like_the_per_person_workslip(self):
+        """Same target and same rel: on a failure the route answers JSON, and
+        a same-tab navigation would replace THE GOAT with it."""
+        for where in ("links", "strip"):
+            self.assertIn('target="_blank"', self.out[where], where)
+            self.assertIn('rel="noopener"', self.out[where], where)
+
+    def test_the_tooltip_says_how_to_get_a_pdf(self):
+        """The button no longer hands over a PDF, so it has to say where one
+        comes from."""
+        for where in ("links", "strip"):
+            self.assertIn("save as PDF from the print window",
+                          self.out[where], where)
+
+    def test_no_payrun_pdf_url_is_left_anywhere_on_the_page(self):
+        src = H.page()
+        self.assertNotIn("/payruns/' + n + '/pdf", src)
+        self.assertNotIn("/payruns/' + Number(we) + '/pdf", src)
+        # The PER-PERSON workslip is still a real PDF — small enough for
+        # dompdf — so this must not be read as "no PDFs in payroll".
+        self.assertIn("/payslips/' + Number(we)", src)
+
+    def test_the_next_view_offers_neither_document(self):
+        """There is no week_ending yet, so there is nothing to print and no
+        wages file to download (§5.4)."""
+        self.assertEqual(payless(self.out["next"]), "")
+
+
+def payless(html):
+    """Whatever document links a rendered table holds."""
+    return "".join(re.findall(r"/api/accounting/payruns/\d+/\w+", html))
 
 
 if __name__ == "__main__":

@@ -46248,8 +46248,14 @@ function rdyRefreshAfterGenerate(){
 //
 // READ ONLY, AND DELIBERATELY SHORT OF BUTTONS. Closing the pay week is slice
 // C2, so there is nothing here that writes — not even a disabled Generate. The
-// wages file and the all-crew PDF are SmartStaff's OWN documents, streamed by
-// /api/accounting/payruns/<we>/wages and /pdf; THE GOAT re-renders neither.
+// wages file and the all-crew workslips are SmartStaff's OWN documents,
+// streamed by /api/accounting/payruns/<we>/wages and /print; THE GOAT
+// re-renders neither.
+//
+// PRINT ALL, NOT A PDF (A1): SmartStaff's ?action=pdf on a whole run is
+// refused by the host every time, so the all-crew document is its HTML print
+// view and the browser's print dialog makes the PDF. The per-person 📄 button
+// is still a real PDF — that one is small enough for dompdf.
 //
 // EVERY FIGURE COMES FROM THE SERVER. accounting_payroll.py adds the hours and
 // the gross in Decimal, rounding each workslip line the way the PDF does, and
@@ -46388,15 +46394,16 @@ function payRunsRender(d){
 
 // Both documents open in a NEW TAB, which is not only tidier: on a failure the
 // route answers JSON, and a same-tab navigation would replace THE GOAT with
-// it. The wages file is an attachment, so its tab closes itself.
+// it. The wages file is an attachment, so its tab closes itself; the print
+// view stays open to be printed from.
 function payDocLinks(we){
   var n = Number(we);
   return ' <a class="inv-pdf" style="font-size:13px" target="_blank" rel="noopener"'
        + ' href="/api/accounting/payruns/' + n + '/wages"'
        + ' title="SmartStaff\'s own Employment Hero wages file for this run">⬇</a>'
        + ' <a class="inv-pdf" target="_blank" rel="noopener"'
-       + ' href="/api/accounting/payruns/' + n + '/pdf"'
-       + ' title="SmartStaff\'s own workslip PDF for everyone in this run">📄</a>';
+       + ' href="/api/accounting/payruns/' + n + '/print"'
+       + ' title="SmartStaff\'s workslips for everyone in this run. Print, or save as PDF from the print window.">🖨</a>';
 }
 
 function payRunsError(msg){
@@ -46510,7 +46517,8 @@ function payStripHtml(d, we){
           + '<a class="inv-pdf-btn" target="_blank" rel="noopener"'
           + ' href="/api/accounting/payruns/' + Number(we) + '/wages">⬇ Wages file</a>'
           + '<a class="inv-pdf-btn" target="_blank" rel="noopener"'
-          + ' href="/api/accounting/payruns/' + Number(we) + '/pdf">📄 PDF (all)</a>'
+          + ' title="SmartStaff\'s workslips for everyone in this run. Print, or save as PDF from the print window."'
+          + ' href="/api/accounting/payruns/' + Number(we) + '/print">🖨 Print all</a>'
           + '</div>'
         : '')
     + '</div>';
@@ -46745,7 +46753,8 @@ function payRenderDialog(we, d){
            + '<a class="inv-pdf-btn" target="_blank" rel="noopener"'
            + ' href="/api/accounting/payruns/' + Number(we) + '/wages">⬇ Wages file</a>'
            + '<a class="inv-pdf-btn" target="_blank" rel="noopener"'
-           + ' href="/api/accounting/payruns/' + Number(we) + '/pdf">📄 PDF (all)</a>'
+           + ' title="SmartStaff\'s workslips for everyone in this run. Print, or save as PDF from the print window."'
+           + ' href="/api/accounting/payruns/' + Number(we) + '/print">🖨 Print all</a>'
            + entityBtn('Close', 'closeEntityModal()');
   document.getElementById('entity-modal-actions').innerHTML = acts;
 }

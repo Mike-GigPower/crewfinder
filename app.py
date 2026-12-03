@@ -30315,7 +30315,8 @@ def api_accounting_generate():
 #   GET /api/accounting/payruns/next              what Generate would take now
 #   GET /api/accounting/payruns/<we>              one run: people, categories
 #   GET /api/accounting/payruns/<we>/wages        SmartStaff's own EH wages file
-#   GET /api/accounting/payruns/<we>/pdf          SmartStaff's own all-crew PDF
+#   GET /api/accounting/payruns/<we>/print        SmartStaff's own print view of
+#                                                 everyone's workslips (A1)
 #
 # NOTHING HERE WRITES. No SmartStaff table, no Supabase table, no Employment
 # Hero. Closing the pay week is slice C2 and EH payslips are C3, so there is no
@@ -30323,11 +30324,14 @@ def api_accounting_generate():
 # greyed button invites a question this slice cannot answer).
 #
 # TWO OF THESE FIVE DO NOT GO THROUGH THE NEW PHP AT ALL. The wages file and
-# the all-crew PDF are SmartStaff's OWN documents, fetched from workslips.php
-# at the SmartStaff docroot and passed through AS BYTES. THE GOAT must not
-# rebuild either one: the wages file is what Employment Hero is fed and the PDF
-# is what a crew member is handed, and a re-rendered copy that was a cent or a
-# line different would be a second, competing record. accounting_payroll.py
+# the all-crew print view are SmartStaff's OWN documents, fetched from
+# workslips.php at the SmartStaff docroot and passed through AS BYTES. THE GOAT
+# must not rebuild either one: the wages file is what Employment Hero is fed
+# and the workslip is what a crew member is handed, and a re-rendered copy that
+# was a cent or a line different would be a second, competing record. There is
+# no /pdf route: dompdf on a whole run is refused by the host (A1), so the
+# all-crew document is the print view and the browser makes the PDF.
+# accounting_payroll.py
 # computes the same figures only to SHOW them, and its wages_file_text() exists
 # for one test fixture and is never served.
 #
@@ -30344,13 +30348,21 @@ def api_accounting_generate():
 #
 # A FAILURE IS NEVER AN EMPTY LIST, and never a partial document.
 
-# The same full scan as the PDF, without dompdf's render on top of it. Separate
-# from ACCOUNTING_PDF_TIMEOUT so P3 can raise one without the other.
+# The same full scan workslips.php does for the print view, without a render on
+# top of it, but on a 232,500-row unindexed table (P1) — hence 120 s and not the
+# helper's default. Separate from ACCOUNTING_PDF_TIMEOUT, which belongs to the
+# INVOICE pdf in slice B: raising one must not raise the other.
 ACCOUNTING_WAGES_TIMEOUT = 120
+
+# The print view is Smarty writing HTML, with no dompdf behind it: on test it
+# comes back almost at once where ?action=pdf never came back at all (A1). If
+# this one ever needs 120 s, something has changed and a longer wait is not the
+# answer.
+ACCOUNTING_PRINT_TIMEOUT = 60
 
 
 def _accounting_doc(ss, path, label, params=None, timeout=60):
-    """One of SmartStaff's OWN documents, as bytes: (body, err, status).
+    """One of SmartStaff's OWN documents, as bytes: (body, err, status, ctype).
 
     NOT _accounting_call, which builds {BASE_URL}/ajax/crew/{path} and
     json.loads()es what comes back. These documents live at the SmartStaff
@@ -30362,24 +30374,36 @@ def _accounting_doc(ss, path, label, params=None, timeout=60):
     answers a lapsed session with a LOGIN PAGE AND AN HTTP 200, so every caller
     checks what it actually got against what that document should start with,
     and only the caller knows which magic to expect.
+
+    CTYPE IS SMARTSTAFF'S OWN Content-Type, or None, and it is handed back
+    rather than acted on here: the print view has to be served under the
+    charset SmartStaff named (A1) and the wages file does not care. On every
+    failure it is None, so a caller that forgets to check `err` gets nothing
+    useful rather than something plausible.
     """
     url = f"{BASE_URL}/{path}"
     try:
         resp = ss.get(url, params=params, timeout=timeout)
     except http.exceptions.Timeout:
-        return None, f"SmartStaff didn't answer within {timeout} s.", 504
+        return None, f"SmartStaff didn't answer within {timeout} s.", 504, None
     except Exception as e:
-        return None, f"{label} could not be reached: {e}", 502
+        return None, f"{label} could not be reached: {e}", 502, None
 
     if resp.status_code == 403:
-        return None, f"SmartStaff refused {label}", 403
+        return None, f"SmartStaff refused {label}", 403, None
     if resp.status_code == 404:
         return None, (f"SmartStaff doesn't have {path} (404). "
-                      f"It may not be deployed on this server."), 404
+                      f"It may not be deployed on this server."), 404, None
     if resp.status_code != 200:
-        return None, f"{label} failed (HTTP {resp.status_code})", 502
+        return None, f"{label} failed (HTTP {resp.status_code})", 502, None
 
-    return (resp.content or b""), None, 200
+    ctype = None
+    try:
+        ctype = resp.headers.get("Content-Type")
+    except Exception:
+        ctype = None
+
+    return (resp.content or b""), None, 200, ctype
 
 
 def _payrun_bad_number(week_ending):
@@ -30541,7 +30565,7 @@ def api_accounting_payrun_wages(week_ending):
     if bad:
         return bad
 
-    body, err, status = _accounting_doc(
+    body, err, status, _ctype = _accounting_doc(
         ss, "workslips.php", "the wages file",
         params={"action": "getworkslips", "id": week_ending},
         timeout=ACCOUNTING_WAGES_TIMEOUT)
@@ -30564,23 +30588,44 @@ def api_accounting_payrun_wages(week_ending):
     })
 
 
-@app.route("/api/accounting/payruns/<int:week_ending>/pdf", methods=["GET"])
+# What every print view is served with, and the reason it is not optional. The
+# page is opened from THE GOAT'S OWN ADDRESS, so a <script> anywhere in
+# SmartStaff's HTML — print-global.tpl's own jQuery tag, or a booking name
+# stored unescaped years ago — would otherwise run with THE GOAT's session
+# behind it. `sandbox` with no allow-list is the whole fence; the other two are
+# there for a browser that honours them and not it. Printing needs no script.
+ACCOUNTING_PRINT_CSP = "sandbox; script-src 'none'; object-src 'none'"
+
+
+@app.route("/api/accounting/payruns/<int:week_ending>/print", methods=["GET"])
 @require_accounting
-def api_accounting_payrun_pdf(week_ending):
-    """SmartStaff's own all-crew workslip PDF for a run, streamed inline.
+def api_accounting_payrun_print(week_ending):
+    """SmartStaff's own HTML print view of every workslip in a run (A1).
 
-    One dompdf document holding every person in the run, which on a 234-crew
-    run is slow — hence ACCOUNTING_PDF_TIMEOUT rather than the 60 s default
-    (P3 measures it on prod and may raise it for this route alone).
+    NOT A PDF, AND THAT IS THE POINT. `workslips.php?action=pdf` on a real run
+    (165 crew, 433 rows on test) answers 503 "The server is temporarily busy"
+    every time — from THE GOAT and from a browser alike — and slows the site
+    while it tries, with nothing in error_log, so it is the host refusing the
+    request rather than PHP failing it. Test and prod share the one cPanel
+    account, so it could do the same to prod. dompdf on a whole run is more
+    than this host will do. The SAME run's ?action=print comes back almost at
+    once, and the browser's print dialog saves a PDF from it, so the all-crew
+    document is this and the /pdf route is gone.
 
-    Inline, never a forced download, exactly as api_admin_crew_payslip_pdf and
-    api_accounting_invoice_pdf: the browser's own viewer opens it in the new tab
-    the link already made.
+    THE BYTES AND THE CHARSET ARE SMARTSTAFF'S. The template's <meta> says
+    iso-8859-1; a name like "Zoë" decoded and re-encoded, or merely relabelled
+    utf-8, is mojibake on a payroll document that someone is about to hand to a
+    crew member. So the body goes out exactly as it arrived under whatever
+    charset SmartStaff named, and iso-8859-1 when it named none.
 
-    NOTE ON ORDER, for anyone comparing documents: this PDF lists each person's
+    NOTHING IS INJECTED — no <base> in particular. print-global.tpl carries its
+    own, and the workslips have no images and every style inline, so nothing
+    has to load from SmartStaff for the page to print right.
+
+    NOTE ON ORDER, for anyone comparing documents: this one lists each person's
     calls OLDEST FIRST (workslips.php orders start_date ASC) and so does THE
     GOAT's expanded line table, while the PER-PERSON PDF from a crew record is
-    NEWEST first (get-workslip.php orders DESC). Both are SmartStaff's and
+    NEWEST first (get-workslip.php orders DESC). Both are SmartStaff's own and
     neither is changed here.
     """
     bad_number = _payrun_bad_number(week_ending)
@@ -30591,22 +30636,32 @@ def api_accounting_payrun_pdf(week_ending):
     if bad:
         return bad
 
-    body, err, status = _accounting_doc(
-        ss, "workslips.php", "the workslip PDF",
-        params={"action": "pdf", "id": week_ending},
-        timeout=ACCOUNTING_PDF_TIMEOUT)
+    body, err, status, ctype = _accounting_doc(
+        ss, "workslips.php", "the workslips",
+        params={"action": "print", "id": week_ending},
+        timeout=ACCOUNTING_PRINT_TIMEOUT)
     if err:
         return _no_store({"error": err}, status)
 
-    if not body[:4] == b"%PDF":
-        return _no_store({"error": "SmartStaff did not return a PDF"}, 502)
+    # The print template's own <h1>. A lapsed session is a login page with an
+    # HTTP 200 and the host's refusal is its own page with one too, so the
+    # status code proves nothing: this is the check that does.
+    if b"WORKSLIP" not in body:
+        return _no_store({"error": (
+            "SmartStaff did not return the workslips. Your SmartStaff session "
+            "may have expired: sign out and back in.")}, 502)
 
-    _write_audit("payrun.pdf.view", "payrun", str(week_ending),
+    _write_audit("payrun.print.view", "payrun", str(week_ending),
                  {"week_ending": week_ending})
 
-    stamp = accounting_payroll.wages_filename(week_ending).split(" ")[0]
-    return Response(body, mimetype="application/pdf", headers={
-        "Content-Disposition": f'inline; filename="workslips_{stamp}.pdf"',
+    # Pass SmartStaff's own Content-Type through, charset and all. "No charset"
+    # covers a missing header and a bare "text/html" alike, and the fallback is
+    # what the template itself declares — never utf-8, never a guess.
+    if not ctype or "charset=" not in ctype.lower():
+        ctype = "text/html; charset=iso-8859-1"
+
+    return Response(body, content_type=ctype, headers={
+        "Content-Security-Policy": ACCOUNTING_PRINT_CSP,
         "X-Content-Type-Options": "nosniff",
         "Cache-Control": "no-store",
     })

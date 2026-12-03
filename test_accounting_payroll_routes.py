@@ -13,17 +13,25 @@ the refusal tests can assert the stronger thing: not merely that the answer was
 403, but that SmartStaff was never asked in the first place.
 
 THE TWO DOCUMENT ROUTES GET THE MOST ATTENTION HERE, because they are the two
-that hand Mike a FILE. SmartStaff answers a lapsed session with an HTML login
-page and an HTTP 200, so without a first-bytes check the wages route would save
-that page as a .txt for someone to feed to Employment Hero. Both checks, and
-the rule that the audit row is written only AFTER good bytes exist, are tested
-rather than trusted.
+that hand Mike a DOCUMENT. SmartStaff answers a lapsed session with an HTML
+login page and an HTTP 200, so without a body check the wages route would save
+that page as a .txt for someone to feed to Employment Hero, and the print route
+would serve it as the night's workslips. Both checks, and the rule that the
+audit row is written only AFTER a good body exists, are tested rather than
+trusted.
+
+THE PRINT ROUTE ALSO CARRIES TWO HEADERS THAT ARE NOT DECORATION (A1): the
+charset, because SmartStaff's HTML is iso-8859-1 and a relabelled accent is
+mojibake on a payroll document, and the CSP, because the page is served from
+THE GOAT's own address and SmartStaff's own template has a <script> tag in it.
 
 Run:  python3 test_accounting_payroll_routes.py
 """
 import json
 import unittest
 from unittest import mock
+
+from werkzeug.datastructures import Headers
 
 import app as A
 
@@ -35,7 +43,7 @@ ROUTES = (
     ("api_accounting_payrun_next",  "/api/accounting/payruns/next"),
     ("api_accounting_payrun",       "/api/accounting/payruns/%d" % WE),
     ("api_accounting_payrun_wages", "/api/accounting/payruns/%d/wages" % WE),
-    ("api_accounting_payrun_pdf",   "/api/accounting/payruns/%d/pdf" % WE),
+    ("api_accounting_payrun_print", "/api/accounting/payruns/%d/print" % WE),
 )
 
 # An account that may see Accounting, and one that may not. Both are admins:
@@ -87,14 +95,26 @@ WAGES_BODY = (b"Pay category external ID,Date,Units,Employee External ID\r\n"
 # HTTP 200 on top of it.
 LOGIN_PAGE = b"<!DOCTYPE html><html><head><title>SmartStaff</title></head><body>"
 
-PDF_BODY = b"%PDF-1.4\n% a very short pretend document\n"
+# What ?action=print answers with: print-global.tpl around the workslips. The
+# <h1> is the marker the route looks for. The accented name is a Latin-1 byte
+# (0xEB), not utf-8 — the whole point of not re-encoding this.
+PRINT_BODY = (b"<!DOCTYPE html PUBLIC>\n<html><head>"
+              b'<meta http-equiv="Content-Type" content="text/html; charset=iso-8859-1" />'
+              b"</head><body><div><h1>WORKSLIP</h1>"
+              b"<b>Zo\xeb Abel</b></div></body></html>")
+
+PRINT_CTYPE = "text/html; charset=ISO-8859-1"
 
 
 class FakeResp:
-    def __init__(self, code, content=b"", text=None):
+    def __init__(self, code, content=b"", text=None, ctype=None):
         self.status_code = code
         self.content = content
         self.text = text if text is not None else content.decode("utf-8", "replace")
+        # Flask's own header container, so .get() is case-insensitive here too.
+        self.headers = Headers()
+        if ctype:
+            self.headers["Content-Type"] = ctype
 
 
 class FakeSS:
@@ -252,7 +272,7 @@ class Routing(Base):
     def test_a_week_ending_of_zero_is_refused_before_any_smartstaff_call(self):
         """workslips.php would answer ?id=0 with a cheerful EMPTY wages file
         rather than an error, so it is stopped here."""
-        for suffix in ("", "/wages", "/pdf"):
+        for suffix in ("", "/wages", "/print"):
             self.calls = []
             r, body = self.call("/api/accounting/payruns/0" + suffix)
             self.assertEqual(r.status_code, 400, suffix)
@@ -393,50 +413,105 @@ class WagesRoute(Base):
         self.assertEqual(self.audits, [])
 
 
-class PdfRoute(Base):
+class PrintRoute(Base):
+    """A1: the all-crew document is SmartStaff's HTML print view, not a PDF.
 
-    PATH = "/api/accounting/payruns/%d/pdf" % WE
+    ?action=pdf on a whole run is refused by the host (503 every time, from
+    THE GOAT and from a browser), so there is no /pdf route to test — and
+    NothingWrites below would not notice its absence. The route table at the
+    top of this file is what keeps it gone: add /pdf back and every gate test
+    would start asking for it.
+    """
+
+    PATH = "/api/accounting/payruns/%d/print" % WE
 
     def setUp(self):
         super().setUp()
-        self.answers["workslips.php"] = FakeResp(200, PDF_BODY)
+        self.answers["workslips.php"] = FakeResp(200, PRINT_BODY,
+                                                 ctype=PRINT_CTYPE)
 
-    def test_good_bytes_come_back_inline(self):
+    def test_the_html_comes_back_byte_for_byte(self):
+        """Not resp.text re-encoded. The accented byte is Latin-1 and must
+        still be Latin-1 when it reaches the print window."""
         r, _ = self.call(self.PATH)
         self.assertEqual(r.status_code, 200)
-        self.assertEqual(r.headers["Content-Type"], "application/pdf")
-        self.assertEqual(r.headers["Content-Disposition"],
-                         'inline; filename="workslips_20261027.pdf"')
-        self.assertEqual(r.data, PDF_BODY)
+        self.assertEqual(r.data, PRINT_BODY)
+        self.assertIn(b"Zo\xeb", r.data)
 
-    def test_it_asks_for_the_pdf_action_with_the_pdf_timeout(self):
+    def test_smartstaffs_own_charset_is_passed_through(self):
+        r, _ = self.call(self.PATH)
+        self.assertEqual(r.headers["Content-Type"], PRINT_CTYPE)
+
+    def test_a_response_with_no_charset_is_labelled_iso_8859_1(self):
+        """What the template's own <meta> says. NEVER utf-8: a header that
+        lies about the bytes is worse than no header, because the browser
+        believes it."""
+        for ctype in (None, "text/html"):
+            self.answers["workslips.php"] = FakeResp(200, PRINT_BODY, ctype=ctype)
+            r, _ = self.call(self.PATH)
+            self.assertEqual(r.headers["Content-Type"],
+                             "text/html; charset=iso-8859-1", ctype)
+
+    def test_it_is_served_sandboxed_with_no_script(self):
+        """The page is on THE GOAT's own address, and print-global.tpl has a
+        jQuery <script> in it. Without this, anything in SmartStaff's HTML —
+        or in a booking name stored unescaped — runs with THE GOAT's
+        session."""
+        r, _ = self.call(self.PATH)
+        csp = r.headers["Content-Security-Policy"]
+        self.assertIn("sandbox", csp)
+        self.assertIn("script-src 'none'", csp)
+        self.assertIn("object-src 'none'", csp)
+
+    def test_nothing_is_injected_into_the_body(self):
+        """No <base>, no rewritten links. print-global.tpl carries its own
+        base and the workslips have no images (A1)."""
+        r, _ = self.call(self.PATH)
+        self.assertEqual(r.data.count(b"<base"), 0)
+        self.assertEqual(len(r.data), len(PRINT_BODY))
+
+    def test_it_asks_for_the_print_action_with_the_print_timeout(self):
         self.call(self.PATH)
+        self.assertEqual(len(self.calls), 1)
         url, params, timeout = self.calls[0]
+        self.assertNotIn("/ajax/crew/", url)
         self.assertTrue(url.endswith("/workslips.php"))
-        self.assertEqual(params, {"action": "pdf", "id": WE})
-        self.assertEqual(timeout, A.ACCOUNTING_PDF_TIMEOUT)
+        self.assertEqual(params, {"action": "print", "id": WE})
+        self.assertEqual(timeout, A.ACCOUNTING_PRINT_TIMEOUT)
 
-    def test_anything_that_is_not_a_pdf_is_a_502(self):
-        for body in (LOGIN_PAGE, b"", b"PDF-1.4", WAGES_BODY):
-            self.answers["workslips.php"] = FakeResp(200, body)
+    def test_a_body_without_the_workslip_heading_is_a_502(self):
+        """A login page and the host's own 503 page both arrive as HTML, and
+        one of them arrives with an HTTP 200."""
+        for body in (LOGIN_PAGE, b"", b"<html><body>Server busy</body></html>"):
+            self.answers["workslips.php"] = FakeResp(200, body, ctype=PRINT_CTYPE)
             self.audits = []
             r, out = self.call(self.PATH)
-            self.assertEqual(r.status_code, 502, body[:12])
-            self.assertEqual(out["error"], "SmartStaff did not return a PDF")
-            # And the audit row is only written once bytes exist.
-            self.assertEqual(self.audits, [], body[:12])
+            self.assertEqual(r.status_code, 502, body[:20])
+            self.assertIn("did not return the workslips", out["error"])
+            self.assertIn("sign out and back in", out["error"])
+            self.assertEqual(self.audits, [], body[:20])
 
-    def test_the_audit_row_is_written_once_after_the_bytes(self):
+    def test_the_audit_row_is_written_once_after_a_good_body(self):
         r, _ = self.call(self.PATH)
         self.assertEqual(r.status_code, 200)
         self.assertEqual(len(self.audits), 1)
-        self.assertEqual(self.audits[0][0], "payrun.pdf.view")
-        self.assertEqual(self.audits[0][3], {"week_ending": WE})
+        action, subject_type, subject_id, detail = self.audits[0]
+        self.assertEqual(action, "payrun.print.view")
+        self.assertEqual(subject_type, "payrun")
+        self.assertEqual(subject_id, str(WE))
+        self.assertEqual(detail, {"week_ending": WE})
 
     def test_a_403_from_smartstaff_stays_a_403(self):
         self.answers["workslips.php"] = FakeResp(403, b"")
         r, _ = self.call(self.PATH)
         self.assertEqual(r.status_code, 403)
+        self.assertEqual(self.audits, [])
+
+    def test_there_is_no_pdf_route_left(self):
+        """A1 removed it. If it comes back, it comes back deliberately."""
+        rules = [str(r) for r in A.app.url_map.iter_rules()]
+        self.assertNotIn("/api/accounting/payruns/<int:week_ending>/pdf", rules)
+        self.assertNotIn("api_accounting_payrun_pdf", A.app.view_functions)
 
 
 class NothingWrites(unittest.TestCase):
