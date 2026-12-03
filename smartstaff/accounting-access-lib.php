@@ -47,12 +47,12 @@
 	{
 		/*
 		/* Owners: every area, and the only people who can grant. Mike 10261
-		/* (prod admin login). Joe 10260 is added here, and only here, when
-		/* Mike says so (design D3, C0 Q1). Changing this is a code change on
+		/* and Joe 10260 (prod admin logins). Joe added 3 Dec 2026 on Mike's
+		/* say-so (design D3, C0 Q1). Changing this is a code change on
 		/* purpose: an owner can hand out access, so handing out OWNERSHIP
 		/* should take a deploy and a person's deliberate decision.
 		*/
-		$GOAT_ACCOUNTING_OWNERS = array(10261);
+		$GOAT_ACCOUNTING_OWNERS = array(10261, 10260);
 
 		function goat_accounting_owners()
 		{

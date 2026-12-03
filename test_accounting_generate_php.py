@@ -263,15 +263,14 @@ class HouseRules(unittest.TestCase):
         # git grep exits 1 when it finds nothing, which is the pass.
         self.assertEqual(out.stdout.strip(), "", out.stdout)
 
-    def test_the_owners_array_is_mike_alone(self):
-        """Joe (10260) is added to the lib, and only the lib, when Mike says
-        so (C0 Q1). Shipping with him already there would be a decision this
-        release did not make."""
+    def test_the_owners_array_is_mike_and_joe(self):
+        """Mike (10261) and Joe (10260), the latter added 3 Dec 2026 on Mike's
+        say-so (C0 Q1). Widening ownership is a deliberate code change."""
         m = re.search(r"\$GOAT_ACCOUNTING_OWNERS\s*=\s*array\(([^)]*)\)",
                       read(ACCESS_LIB))
         self.assertIsNotNone(m)
         got = sorted(int(x) for x in m.group(1).split(",") if x.strip())
-        self.assertEqual(got, [10261])
+        self.assertEqual(got, [10260, 10261])
 
     def test_the_lib_never_uses_curdate(self):
         """expires_on is a MELBOURNE day (C0-2). CURDATE() is the database
