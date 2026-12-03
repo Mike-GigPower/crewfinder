@@ -133,27 +133,46 @@ class ScriptParses(unittest.TestCase):
 class SubTabVisibility(unittest.TestCase):
 
     def test_an_owner_sees_all_four(self):
+        """An owner's areas carry "dashboard" too, because
+        goat_accounting_areas_for() hands an owner goat_accounting_area_names()
+        entire. Dashboard is read off the AREAS, never off accounting_owner, so
+        this fixture has to be a real owner's answer to prove anything."""
         self.assertEqual(
             shown({"accounting": True,
-                   "accounting_areas": ["invoicing", "payroll"],
+                   "accounting_areas": ["invoicing", "payroll", "dashboard"],
                    "accounting_owner": True}),
             {"invoicing": True, "payroll": True,
              "accounting-dashboard": True, "accounting-access": True})
 
-    def test_payroll_only_sees_payroll_and_the_dashboard(self):
-        """The bookkeeper case. No Invoicing, and NO ACCESS: a delegate cannot
-        delegate (C0-6)."""
+    def test_payroll_only_sees_payroll_alone(self):
+        """The bookkeeper case. No Invoicing, NO ACCESS (a delegate cannot
+        delegate, C0-6) and -- since 3 Dec 2026 -- NO DASHBOARD.
+
+        This is the test the move is for. While the panel said "Coming soon",
+        any area revealed it and that cost nothing. It now holds Performance:
+        the revenue of the business, the customer ranking and the forward book.
+        A Payroll grant is not a decision to show somebody that."""
         self.assertEqual(
             shown({"accounting": True, "accounting_areas": ["payroll"],
                    "accounting_owner": False}),
             {"invoicing": False, "payroll": True,
-             "accounting-dashboard": True, "accounting-access": False})
+             "accounting-dashboard": False, "accounting-access": False})
 
-    def test_invoicing_only_sees_invoicing_and_the_dashboard(self):
+    def test_invoicing_only_sees_invoicing_alone(self):
         self.assertEqual(
             shown({"accounting": True, "accounting_areas": ["invoicing"],
                    "accounting_owner": False}),
             {"invoicing": True, "payroll": False,
+             "accounting-dashboard": False, "accounting-access": False})
+
+    def test_dashboard_only_sees_the_dashboard_alone(self):
+        """Rich and Monty's shape after §6 step 3: Performance, and no
+        Invoicing, no Payroll and no Access. The grant that replaced their
+        READ_ALL_COHORTS reach into Today › Performance."""
+        self.assertEqual(
+            shown({"accounting": True, "accounting_areas": ["dashboard"],
+                   "accounting_owner": False}),
+            {"invoicing": False, "payroll": False,
              "accounting-dashboard": True, "accounting-access": False})
 
     def test_nobody_sees_nothing(self):
@@ -194,21 +213,254 @@ class SubTabVisibility(unittest.TestCase):
     def test_an_owner_with_no_areas_still_gets_access(self):
         """Not a real state -- the PHP gives an owner every area -- but if the
         areas ever came back empty for an owner, the tab that would let them
-        fix it is the one that must not disappear."""
+        fix it is the one that must not disappear. Dashboard is NOT that tab:
+        it reads the areas like any other panel, so it stays hidden here."""
         got = shown({"accounting_areas": [], "accounting_owner": True})
         self.assertTrue(got["accounting-access"])
         self.assertFalse(got["accounting-dashboard"])
 
-    def test_an_unknown_area_reveals_nothing_of_its_own(self):
-        """It still counts as "any area" for the Coming soon dashboard, which
-        is harmless, but it must not draw a panel that does not exist."""
+    def test_an_unknown_area_reveals_nothing_at_all(self):
+        """A newer lib against an older app. It used to count as "any area"
+        and reveal the Coming soon dashboard, which was harmless; now that the
+        dashboard is a real panel with real figures in it, an area this copy of
+        THE GOAT does not recognise must open nothing whatsoever."""
         got = shown({"accounting_areas": ["margin"], "accounting_owner": False})
-        self.assertFalse(got["invoicing"])
-        self.assertFalse(got["payroll"])
-        self.assertFalse(got["accounting-access"])
+        self.assertEqual(got, {k: False for k in KEYS})
 
 
 @unittest.skipUnless(H.NODE, "node not installed")
+class PerformanceMoved(unittest.TestCase):
+    """The nav side of the move (§3, §0a/P1, §0a/P2, §0a/P3).
+
+    Source assertions, not node: these are about what the page DECLARES -- the
+    group lists, the deep-link alias and one CSS rule -- and each of them is a
+    thing that silently does nothing if it is wrong.
+    """
+
+    def test_today_no_longer_lists_performance(self):
+        src = H.page()
+        i = src.index("today:")
+        self.assertNotIn("'performance'", src[i:src.index("\n", i)])
+        # and the two boards and System are all still there
+        for key in ("'ops'", "'ops-crew'", "'system'"):
+            self.assertIn(key, src[i:src.index("\n", i)], key)
+
+    def test_the_performance_tab_key_is_gone_from_the_page(self):
+        """Button, panel and the switchTab hook. A leftover button would be a
+        tab with no panel; a leftover panel would be dead markup that the
+        palette could still never reach."""
+        src = H.page()
+        self.assertNotIn('id="tab-btn-performance"', src)
+        self.assertNotIn('id="tab-performance"', src)
+        self.assertNotIn("switchTab('performance')", src)
+        self.assertNotIn("if(tab==='performance')", src)
+
+    def test_the_dashboard_tab_loads_performance(self):
+        src = H.page()
+        self.assertIn("if(tab==='accounting-dashboard') loadPerformance();", src)
+
+    def test_the_panel_holds_the_perf_markup_now(self):
+        """The move is of the CONTENT: same .perf-panel, same #perf-body and
+        #perf-asat ids the Performance JS writes into, so none of that JS
+        changed."""
+        src = H.page()
+        i = src.index('<div class="tab-panel" id="tab-accounting-dashboard">')
+        panel = src[i:src.index('<div class="tab-panel" id="tab-accounting-access">')]
+        self.assertIn('class="perf-panel"', panel)
+        self.assertIn('id="perf-body"', panel)
+        self.assertIn('id="perf-asat"', panel)
+        self.assertIn("loadPerformance(true)", panel)
+        self.assertNotIn("Coming soon", panel)
+        # The label inside the panel stays PERFORMANCE (§3).
+        self.assertIn("PERFORMANCE", panel)
+
+    def test_the_old_hash_is_aliased_before_the_visibility_test(self):
+        """§0a/P2. #performance is in pop-out windows, bookmarks and pasted
+        links. The alias has to come BEFORE the `tab-btn-` lookup so it goes
+        through the same cohort check: ORDER IS THE WHOLE POINT, because an
+        alias applied after it would either be ignored or bypass it."""
+        src = H.page()
+        alias = src.index("if(wantTab === 'performance') wantTab = 'accounting-dashboard';")
+        check = src.index("document.getElementById('tab-btn-' + wantTab)")
+        self.assertLess(alias, check)
+        # wantTab has to be reassignable for the alias to work at all.
+        self.assertIn("let wantTab =", src)
+        self.assertNotIn("const wantTab =", src)
+
+    def test_todays_last_tab_memory_is_not_remapped(self):
+        """§0a/P2, the other half: clicking ⚡ Today stays in Today.
+        switchGroup() already falls back to the first visible child, so a
+        remembered 'performance' resolves to Bookings & Calls and must NOT be
+        rewritten to an Accounting tab."""
+        src = H.page()
+        i = src.index("function switchGroup(")
+        body = src[i:src.index("\n}", i)]
+        self.assertNotIn("accounting-dashboard", body)
+        self.assertIn("kids.includes(remembered) ? remembered : kids[0]", body)
+
+    def test_the_palette_still_finds_it_by_its_old_name(self):
+        src = H.page()
+        i = src.index("'accounting-dashboard': [")
+        row = src[i:src.index("]", i)]
+        for alias in ("'performance'", "'revenue'", "'margin'",
+                      "'accounting'", "'finance'"):
+            self.assertIn(alias, row, alias)
+
+    def test_the_dashboard_panel_keeps_its_own_scroll(self):
+        """§0a/P3. .perf-body scrolls inside .perf-panel with .perf-toolbar
+        pinned, so this panel must NOT join the other Accounting panels'
+        overflow-y:auto rule -- that nests a second scroller and carries the
+        as-at stamp and Refresh button off the top."""
+        src = H.page()
+        i = src.index("#tab-accounting-access{overflow-y:auto")
+        rule_start = src.rindex("#tab-invoicing", 0, i)
+        self.assertNotIn("#tab-accounting-dashboard", src[rule_start:i])
+        # and the 880px stub rule went with the stub
+        self.assertNotIn("#tab-accounting-dashboard .admin-hub", src)
+
+    def test_the_group_still_knows_about_the_dashboard(self):
+        src = H.page()
+        i = src.index("accounting:  [")
+        row = src[i:i + 160]
+        self.assertIn("'accounting-dashboard'", row)
+        self.assertIn("'accounting-access'", row)
+
+
+@unittest.skipUnless(H.NODE, "node not installed")
+class AreaLabels(unittest.TestCase):
+    """One label map, used everywhere (§0a/P5)."""
+
+    FN = H.extract("accAreaLabel")
+
+    def label(self, area):
+        src = re.search(r"^var ACC_AREA_LABELS = \{[^}]*\};", H.page(), re.M)
+        self.assertIsNotNone(src, "ACC_AREA_LABELS not found")
+        return H.run(H.DOM_PRELUDE + src.group(0) + "\n" + self.FN +
+                     "console.log(JSON.stringify(accAreaLabel(%s)));"
+                     % json.dumps(area))
+
+    def test_the_three_areas(self):
+        self.assertEqual(self.label("invoicing"), "Invoicing")
+        self.assertEqual(self.label("payroll"), "Payroll")
+        self.assertEqual(self.label("dashboard"), "Dashboard")
+
+    def test_an_unknown_area_reads_as_itself_never_as_another_area(self):
+        """The bug the old ternary had: anything that was not 'payroll' read as
+        'Invoicing', so a Dashboard grant would have been labelled Invoicing in
+        the Remove confirm. A key this app does not know must read as the key."""
+        self.assertEqual(self.label("margin"), "margin")
+        self.assertEqual(self.label(""), "")
+        self.assertEqual(self.label(None), "")
+
+    def test_no_two_area_ternary_survives_on_the_access_screen(self):
+        """There were three, and the one in accessRemove() was in a confirm()
+        the operator reads before destroying a grant. Asserted over the four
+        functions that held them rather than the whole page, so the comment
+        that records what they used to say does not fail this."""
+        code = H.extract("accPastHtml", "accessReplaceHint", "accessRemove",
+                         "accessRender")
+        self.assertNotIn("'payroll' ? 'Payroll' : 'Invoicing'", code)
+        self.assertNotIn("'Invoicing'", code)
+        self.assertNotIn("'Payroll'", code)
+        # All four read their label from the one map instead.
+        for fn in ("accPastHtml", "accessReplaceHint", "accessRemove",
+                   "accessRender"):
+            self.assertIn("accAreaLabel(", H.extract(fn), fn)
+
+    def test_the_keys_match_the_php_and_flask_lists(self):
+        src = H.page()
+        m = re.search(r"^var ACC_AREA_KEYS = \[([^\]]*)\];", src, re.M)
+        self.assertIsNotNone(m)
+        keys = [x.strip().strip("'\"") for x in m.group(1).split(",") if x.strip()]
+        self.assertEqual(keys, ["invoicing", "payroll", "dashboard"])
+
+
+@unittest.skipUnless(H.NODE, "node not installed")
+class GiveAccessPicker(unittest.TestCase):
+    """Give access… sends ONE POST per ticked area (§2.4, §5).
+
+    A grant is per area (D13), and each one may replace a live row (C0-4), so
+    they go sequentially and in ACC_AREA_KEYS order however they were clicked.
+    """
+
+    def grant(self, ticked, who=4242):
+        keys = re.search(r"^var ACC_AREA_KEYS = \[[^\]]*\];", H.page(), re.M).group(0)
+        js = H.DOM_PRELUDE + keys + "\n" + H.extract(
+            "accTickedAreas", "accessGrant") + r"""
+        // The ticks, in the DOM order the page writes them, NOT the order the
+        // test lists them: accTickedAreas() has to impose its own order.
+        var _cbs = %s.map(function(v){ return {value: v, checked: true}; });
+        document.querySelectorAll = function(sel){
+          return sel === '.acc-area-cb' ? _cbs : [];
+        };
+        // Created up front, all four: DOM_PRELUDE's getElementById returns
+        // null for an id nothing has touched, and accessGrant() quietly skips
+        // a message it has nowhere to put.
+        _el('acc-err');
+        _el('acc-who').value = '%d';
+        _el('acc-until').value = '2026-12-31';
+        _el('acc-note').value = 'fixture';
+        var _posts = [];
+        globalThis.fetch = function(url, opt){
+          _posts.push({url: url, body: JSON.parse(opt.body)});
+          return Promise.resolve({ok: true, json: function(){
+            return Promise.resolve({grant: {id: _posts.length}});
+          }});
+        };
+        function closeEntityModal(){}
+        function accessLoad(){}
+        accessGrant().then(function(){
+          console.log(JSON.stringify({posts: _posts,
+                                      err: _el('acc-err').textContent}));
+        });
+        """ % (json.dumps(ticked), who)
+        return H.run(js)
+
+    def test_one_post_per_ticked_area(self):
+        out = self.grant(["invoicing", "payroll", "dashboard"])
+        self.assertEqual([p["body"]["area"] for p in out["posts"]],
+                         ["invoicing", "payroll", "dashboard"])
+        for p in out["posts"]:
+            self.assertEqual(p["url"], "/api/accounting/access/grants")
+            self.assertEqual(p["body"]["user_id"], 4242)
+            self.assertEqual(p["body"]["expires_on"], "2026-12-31")
+            self.assertEqual(p["body"]["note"], "fixture")
+
+    def test_one_area_is_one_post(self):
+        out = self.grant(["dashboard"])
+        self.assertEqual(len(out["posts"]), 1)
+        self.assertEqual(out["posts"][0]["body"]["area"], "dashboard")
+
+    def test_the_order_is_the_draw_order_not_the_click_order(self):
+        """So "Dashboard then Invoicing" grants invoicing first, and the
+        replace warning above the button reads in the same order as the blocks
+        it is warning about."""
+        out = self.grant(["dashboard", "invoicing"])
+        self.assertEqual([p["body"]["area"] for p in out["posts"]],
+                         ["invoicing", "dashboard"])
+
+    def test_nothing_ticked_sends_nothing_and_says_so(self):
+        """The old select could not express "no area"; three checkboxes can,
+        so there has to be something between an empty form and a silent
+        no-op."""
+        out = self.grant([])
+        self.assertEqual(out["posts"], [])
+        self.assertEqual(out["err"], "Tick at least one area.")
+
+    def test_no_person_sends_nothing(self):
+        out = self.grant(["payroll"], who=0)
+        self.assertEqual(out["posts"], [])
+        self.assertEqual(out["err"], "Choose a person.")
+
+    def test_the_select_and_its_both_option_are_gone(self):
+        """"both" was only ever Invoicing+Payroll; with three areas it would
+        have had to become four more options."""
+        src = H.page()
+        self.assertNotIn('<option value="both">', src)
+        self.assertNotIn("area === 'both'", src)
+        self.assertIn('class="acc-area-cb"', src)
+
+
 class NamesAndDates(unittest.TestCase):
 
     def fmt(self, fn, *args):

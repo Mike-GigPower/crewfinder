@@ -884,7 +884,18 @@ def current_checkin_switcher_id():
 #
 # HIDING A TAB IS STILL NOT ACCESS CONTROL. Every /api/accounting/* route is
 # @require_accounting("<area>"), and whoami's fields only decide what is drawn.
-ACCOUNTING_AREAS = ("invoicing", "payroll")
+#
+# "dashboard" added 3 Dec 2026: Performance moved off Today and became
+# Accounting > Dashboard, granted like any other area (§0, §2.3 of
+# BRIEF-accounting-dashboard-performance.md). It is the area that gates
+# /api/performance and /api/performance/cost -- the only @require_accounting
+# routes that are not under /api/accounting/*.
+#
+# THE ORDER HERE IS THE ORDER THE AREAS ARE DRAWN IN, because
+# accounting_access() filters the PHP's list through this tuple. That filter is
+# also what made the C0 lib safe to deploy ahead of this release: the 5.135.0
+# app reduced the PHP's three areas to two and simply never saw the third.
+ACCOUNTING_AREAS = ("invoicing", "payroll", "dashboard")
 
 # sid -> (monotonic deadline, {"owner": bool, "areas": [...]})
 # ONLY SUCCESSFUL ANSWERS GO IN HERE. A failure is never cached, because the
@@ -980,7 +991,13 @@ def current_accounting_user_id():
 
 
 def require_accounting(area):
-    """Route guard for every /api/accounting/* route: admin, AND this area.
+    """Route guard for an Accounting area: admin, AND this area.
+
+    Every /api/accounting/* route carries one. So, since 3 Dec 2026, do
+    /api/performance and /api/performance/cost, which are gated on the
+    "dashboard" area -- the guard is about the AREA, not about the URL prefix,
+    and Performance's endpoints keep their own names (§3: don't rename the data
+    or the endpoints).
 
     A DECORATOR FACTORY, not a decorator -- @require_accounting("payroll").
     There is deliberately no bare form and no default area: a route that was
@@ -1042,8 +1059,9 @@ def require_accounting_owner(fn):
 
 
 # ─── PERFORMANCE MARGIN (crew pay) ────────────────────────────────────────────
-# The margin cards on Today › Performance (weekly, by customer, forward,
-# financial year) were Mike and Joe only while tested (Mike, 16 Nov 2026;
+# The margin cards on Accounting › Dashboard (weekly, by customer, forward,
+# financial year; Today › Performance until 3 Dec 2026) were Mike and Joe only
+# while tested (Mike, 16 Nov 2026;
 # BRIEF-performance-cost-slice-a.md §5.0); Rich and Monty added 17 Nov 2026.
 # Keyed on SmartStaff userID for the same reasons as the accounting gate above.
 # Prod ADMIN logins (usergroupID 1), never anyone's crew/ops account:
@@ -1054,6 +1072,15 @@ def require_accounting_owner(fn):
 # get-performance-cost.php holds the SAME set as $GOAT_MARGIN_USERS and refuses
 # on its own; both must change together. Hiding the card is not access control:
 # /api/performance/cost refuses unless current_margin_user_id() is not None.
+#
+# ONE KNOWN DIFFERENCE IN WORDING, 3 Dec 2026. The route's margin refusal was
+# reworded to "Margin is not enabled for this account" so it stops colliding
+# with the area refusal (§0a/P7). get-performance-cost.php still answers the
+# plain "Not enabled for this account" for the same condition, and was left
+# alone on purpose: §4 does not change that file and §6 does not deploy it, so
+# editing it would put a version in the repo that is not on prod. Flask refuses
+# first in every path the app takes, so the PHP's sentence is only reachable by
+# opening the endpoint directly. Worth tidying the next time that file ships.
 MARGIN_USERS = {10261, 10260, 10259, 10258}
 
 def current_margin_user_id():
@@ -15982,18 +16009,26 @@ def price_forward_book(fwd, priced_ids=None, call_revenue=None):
 
 
 @app.route("/api/performance", methods=["GET"])
-@require_cohort(*READ_ALL_COHORTS)
+@require_accounting("dashboard")
 def api_performance():
-    """GM Performance tab — a thin proxy over get-performance.php. The endpoint
-    computes every series, the top-8 customer ranking, the 'All other' roll-up and
-    the totals in one pass; we pass them straight through so no two numbers on the
-    screen can disagree with each other or with the server. NOTHING is recomputed
-    here.
+    """Accounting › Dashboard — a thin proxy over get-performance.php. The
+    endpoint computes every series, the top-8 customer ranking, the 'All other'
+    roll-up and the totals in one pass; we pass them straight through so no two
+    numbers on the screen can disagree with each other or with the server.
+    NOTHING is recomputed here.
 
-    Dual-gated exactly like the ops lanes: @require_cohort(*READ_ALL_COHORTS)
-    mirrors goat_can_read_all(), so the browser session alone authorises this — no
-    X-Goat-Service-Key. Soft-fails with HTTP 200 {"unavailable": true} so the tab
-    renders 'unavailable' and never takes the rest of the page down with it."""
+    GATED ON THE "dashboard" AREA since 3 Dec 2026, when Performance moved off
+    Today (§0, §2.3). It was @require_cohort(*READ_ALL_COHORTS) — admin,
+    leadership and operations — mirroring goat_can_read_all() in the PHP. Both
+    sides moved: the PHP's gate is goat_accounting_gate('dashboard'), deployed
+    AFTER this app (§6 step 5), so between the release and that deploy Flask is
+    the only check and that is deliberate.
+
+    Dual-gated still, and still on the browser session alone — no
+    X-Goat-Service-Key. Soft-fails with HTTP 200 {"unavailable": true} so the
+    tab renders 'unavailable' and never takes the rest of the page down with it.
+    A 403 from the guard is NOT a soft fail: it arrives as {error} and the tab
+    says so, which is what somebody without the grant should read."""
     ss = get_ss_session()
     if not ss:
         return jsonify({"error": "Not logged in"}), 401
@@ -16033,18 +16068,37 @@ PERF_COST_CACHE_SECONDS = 600
 
 
 @app.route("/api/performance/cost", methods=["GET"])
-@require_cohort("admin")
+@require_accounting("dashboard")
 def api_performance_cost():
-    """Weekly crew-pay margin for the Performance tab -- a thin proxy over
+    """Weekly crew-pay margin for Accounting › Dashboard -- a thin proxy over
     get-performance-cost.php, separate from /api/performance so the revenue
     charts draw first and the slower pay scan never holds them up.
 
-    Admin cohort (decorator) AND Mike or Joe (MARGIN_USERS). The PHP checks
-    both again. Soft-fails as HTTP 200 {"unavailable": true} so a failure costs
-    the margin card only. Never calls get-performance.php: one PHP request per
-    route, so the session lock is never contended within a request."""
+    TWO INDEPENDENT TESTS, AND BOTH ARE REQUIRED: the "dashboard" area (the
+    decorator) AND membership of MARGIN_USERS (below). The area says you may
+    see Performance at all; the margin list says you may see crew pay inside
+    it. Neither implies the other -- a dashboard grant hands out revenue, never
+    pay -- so widening one must never widen the other.
+
+    @require_accounting("dashboard") REPLACED @require_cohort("admin") on
+    3 Dec 2026 rather than being stacked on top of it (§0a/P7): the factory
+    applies require_cohort("admin") itself, so the admin test is still there
+    exactly once.
+
+    THE TWO REFUSALS ARE WORDED DIFFERENTLY ON PURPOSE. The decorator's is
+    "Not enabled for this account" (no dashboard area -- ask an owner for the
+    grant); the margin one below is "Margin is not enabled for this account"
+    (you have Dashboard, and crew pay is a separate decision that is not
+    delegable). They used to be the same sentence, which sent two different
+    people to the same dead end. Both are shown to the operator verbatim: the
+    tab renders d.error as it comes and matches on nothing.
+
+    The PHP checks both again. Soft-fails as HTTP 200 {"unavailable": true} so
+    a failure costs the margin card only. Never calls get-performance.php: one
+    PHP request per route, so the session lock is never contended within a
+    request."""
     if current_margin_user_id() is None:
-        return jsonify({"error": "Not enabled for this account"}), 403
+        return jsonify({"error": "Margin is not enabled for this account"}), 403
 
     ss = get_ss_session()
     if not ss:

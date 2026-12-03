@@ -43,11 +43,13 @@ The dark bar under the top nav holds five groups: **⚡ Today**, **📅 Bookings
 
 | Group | What lives there |
 |---|---|
-| ⚡ Today | **Bookings & Calls** and **Crew Metrics** (the landing dashboards — what needs chasing right now) and Performance |
+| ⚡ Today | **Bookings & Calls** and **Crew Metrics** — the landing dashboards, what needs chasing right now |
 | 📅 Bookings | Schedule, Crew Finder, All Bookings, Create Booking |
 | 👥 Crew | Utilization, Inductions, Records |
 | 🧑‍💼 Recruitment | Operations, Dashboard, Sessions |
 | ⚙️ Admin | Administration |
+
+**Performance moved.** It used to sit under ⚡ Today; it is now **💰 Accounting › Dashboard**. Old `#performance` links and pop-out windows still find it. 💰 Accounting only appears if you have been given access to part of it, and Dashboard needs the **Dashboard** area — ask Mike or Joe.
 
 Beside your name in the top bar: **👤 My Status** (your own shifts and availability), **📖 Docs** (this documentation), and **Sign out**.
 

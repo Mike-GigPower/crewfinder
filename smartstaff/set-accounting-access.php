@@ -46,7 +46,11 @@
 	/*
 	/* WHAT IS REFUSED, AND WHY EACH ONE SEPARATELY (every message is shown to
 	/* a person, so none of them is a generic "bad request"):
-	/*   unknown area                  -- only invoicing and payroll exist
+	/*   unknown area                  -- the list is goat_accounting_area_names()
+	/*                                    (invoicing, payroll and, from 3 Dec
+	/*                                    2026, dashboard); read from the lib and
+	/*                                    never spelled out here, so a fourth
+	/*                                    area is one edit in one file
 	/*   user_id not an admin account  -- a grant to a crew id would be a lie;
 	/*                                    areas_for() would ignore it anyway
 	/*   user_id is an owner           -- they already have every area (C0-5)

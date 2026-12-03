@@ -1141,15 +1141,21 @@ body.cohort-readonly #unavail-add-section{display:none}
    flex-direction:row for the CrewFinder split pane, which clips a single
    centred column and puts its lower half out of reach. The placeholders were
    short enough never to show it; an invoice list is not. */
-#tab-invoicing,#tab-payroll,#tab-accounting-dashboard,
+/* #tab-accounting-dashboard IS DELIBERATELY NOT IN THIS LIST (§0a/P3, 3 Dec
+   2026). It holds .perf-panel, which is its own flex column with .perf-toolbar
+   pinned and .perf-body scrolling inside it, so it needs exactly what
+   #tab-performance had: the bare .tab-panel rule, overflow:hidden included.
+   Adding it here nests a second scroller and scrolls the toolbar away. Its old
+   880px .admin-hub rule went with the "Coming soon" stub it sized. */
+#tab-invoicing,#tab-payroll,
 #tab-accounting-access{overflow-y:auto;flex-direction:column}
-#tab-accounting-dashboard .admin-hub{max-width:880px;margin:0 auto;padding:26px 22px 40px}
 /* Invoicing is WIDER than the other hubs: nine columns of invoice need about
    1,200px, and 880 would wrap the money. Payroll joins it (slice C1): the
    lines that open under a person are the workslip PDF's six columns, and 880
    wraps the gross. Access joins them both (slice C0) so the two tabs either
-   side of it do not change width as you move between them. The dashboard
-   stays as it was.
+   side of it do not change width as you move between them. Dashboard is not
+   here at all: it has no .admin-hub any more, and .perf-body carries its own
+   max-width of 1700px, which is the width Performance has always drawn at.
    THERE IS NO BARE .admin-hub RULE: every hub's width, centring AND padding
    come from its own id here, so a new panel left out of this list gets none of
    the three and sits flush against the left edge of the page. */
@@ -1283,6 +1289,14 @@ body.cohort-readonly #unavail-add-section{display:none}
 .acc-fld select,.acc-fld input[type=date],.acc-fld input[type=text]{
   background:var(--surface2);border:1px solid var(--border);color:var(--text);
   border-radius:4px;font-family:'Rajdhani',sans-serif;font-size:13px;padding:6px 8px;width:100%}
+/* Give access → Area: one tick per area, wrapping on a narrow dialog. The row
+   replaced a <select> when Dashboard made three areas (3 Dec 2026): seven
+   combinations is too many options to list, and a tick each reads the same
+   however many areas there are. */
+.acc-areas{display:flex;flex-wrap:wrap;gap:6px 18px;padding-top:2px}
+.acc-area-tick{display:inline-flex;align-items:center;gap:7px;cursor:pointer;
+  font-family:'Rajdhani',sans-serif;font-size:13px;color:var(--text)}
+.acc-area-tick input{accent-color:var(--accent);cursor:pointer;margin:0}
 .acc-hint{color:var(--muted);font-size:11px;margin-top:4px}
 .acc-warn{color:var(--accent);font-size:12px;margin-top:4px}
 /* -- Accounting > Invoicing: the two views (slice B 5.1) -- */
@@ -2398,7 +2412,10 @@ body.goat-shaking{animation:goatShake .6s cubic-bezier(.36,.07,.19,.97) both}
   <div class="subtab-group" id="subtab-today">
     <button class="tab-btn" id="tab-btn-ops"         data-label="Bookings & Calls" onclick="switchTab('ops')">Bookings &amp; Calls<span class="ops-tabcount" id="ops-tabcount-calls"></span></button>
     <button class="tab-btn" id="tab-btn-ops-crew"    data-label="Crew Metrics" onclick="switchTab('ops-crew')">Crew Metrics<span class="ops-tabcount" id="ops-tabcount-crew"></span></button>
-    <button class="tab-btn" id="tab-btn-performance" onclick="switchTab('performance')">Performance</button>
+    <!-- Performance was here until 3 Dec 2026. It is Accounting › Dashboard
+         now (BRIEF-accounting-dashboard-performance.md §0): it was never an
+         "act now" screen like the rest of Today, and who sees it is a grant.
+         #performance is aliased to it in the deep-link check below. -->
     <!-- System: admin only. Hidden in the markup and revealed by applyCohort for
          the admin cohort, the same way btn-drive-contracts is — absent for other
          cohorts, not disabled. The dot carries the worst back-end colour, where
@@ -2660,18 +2677,7 @@ body.goat-shaking{animation:goatShake .6s cubic-bezier(.36,.07,.19,.97) both}
   </div>
 
   <!-- ── PERFORMANCE TAB (GM Performance, Release 1) ── -->
-  <div class="tab-panel" id="tab-performance">
-    <div class="perf-panel">
-      <div class="perf-toolbar">
-        <span class="section-label" style="margin:0">PERFORMANCE</span>
-        <span class="perf-asat" id="perf-asat">as at —:—</span>
-        <button class="btn" onclick="loadPerformance(true)" style="margin-left:auto">⟳ Refresh</button>
-      </div>
-      <div class="perf-body" id="perf-body">
-        <div class="ops-lane-status">Loading…</div>
-      </div>
-    </div>
-  </div>
+  <!-- Performance's panel moved to #tab-accounting-dashboard on 3 Dec 2026. -->
 
   <!-- ── SYSTEM TAB (health indicators) ── -->
   <div class="tab-panel" id="tab-system">
@@ -3450,11 +3456,28 @@ body.goat-shaking{animation:goatShake .6s cubic-bezier(.36,.07,.19,.97) both}
       </div>
     </div>
   </div>
+  <!-- Dashboard. This was a "Coming soon" admin-hub stub until 3 Dec 2026;
+       it now holds what was Today › Performance, markup unchanged from there
+       (BRIEF-accounting-dashboard-performance.md §3). The sub-tab is called
+       Dashboard and the label inside the panel is still PERFORMANCE: the tab
+       is where you look, the label is what you are looking at, and neither the
+       data nor the endpoints were renamed.
+
+       .perf-panel KEEPS ITS OWN SCROLL. This panel is deliberately NOT in the
+       `#tab-invoicing,#tab-payroll,#tab-accounting-access{overflow-y:auto;
+       flex-direction:column}` rule the other Accounting panels share (§0a/P3):
+       .perf-body scrolls internally with .perf-toolbar pinned above it, so an
+       outer scroller would nest a second one and carry the as-at stamp and
+       Refresh button off the top of the screen. -->
   <div class="tab-panel" id="tab-accounting-dashboard">
-    <div class="admin-hub">
-      <div class="admin-hub-head">
-        <div class="admin-hub-title">Accounting Dashboard</div>
-        <div class="admin-hub-sub">Coming soon.</div>
+    <div class="perf-panel">
+      <div class="perf-toolbar">
+        <span class="section-label" style="margin:0">PERFORMANCE</span>
+        <span class="perf-asat" id="perf-asat">as at —:—</span>
+        <button class="btn" onclick="loadPerformance(true)" style="margin-left:auto">⟳ Refresh</button>
+      </div>
+      <div class="perf-body" id="perf-body">
+        <div class="ops-lane-status">Loading…</div>
       </div>
     </div>
   </div>
@@ -3466,7 +3489,7 @@ body.goat-shaking{animation:goatShake .6s cubic-bezier(.36,.07,.19,.97) both}
     <div class="admin-hub">
       <div class="admin-hub-head">
         <div class="admin-hub-title">Access</div>
-        <div class="admin-hub-sub">Who can use Invoicing and Payroll. Owners always can; only owners can give or remove access.</div>
+        <div class="admin-hub-sub">Who can use Invoicing, Payroll and Dashboard. Owners always can; only owners can give or remove access.</div>
       </div>
       <div id="acc-access"></div>
     </div>
@@ -3735,12 +3758,17 @@ window.isReadOnlyCohort = function(c){ return ['leadership','operations'].includ
 function applyAccountingTabs(d){
   d = d || {};
   var areas = Array.isArray(d.accounting_areas) ? d.accounting_areas : [];
-  var any = areas.length > 0;
   var show = {
     'invoicing':           areas.indexOf('invoicing') !== -1,
     'payroll':             areas.indexOf('payroll') !== -1,
-    // "Coming soon", so any area is enough to see it.
-    'accounting-dashboard': any,
+    // Its own area since 3 Dec 2026, read the same way as the other two. It was
+    // `any area` while the panel said "Coming soon" and showing it cost
+    // nothing; it now holds Performance, so "any area" would hand revenue and
+    // the customer ranking to a bookkeeper granted Payroll alone (§0, §3).
+    // An OWNER passes this test on their areas, not on accounting_owner:
+    // goat_accounting_areas_for() gives an owner every area, dashboard
+    // included, so there is nothing to special-case here.
+    'accounting-dashboard': areas.indexOf('dashboard') !== -1,
     // Owners only. Not "any area": a delegate cannot delegate (C0-6).
     'accounting-access':   d.accounting_owner === true
   };
@@ -4147,8 +4175,20 @@ document.addEventListener('DOMContentLoaded', async ()=>{
   // Split on the first slash: head is the tab key the existing check below
   // expects, tail is handed to that tab's controller. No tail, no change.
   const _wantSlash = _wantHash.indexOf('/');
-  const wantTab = _wantSlash === -1 ? _wantHash : _wantHash.slice(0, _wantSlash);
+  let wantTab = _wantSlash === -1 ? _wantHash : _wantHash.slice(0, _wantSlash);
   window._wantDoc = _wantSlash === -1 ? '' : _wantHash.slice(_wantSlash + 1);
+  // RETIRED TAB KEYS. A tab that moved leaves URLs behind it: #performance is
+  // in pop-out windows people keep open for days, in bookmarks, and in links
+  // pasted to each other, and popOutCurrentTab() wrote every one of them.
+  // Mapped here, BEFORE the visibility test below, so the alias goes through
+  // the same cohort check as any other hash and can never reveal a tab the
+  // user is not entitled to: without the `dashboard` area the Dashboard button
+  // is display:none, the hash is rejected exactly as an unknown one would be,
+  // and the default panel opens instead (§0a/P2).
+  // Today's last-tab memory is deliberately NOT remapped — clicking ⚡ Today
+  // stays in Today, and switchGroup() already falls back to its first visible
+  // child when the remembered one has gone.
+  if(wantTab === 'performance') wantTab = 'accounting-dashboard';
   checkForUpdates();                       // version banner — fine for everyone
   const cohort = await loadWhoami();        // identity + cohort-aware nav
   if(cohort === 'crew'){ loadMyStatus(); return; }   // crew: personal view only — no tab bar, ignore any hash
@@ -7943,7 +7983,7 @@ async function sendSMS(ackOver){
 // My Status is deliberately NOT here — it moved to the identity nav, so
 // groupOfTab('my-status') returns null and it sits outside the group structure.
 const TAB_GROUPS = {
-  today:       ['ops', 'ops-crew', 'performance', 'system'],
+  today:       ['ops', 'ops-crew', 'system'],
   bookings:    ['schedule', 'crew-finder', 'all-bookings', 'import'],
   crew:        ['forecast', 'induction-checker', 'crew-records'],
   recruitment: ['recruitment', 'recruitment-dashboard', 'recruitment-sessions'],
@@ -8008,7 +8048,10 @@ function switchTab(tab){
     const sibling = (prev==='ops' || prev==='ops-crew') && prev !== tab;
     if(!sibling) loadOps();
   }
-  if(tab==='performance') loadPerformance();
+  // Accounting › Dashboard (was Today › Performance until 3 Dec 2026).
+  // Unconditional, unlike invoicing/payroll below: Performance has no search
+  // or page to throw away, and this is how it has always behaved.
+  if(tab==='accounting-dashboard') loadPerformance();
   // System polls every 30 s, but ONLY while it is the visible tab (§2.1). Any
   // move away stops it, so a tab nobody is looking at never adds load to the
   // thing it is measuring.
@@ -24327,7 +24370,10 @@ const PALETTE_ALIASES = {
   'my-status':         ['me', 'my shifts'],
   'invoicing':         ['accounting', 'invoices', 'billing'],
   'payroll':           ['accounting', 'pay run', 'pay'],
-  'accounting-dashboard': ['accounting', 'finance'],
+  // 'performance' stays as an alias although the tab key is gone: it is what
+  // everybody has called this screen since 5.14.0, and typing it must still
+  // find it (§3).
+  'accounting-dashboard': ['accounting', 'finance', 'performance', 'revenue', 'margin'],
   'docs':              ['help', 'guide', 'guides', 'manual', 'documentation',
                        'patch notes', 'changelog', 'release notes'],
 };
@@ -47050,6 +47096,36 @@ function payViewBind(){
 
 var _accState = {data: null};
 
+// THE AREAS, AND WHAT A PERSON READS FOR EACH (§0a/P5, 3 Dec 2026).
+// ONE MAP, used by every surface on this screen: the blocks, the Give access
+// picker, the replace warning, the Remove confirm and the Past access table.
+// Until Dashboard arrived each of those carried its own
+// `area === 'payroll' ? 'Payroll' : 'Invoicing'`, which is fine for exactly
+// two areas and silently mislabels any third — the Remove confirm would have
+// asked "Remove Rich's Invoicing access now?" before destroying a Dashboard
+// grant, which is the one sentence on this screen that must be right.
+//
+// KEY ORDER IS DRAW ORDER, and it matches goat_accounting_area_names() and
+// ACCOUNTING_AREAS in app.py. A new area is a line here plus those two plus
+// chk_gaa_area.
+var ACC_AREA_LABELS = {
+  'invoicing': 'Invoicing',
+  'payroll':   'Payroll',
+  'dashboard': 'Dashboard'
+};
+var ACC_AREA_KEYS = ['invoicing', 'payroll', 'dashboard'];
+
+// An area's label, falling back to the raw key. NEVER to another area's name:
+// an area the server knows and this copy of THE GOAT does not (an older app
+// against a newer lib) must read as itself, not as Invoicing. escapeHtml is
+// the caller's job — some callers build markup, accessRemove() builds a
+// confirm() string.
+function accAreaLabel(area){
+  var k = area == null ? '' : String(area);
+  return Object.prototype.hasOwnProperty.call(ACC_AREA_LABELS, k)
+    ? ACC_AREA_LABELS[k] : k;
+}
+
 // "Last, First", from a row's two name fields. Unknown either way is a dash:
 // a grant whose account was deleted still has to list (the PHP LEFT JOINs for
 // exactly that reason) rather than drawing "undefined, undefined".
@@ -47163,7 +47239,7 @@ function accPastHtml(d){
          + ' on ' + accStamp(g.revoked_at))
       : ('Ended ' + accDay(g.expires_on));
     return '<tr><td>' + accName(g.user_firstname, g.user_lastname) + '</td>'
-         + '<td>' + escapeHtml(g.area === 'payroll' ? 'Payroll' : 'Invoicing') + '</td>'
+         + '<td>' + escapeHtml(accAreaLabel(g.area)) + '</td>'
          + '<td>' + ended + '</td>'
          + '<td>' + accName(g.granted_by_firstname, g.granted_by_lastname) + '</td>'
          + '<td>' + (g.note ? escapeHtml(decodeEntities(String(g.note))) : '') + '</td></tr>';
@@ -47177,8 +47253,11 @@ function accPastHtml(d){
 function accessRender(d){
   var el = document.getElementById('acc-access');
   if(!el) return;
-  el.innerHTML = accBlockHtml('invoicing', 'Invoicing', d)
-               + accBlockHtml('payroll', 'Payroll', d)
+  // One block per area, in ACC_AREA_KEYS order, so adding an area draws its
+  // block without touching this function.
+  el.innerHTML = ACC_AREA_KEYS.map(function(a){
+                   return accBlockHtml(a, accAreaLabel(a), d);
+                 }).join('')
                + '<button type="button" class="acc-give" id="acc-give">Give access…</button>'
                + accPastHtml(d);
   accessBind();
@@ -47209,7 +47288,7 @@ function accessGiveOpen(){
   entityModalWidth(520);
   document.getElementById('entity-modal-title').textContent = 'Give access';
   document.getElementById('entity-modal-sub').textContent =
-    'Owners always have both areas, so they are not listed here.';
+    'Owners always have every area, so they are not listed here.';
 
   if(!admins.length){
     document.getElementById('entity-modal-body').innerHTML =
@@ -47227,12 +47306,20 @@ function accessGiveOpen(){
       '<div class="inv-dlg">'
     + '<div class="acc-fld"><label for="acc-who">Person</label>'
     + '<select id="acc-who">' + opts + '</select></div>'
-    + '<div class="acc-fld"><label for="acc-area">Area</label>'
-    + '<select id="acc-area">'
-    + '<option value="invoicing">Invoicing</option>'
-    + '<option value="payroll">Payroll</option>'
-    + '<option value="both">Invoicing and Payroll</option>'
-    + '</select></div>'
+    // CHECKBOXES, not a select (§2.4). Three areas make seven useful
+    // combinations and a select would need a row for each; a tick per area
+    // says the same thing and keeps on saying it when a fourth arrives. Each
+    // ticked area is its own grant, as it always was — a grant is per area
+    // (D13) — and accessGrant() sends them one at a time.
+    + '<div class="acc-fld"><label>Area</label>'
+    + '<div class="acc-areas">'
+    + ACC_AREA_KEYS.map(function(a){
+        return '<label class="acc-area-tick">'
+             + '<input type="checkbox" class="acc-area-cb" value="' + escapeHtml(a) + '">'
+             + '<span>' + escapeHtml(accAreaLabel(a)) + '</span></label>';
+      }).join('')
+    + '</div>'
+    + '<div class="acc-hint">Tick everything they should get. Each area is a separate grant.</div></div>'
     + '<div class="acc-fld"><label for="acc-until">Until</label>'
     + '<input type="date" id="acc-until" min="' + escapeHtml(String(d.today || '')) + '">'
     + '<div class="acc-hint">Leave it blank for no end date. The last day counts in full.</div></div>'
@@ -47246,11 +47333,25 @@ function accessGiveOpen(){
       entityBtn('Give access', 'accessGrant()')
     + entityBtn('Cancel', 'closeEntityModal()');
 
-  ['acc-who', 'acc-area'].forEach(function(id){
-    var e = document.getElementById(id);
-    if(e) e.addEventListener('change', accessReplaceHint);
-  });
+  var who = document.getElementById('acc-who');
+  if(who) who.addEventListener('change', accessReplaceHint);
+  // One listener per tick, not one on #acc-area: the ticks are siblings inside
+  // a plain div now, so there is no single control to listen to.
+  Array.prototype.forEach.call(
+    document.querySelectorAll('.acc-area-cb'),
+    function(cb){ cb.addEventListener('change', accessReplaceHint); });
   accessReplaceHint();
+}
+
+// The areas currently ticked, in ACC_AREA_KEYS order however they were clicked,
+// so "Invoicing and Dashboard" always grants in that order and the replace
+// warning reads in the same order as the blocks above it.
+function accTickedAreas(){
+  var on = {};
+  Array.prototype.forEach.call(
+    document.querySelectorAll('.acc-area-cb'),
+    function(cb){ if(cb.checked) on[cb.value] = true; });
+  return ACC_AREA_KEYS.filter(function(a){ return on[a]; });
 }
 
 // "This replaces their current access (until 12 Dec 2026)" — shown BEFORE the
@@ -47260,15 +47361,14 @@ function accessReplaceHint(){
   if(!box) return;
   var d = _accState.data || {};
   var who = Number((document.getElementById('acc-who') || {}).value || 0);
-  var area = (document.getElementById('acc-area') || {}).value || '';
-  var areas = area === 'both' ? ['invoicing', 'payroll'] : [area];
+  var areas = accTickedAreas();
   var msgs = [];
   areas.forEach(function(a){
     var live = (d.grants || []).filter(function(g){
       return g.user_id === who && g.area === a && g.state === 'active';
     })[0];
     if(!live) return;
-    var label = a === 'payroll' ? 'Payroll' : 'Invoicing';
+    var label = accAreaLabel(a);
     msgs.push('This replaces their current ' + label + ' access ('
             + (live.expires_on ? 'until ' + accDay(live.expires_on) : 'no end date') + ').');
   });
@@ -47278,14 +47378,15 @@ function accessReplaceHint(){
 async function accessGrant(){
   var err = document.getElementById('acc-err');
   var who = Number((document.getElementById('acc-who') || {}).value || 0);
-  var area = (document.getElementById('acc-area') || {}).value || '';
   var until = (document.getElementById('acc-until') || {}).value || '';
   var note = (document.getElementById('acc-note') || {}).value || '';
   if(!who){ if(err) err.textContent = 'Choose a person.'; return; }
 
-  // "Both" is TWO grants, because a grant is per area (D13). Sequential, not
-  // parallel: the second must not race the first through the same table.
-  var areas = area === 'both' ? ['invoicing', 'payroll'] : [area];
+  // ONE GRANT PER TICKED AREA, because a grant is per area (D13). Sequential,
+  // not parallel: each one may REPLACE a live row in the same table (C0-4), and
+  // two of those racing is how you end up with two live rows or none.
+  var areas = accTickedAreas();
+  if(!areas.length){ if(err) err.textContent = 'Tick at least one area.'; return; }
   if(err) err.textContent = '';
 
   for(var i = 0; i < areas.length; i++){
@@ -47306,7 +47407,8 @@ async function accessGrant(){
     if(!r.ok || d.error){
       // The PHP's messages are written for a person; show them as they come.
       if(err) err.textContent = String(d.error || ('The server answered HTTP ' + r.status));
-      // A partial "both" is real: say which one landed rather than implying none did.
+      // A partly-applied multi-area grant is real: reload so the blocks show
+      // which ones landed, rather than implying none did.
       if(i > 0) accessLoad();
       return;
     }
@@ -47323,7 +47425,7 @@ async function accessRemove(id){
   if(!g) return;
   // decodeEntities for the confirm text, which is plain text and not markup.
   var first = decodeEntities(String(g.user_firstname || '')).trim() || 'this person';
-  var label = g.area === 'payroll' ? 'Payroll' : 'Invoicing';
+  var label = accAreaLabel(g.area);
   // "within a minute" is the 60 s access cache in every other copy of THE GOAT;
   // the PHP gate refuses immediately regardless.
   if(!confirm('Remove ' + first + '’s ' + label + ' access now?'

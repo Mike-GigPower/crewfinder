@@ -46,6 +46,12 @@ GATED = {
     "generate-invoice.php":      "invoicing",
     "list-pay-runs.php":         "payroll",
     "get-pay-run.php":           "payroll",
+    # 3 Dec 2026: Performance became Accounting > Dashboard, so its endpoint
+    # joined the gate. It was goat_can_read_all() -- admin, leadership and
+    # operations -- and it is the only file here that was NOT already
+    # admin-only, which is why §0's "ops and leadership lose Performance"
+    # is a change to this file and not just to the app.
+    "get-performance.php":       "dashboard",
 }
 # Spelled in two halves so this file does not itself match the grep in
 # test_the_retired_user_set_is_gone_from_every_tracked_file.
@@ -271,6 +277,40 @@ class HouseRules(unittest.TestCase):
         self.assertIsNotNone(m)
         got = sorted(int(x) for x in m.group(1).split(",") if x.strip())
         self.assertEqual(got, [10260, 10261])
+
+    def test_the_area_names_are_the_three(self):
+        """Invoicing, Payroll and -- from 3 Dec 2026 -- Dashboard (§2.2).
+
+        THE ORDER MATTERS: goat_accounting_areas_for() builds its answer by
+        walking this list, and app.py's ACCOUNTING_AREAS filters through the
+        same order, so this is what decides the order the Access blocks and
+        the area ticks are drawn in.
+
+        An owner gets whatever this returns, so adding a name here hands it to
+        Mike and Joe on the next deploy with no grant and no migration -- which
+        is why chk_gaa_area has to be widened FIRST (§6 step 1).
+        """
+        m = re.search(
+            r"function goat_accounting_area_names\(\)\s*\{\s*return\s*array\(([^)]*)\)",
+            read(ACCESS_LIB))
+        self.assertIsNotNone(m, "goat_accounting_area_names() not found")
+        got = [x.strip().strip("'\"") for x in m.group(1).split(",") if x.strip()]
+        self.assertEqual(got, ["invoicing", "payroll", "dashboard"])
+
+    def test_the_migration_widens_the_area_constraint_to_the_same_three(self):
+        """The CHECK and the lib cannot be allowed to disagree: a name the lib
+        offers and the constraint refuses is a grant that fails at the INSERT,
+        after set-accounting-access.php has already accepted it."""
+        sql = read(os.path.join(SS, "MIGRATION-accounting-access-dashboard.sql"))
+        m = re.search(
+            r"ADD CONSTRAINT `chk_gaa_area`\s*\n?\s*CHECK \(`area` IN \(([^)]*)\)",
+            sql)
+        self.assertIsNotNone(m, "the ADD CONSTRAINT statement was not found")
+        got = [x.strip().strip("'\"") for x in m.group(1).split(",") if x.strip()]
+        self.assertEqual(sorted(got), ["dashboard", "invoicing", "payroll"])
+        # And it drops the old one by name first, or the ADD fails on a
+        # duplicate symbol.
+        self.assertIn("DROP CONSTRAINT `chk_gaa_area`", sql)
 
     def test_the_lib_never_uses_curdate(self):
         """expires_on is a MELBOURNE day (C0-2). CURDATE() is the database

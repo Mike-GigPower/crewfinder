@@ -61,10 +61,28 @@
 			return $GOAT_ACCOUNTING_OWNERS;
 		}
 
-		/* The two areas, in the order THE GOAT draws them. */
+		/*
+		/* The areas, in the order THE GOAT draws them.
+		/*
+		/* 'dashboard' added 3 Dec 2026: Performance moved off Today and became
+		/* Accounting > Dashboard, granted like any other area
+		/* (BRIEF-accounting-dashboard-performance.md §0, §2.2). It is a READ
+		/* area -- it grants no Invoicing and no Payroll -- which is the whole
+		/* reason it is an area and not a widening of the other two.
+		/*
+		/* ADDING A NAME HERE IS NOT ENOUGH ON ITS OWN. Three other places hold
+		/* the same list and all four must agree:
+		/*   chk_gaa_area on goat_accounting_access  (MIGRATION-...-dashboard.sql)
+		/*   ACCOUNTING_AREAS in app.py              (filters this list, so an
+		/*                                            area Flask does not know
+		/*                                            never reaches a route guard)
+		/*   AREA_LABELS in index.html               (what a person reads)
+		/* The migration has to run BEFORE this file reaches a box, or a grant
+		/* this function offers fails on the old constraint.
+		*/
 		function goat_accounting_area_names()
 		{
-			return array('invoicing', 'payroll');
+			return array('invoicing', 'payroll', 'dashboard');
 		}
 
 		/*

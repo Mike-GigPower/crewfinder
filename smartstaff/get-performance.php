@@ -9,6 +9,7 @@
 	include('perf-split-lib.php');
 	include_once(dirname(__FILE__) . '/perf-week-lib.php');
 	include_once(dirname(__FILE__) . '/goat-db.php');
+	include_once(dirname(__FILE__) . '/accounting-access-lib.php');
 
 	/*
 	/* JSON response */
@@ -16,11 +17,30 @@
 	header('Content-Type: application/json');
 
 	/*
-	/* READ-ALL endpoint — the GM Performance dashboard's single data source.
+	/* The GM Performance dashboard's single data source.
 	/*
-	/* Gated on goat_can_read_all(), NOT on goat_user_cohort() === 'admin': this is
-	/* a read endpoint and must admit leadership and operations, mirroring
-	/* @require_cohort(*READ_ALL_COHORTS) on /api/performance in app.py.
+	/* GATED ON THE ACCOUNTING 'dashboard' AREA since 3 Dec 2026
+	/* (BRIEF-accounting-dashboard-performance.md §0, §2.5), mirroring
+	/* @require_accounting("dashboard") on /api/performance in app.py.
+	/*
+	/* WHY THE GATE MOVED. Until then this was goat_can_read_all() -- admin,
+	/* leadership and operations -- because Performance lived under Today, which
+	/* every one of those cohorts can see. Performance is now Accounting >
+	/* Dashboard, and who sees it is a GRANT an owner makes, with an end date and
+	/* a removal, exactly like Invoicing and Payroll. So ops and leadership
+	/* logins no longer reach it at all: anyone who still needs it is an admin
+	/* account with the `dashboard` area. goat_accounting_gate() answers "Admin
+	/* only" for them, which is the honest reason.
+	/*
+	/* THIS FILE DEPLOYS AFTER THE APP (§6 step 5), never before. The 5.135.0 app
+	/* proxies this endpoint with no dashboard check of its own, so changing the
+	/* gate first would take Performance away from Rich, Monty and ops mid-week,
+	/* before their copies of THE GOAT had the new tab to find it in.
+	/*
+	/* The gate needs cohort.php (goat_user_cohort) and goat-db.php (goat_pdo),
+	/* both already included above, so accounting-access-lib.php is the only new
+	/* include. A lookup FAILURE is a 500 and never an empty area list -- see the
+	/* lib's own header for why that distinction is the point of it.
 	/*
 	/* WHY ONE ENDPOINT AND NOT THREE
 	/*
@@ -76,14 +96,24 @@
 	/* column as a STRING, exactly as mysql_fetch_object did, so each numeric is
 	/* still cast explicitly before any arithmetic.
 	/*
-	/* goat_can_read_all() (cohort.php) still reads the session through the
-	/* legacy connection global.php opens; that is cohort.php's own business and
-	/* is unchanged here. Both connections reach the same database and nothing in
-	/* this file writes, so there is no transaction to span.
+	/* The gate reads the session through cohort.php, which uses the legacy
+	/* connection global.php opens; its own area lookup uses goat_pdo(). That is
+	/* those files' business and is unchanged here. Every connection reaches the
+	/* same database and nothing in this file writes, so there is no transaction
+	/* to span.
 	*/
 
-	if (!goat_can_read_all())
-		goat_json_error(403, 'Forbidden');
+	/*
+	/* THE GATE. Sent with goat_json_error() rather than a fail function of this
+	/* file's own, because this endpoint has none -- it is a single JSON body
+	/* built at the end, so there is no partial response to worry about. The
+	/* three answers are the lib's: 403 Admin only, 403 Not enabled for this
+	/* account, 500 Couldn't check Accounting access.
+	*/
+	$gate = goat_accounting_gate('dashboard');
+
+	if ($gate !== null)
+		goat_json_error($gate['code'], $gate['error']);
 
 	/*
 	/* A mysqli link with the same credentials goat_pdo() resolves. No charset

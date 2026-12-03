@@ -45,7 +45,10 @@ OTHER = 2973                      # the shared admin login on test
 
 # accounting_access()'s two interesting answers. OWNER_ACCESS is the default for
 # call(); None is the failure, which must never read as "no access".
-OWNER_ACCESS = {"owner": True, "areas": ["invoicing", "payroll"]}
+# All THREE areas since 3 Dec 2026: goat_accounting_areas_for() returns
+# goat_accounting_area_names() for an owner, so a real owner's answer carries
+# "dashboard" too and a fixture that left it out would not be an owner's.
+OWNER_ACCESS = {"owner": True, "areas": ["invoicing", "payroll", "dashboard"]}
 _UNSET = object()
 
 LIST_BODY = {
@@ -244,15 +247,156 @@ class RouteGates(Base):
         bare = [i + 1 for i, l in enumerate(lines)
                 if l.strip() == "@require_accounting"]
         self.assertEqual(bare, [], "bare @require_accounting at lines %s" % bare)
-        # And the ten real ones are all still spelled with an area.
+        # And the twelve real ones are all still spelled with an area: five
+        # invoicing, five payroll, and the two Performance routes on
+        # "dashboard" (3 Dec 2026). The count is here so that a route added
+        # without an area, or an area quietly dropped from one, fails the build.
         witharea = [l for l in lines if l.startswith('@require_accounting("')]
-        self.assertEqual(len(witharea), 10, witharea)
+        self.assertEqual(len(witharea), 12, witharea)
+        self.assertEqual(
+            sum(1 for l in witharea if l == '@require_accounting("dashboard")'),
+            2, witharea)
 
     def test_an_unknown_area_is_refused_when_the_decorator_is_built(self):
         """A typo in an area is a route that can never be reached by anybody.
         Better to refuse it at import than to serve a permanent 403."""
         with self.assertRaises(ValueError):
             A.require_accounting("margin")
+
+    def test_dashboard_is_an_area(self):
+        """3 Dec 2026. The tuple is what accounting_access() filters the PHP's
+        answer through, so an area missing here can never reach a route guard
+        however the lib is deployed."""
+        self.assertEqual(A.ACCOUNTING_AREAS,
+                         ("invoicing", "payroll", "dashboard"))
+        A.require_accounting("dashboard")   # builds without raising
+
+
+class PerformanceGate(Base):
+    """/api/performance — the dashboard area, and nothing else (§2.3, §5).
+
+    Performance was @require_cohort(*READ_ALL_COHORTS) until 3 Dec 2026. These
+    cover the direction of the move: the area opens it, no area closes it, and
+    a grant for the OTHER areas is not a grant for this one.
+    """
+
+    PERF = "/api/performance"
+
+    def perf(self, **kw):
+        """Like call(), with fetch_performance faked so a 200 proves the gate
+        let the request through rather than proving anything about the data."""
+        with mock.patch.object(A, "fetch_performance",
+                               lambda ss, weeks: ({"totals": {}}, None)):
+            return self.call(self.PERF, **kw)
+
+    def test_the_dashboard_area_opens_it(self):
+        r, body = self.perf(access={"owner": False, "areas": ["dashboard"]})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(body, {"totals": {}})
+
+    def test_an_owner_opens_it(self):
+        r, _ = self.perf()
+        self.assertEqual(r.status_code, 200)
+
+    def test_payroll_alone_does_not_open_it(self):
+        """The bookkeeper case, the other way round from the invoice routes: a
+        Payroll grant is not a licence to read the revenue of the business."""
+        self.calls = []
+        r, body = self.perf(access={"owner": False, "areas": ["payroll"]})
+        self.assertEqual(r.status_code, 403)
+        self.assertEqual(body.get("error"), "Not enabled for this account")
+        self.assertEqual(self.calls, [])
+
+    def test_invoicing_alone_does_not_open_it(self):
+        r, _ = self.perf(access={"owner": False, "areas": ["invoicing"]})
+        self.assertEqual(r.status_code, 403)
+
+    def test_an_admin_with_no_area_is_refused(self):
+        r, body = self.perf(cohort="admin", user_id=OTHER,
+                            access={"owner": False, "areas": []})
+        self.assertEqual(r.status_code, 403)
+        self.assertEqual(body.get("error"), "Not enabled for this account")
+
+    def test_ops_and_leadership_lose_it_and_smartstaff_is_never_asked(self):
+        """THE POINT OF THE MOVE (§0). These two cohorts could read Performance
+        until 3 Dec 2026 because it lived under Today. The decorator's
+        require_cohort("admin") refuses them before any area lookup, so no
+        SmartStaff call is made on their behalf at all."""
+        for cohort in ("operations", "leadership", "crew"):
+            self.calls = []
+            r, _ = self.perf(cohort=cohort)
+            self.assertEqual(r.status_code, 403, cohort)
+            self.assertEqual(self.calls, [], cohort)
+
+    def test_a_lookup_failure_is_503_and_never_200(self):
+        """A failure never grants, and never reads as "not enabled" either."""
+        r, body = self.perf(access=None)
+        self.assertEqual(r.status_code, 503)
+        self.assertIn("Couldn't check Accounting access", body.get("error", ""))
+
+    def test_the_route_is_admin_only(self):
+        self.assertEqual(_cohorts_for("api_performance"), {"admin"})
+
+
+class MarginGate(Base):
+    """/api/performance/cost — the dashboard area AND margin membership.
+
+    All four combinations (§5). The two refusals are worded differently on
+    purpose (§0a/P7): one sends you to an owner for the area, the other says
+    crew pay is a separate decision.
+    """
+
+    COST = "/api/performance/cost"
+    DASH = {"owner": False, "areas": ["dashboard"]}
+    PAY  = {"owner": False, "areas": ["payroll"]}
+
+    def cost(self, **kw):
+        with mock.patch.object(A, "fetch_performance_cost",
+                               lambda ss, weeks, inputs=False: ({"weeks": []}, None)):
+            with mock.patch.object(A, "build_forward_margin", lambda i: {}):
+                A._perf_cost_cache.clear()
+                return self.call(self.COST, **kw)
+
+    def test_dashboard_and_margin_is_the_only_combination_that_works(self):
+        r, _ = self.cost(user_id=10261, access=self.DASH)
+        self.assertEqual(r.status_code, 200)
+
+    def test_dashboard_without_margin_is_refused_as_margin(self):
+        """Rich's shape before 17 Nov, and the shape of anybody given Dashboard
+        from here on: they see Performance, and crew pay is not part of it."""
+        r, body = self.cost(user_id=OTHER, access=self.DASH)
+        self.assertEqual(r.status_code, 403)
+        self.assertEqual(body.get("error"),
+                         "Margin is not enabled for this account")
+
+    def test_margin_without_dashboard_is_refused_as_the_area(self):
+        """Being in MARGIN_USERS is not a way around the area. This is Rich and
+        Monty between the lib deploy and their grant (§6 step 3)."""
+        r, body = self.cost(user_id=10259, access=self.PAY)
+        self.assertEqual(r.status_code, 403)
+        self.assertEqual(body.get("error"), "Not enabled for this account")
+
+    def test_neither_is_refused(self):
+        r, body = self.cost(user_id=OTHER, access={"owner": False, "areas": []})
+        self.assertEqual(r.status_code, 403)
+        # The AREA is checked first: it is the decorator, and it is the one
+        # with a remedy the operator can ask for.
+        self.assertEqual(body.get("error"), "Not enabled for this account")
+
+    def test_the_two_refusals_do_not_share_a_sentence(self):
+        """They used to, and it sent two different people to the same dead
+        end. Asserted as a pair so neither can drift back onto the other."""
+        _, no_area = self.cost(user_id=10261,
+                               access={"owner": False, "areas": []})
+        _, no_margin = self.cost(user_id=OTHER, access=self.DASH)
+        self.assertNotEqual(no_area.get("error"), no_margin.get("error"))
+
+    def test_the_route_is_admin_only(self):
+        self.assertEqual(_cohorts_for("api_performance_cost"), {"admin"})
+
+    def test_margin_membership_did_not_change(self):
+        """§4: the margin list is not what this slice widens."""
+        self.assertEqual(A.MARGIN_USERS, {10261, 10260, 10259, 10258})
 
 
 class ListRoute(Base):

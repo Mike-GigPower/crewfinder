@@ -8,6 +8,14 @@ SmartStaff faked:
     Mike 10261, Joe 10260, Rich 10259, Monty 10258). An operations session,
     and an admin who is not on the list (the shared admin 2973, Jenny 10494),
     are refused with 403 and never reach SmartStaff.
+
+    SINCE 3 Dec 2026 the Accounting "dashboard" area is required as well
+    (BRIEF-accounting-dashboard-performance.md §2.3). This file keeps testing
+    the MARGIN axis and fakes the area as granted; the area axis, and all four
+    combinations of the two, are MarginGate in test_accounting_access.py.
+    The two refusals are worded differently on purpose (§0a/P7) -- "Not
+    enabled for this account" for a missing area, "Margin is not enabled for
+    this account" for missing margin.
   - soft-fail: a failed fetch is HTTP 200 {"unavailable": true} and is never
     cached.
   - the 10-minute cache: a second call doesn't refetch; force=1 does; the key
@@ -60,9 +68,19 @@ class Route(unittest.TestCase):
             self.inputs_flags.append(inputs)
             return self.answer
 
+        # The "dashboard" area, which /api/performance/cost has needed since
+        # 3 Dec 2026 as well as margin membership (§2.3). Faked at the
+        # accounting_access() seam, so these tests stay about the MARGIN axis
+        # and make no SmartStaff access call; the area axis and the four
+        # combinations are MarginGate in test_accounting_access.py. Tests that
+        # want to vary it assign self.access.
+        self.access = {"owner": True,
+                       "areas": ["invoicing", "payroll", "dashboard"]}
+
         patches = [
             mock.patch.multiple(A, get_ss_session=lambda: FakeSS(),
-                                fetch_performance_cost=fake_fetch),
+                                fetch_performance_cost=fake_fetch,
+                                accounting_access=lambda: self.access),
             mock.patch.dict(A._ss_sessions, {"h": FakeSS()}),
             mock.patch.dict(A._ss_identity, {"h": {"cohort": "admin", "user_id": 10261}}),
             mock.patch.dict(A._perf_cost_cache, {}, clear=True),
@@ -277,6 +295,41 @@ class Allowlist(unittest.TestCase):
 
     def test_margin_users_are_the_four_admin_logins(self):
         self.assertEqual(A.MARGIN_USERS, {10261, 10260, 10259, 10258})
+
+    def test_margin_membership_is_not_what_the_dashboard_area_widens(self):
+        """§4. A Dashboard grant hands out revenue, never crew pay, so this
+        set must stay exactly what it was before the move. Asserted next to
+        the set itself so the two can never be edited apart."""
+        self.assertEqual(len(A.MARGIN_USERS), 4)
+        self.assertNotIn(2973, A.MARGIN_USERS)      # the shared admin login
+
+    def test_the_route_is_gated_on_the_dashboard_area(self):
+        """§0a/P7: @require_accounting("dashboard") REPLACED
+        @require_cohort("admin") rather than stacking on it, because the
+        factory applies the admin test itself. Grepped on the decorator line
+        so a second cohort decorator creeping back in is visible here."""
+        import io, re
+        with io.open("app.py", encoding="utf-8") as fh:
+            src = fh.read()
+        m = re.search(
+            r'@app\.route\("/api/performance/cost".*?\n((?:@[^\n]*\n)+)'
+            r"def api_performance_cost", src)
+        self.assertIsNotNone(m, "the cost route's decorators were not found")
+        decorators = [l.strip() for l in m.group(1).strip().splitlines()]
+        self.assertEqual(decorators, ['@require_accounting("dashboard")'])
+
+    def test_the_plain_performance_route_is_gated_the_same_way(self):
+        """And it is no longer READ_ALL_COHORTS, which is the whole of §0."""
+        import io, re
+        with io.open("app.py", encoding="utf-8") as fh:
+            src = fh.read()
+        m = re.search(
+            r'@app\.route\("/api/performance", methods=\["GET"\]\)\n'
+            r"((?:@[^\n]*\n)+)def api_performance", src)
+        self.assertIsNotNone(m, "the performance route's decorators were not found")
+        decorators = [l.strip() for l in m.group(1).strip().splitlines()]
+        self.assertEqual(decorators, ['@require_accounting("dashboard")'])
+        self.assertNotIn("READ_ALL_COHORTS", m.group(1))
 
     def test_php_holds_the_same_set(self):
         import os, re
