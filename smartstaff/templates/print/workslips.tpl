@@ -30,7 +30,7 @@
 				<td class="border" valign="top">
 
 					Report for Week Ending:<br />
-					<b>{$smarty.get.id|date_format}</b>
+					<b>{if $week_ending}{$week_ending|date_format}{else}{$smarty.get.id|date_format}{/if}</b>
 
 				</td>
 
