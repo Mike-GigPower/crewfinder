@@ -1256,6 +1256,28 @@ body.cohort-readonly #unavail-add-section{display:none}
 .inv-call-link:hover{color:var(--accent)}
 .inv-call-when{font-family:'Share Tech Mono',monospace;font-size:11px;color:var(--muted)}
 .inv-note{color:var(--muted);font-size:12px;margin-top:8px}
+/* -- Accounting > Access (slice C0) -- */
+.acc-blk{margin-top:22px}
+.acc-owner{color:var(--muted);font-family:'Share Tech Mono',monospace;font-size:11px}
+.acc-noend{color:var(--accent)}            /* Q3: "No end date" reads as amber */
+.acc-rm{background:var(--surface2);border:1px solid var(--border);color:var(--text);
+  border-radius:4px;font-family:'Rajdhani',sans-serif;font-size:12px;padding:3px 9px;cursor:pointer}
+.acc-rm:hover{border-color:var(--conflict);color:var(--conflict)}
+.acc-give{background:var(--surface2);border:1px solid var(--accent);color:var(--accent);
+  border-radius:4px;font-family:'Bebas Neue',sans-serif;font-size:14px;letter-spacing:.1em;
+  text-transform:uppercase;padding:7px 15px;cursor:pointer;margin-top:18px}
+.acc-give:hover{background:var(--accent);color:var(--bg)}
+.acc-past{margin-top:26px}
+.acc-past>summary{cursor:pointer;font-family:'Bebas Neue',sans-serif;font-size:14px;
+  letter-spacing:.14em;color:var(--muted);text-transform:uppercase}
+.acc-fld{margin-bottom:14px}
+.acc-fld>label{display:block;font-family:'Bebas Neue',sans-serif;font-size:11px;
+  letter-spacing:.14em;color:var(--muted);text-transform:uppercase;margin-bottom:4px}
+.acc-fld select,.acc-fld input[type=date],.acc-fld input[type=text]{
+  background:var(--surface2);border:1px solid var(--border);color:var(--text);
+  border-radius:4px;font-family:'Rajdhani',sans-serif;font-size:13px;padding:6px 8px;width:100%}
+.acc-hint{color:var(--muted);font-size:11px;margin-top:4px}
+.acc-warn{color:var(--accent);font-size:12px;margin-top:4px}
 /* -- Accounting > Invoicing: the two views (slice B 5.1) -- */
 .inv-views{display:flex;gap:0;margin:18px 0 2px;border-bottom:1px solid var(--border)}
 .inv-vtab{background:none;border:none;border-bottom:2px solid transparent;color:var(--muted);
@@ -2352,8 +2374,9 @@ body.goat-shaking{animation:goatShake .6s cubic-bezier(.36,.07,.19,.97) both}
   <button class="tab-grp" id="tab-grp-crew"        onclick="switchGroup('crew')">👥 Crew</button>
   <button class="tab-grp" id="tab-grp-recruitment" onclick="switchGroup('recruitment')">🧑‍💼 Recruitment</button>
   <button class="tab-grp" id="tab-grp-admin"       onclick="switchGroup('admin')">⚙️ Admin</button>
-  <!-- Accounting: hidden in the markup, revealed by loadWhoami only when
-       whoami.accounting is true (ACCOUNTING_USERS in app.py). Fails closed. -->
+  <!-- Accounting: hidden in the markup. applyGroupVisibility() shows it once
+       applyAccountingTabs() has revealed at least one child, which happens only
+       on an explicit whoami.accounting_areas / accounting_owner. Fails closed. -->
   <button class="tab-grp" id="tab-grp-accounting"  onclick="switchGroup('accounting')" style="display:none">💰 Accounting</button>
   <button class="tab-grp" id="btn-tab-popout" style="margin-left:auto"
           title="Open the current tab in a new window"
@@ -2398,6 +2421,7 @@ body.goat-shaking{animation:goatShake .6s cubic-bezier(.36,.07,.19,.97) both}
     <button class="tab-btn" id="tab-btn-invoicing"            onclick="switchTab('invoicing')"            style="display:none">Invoicing</button>
     <button class="tab-btn" id="tab-btn-payroll"              onclick="switchTab('payroll')"              style="display:none">Payroll</button>
     <button class="tab-btn" id="tab-btn-accounting-dashboard" onclick="switchTab('accounting-dashboard')" style="display:none">Dashboard</button>
+    <button class="tab-btn" id="tab-btn-accounting-access"    onclick="switchTab('accounting-access')"    style="display:none">Access</button>
   </div>
 </div>
 <div class="main">
@@ -3339,9 +3363,11 @@ body.goat-shaking{animation:goatShake .6s cubic-bezier(.36,.07,.19,.97) both}
     </div>
   </div>
 
-  <!-- ── ACCOUNTING (Mike only for now — ACCOUNTING_USERS) ── -->
-  <!-- Placeholders. Contents are built over the coming weeks; each will need
-       its own server-side gate, not just this tab's visibility. -->
+  <!-- ── ACCOUNTING (per-area access, slice C0) ── -->
+  <!-- Who sees what is decided by whoami.accounting_areas and
+       whoami.accounting_owner, which come from the grants in
+       goat_accounting_access. Each panel still has its own server-side gate:
+       this tab's visibility is not access control. -->
   <!-- Invoicing, slice A: the Existing Invoices list, READ ONLY.
        The SmartStaff buttons (Generate, Edit, Email, Export) are deliberately
        absent rather than greyed out — a disabled button invites a question
@@ -3423,6 +3449,19 @@ body.goat-shaking{animation:goatShake .6s cubic-bezier(.36,.07,.19,.97) both}
         <div class="admin-hub-title">Accounting Dashboard</div>
         <div class="admin-hub-sub">Coming soon.</div>
       </div>
+    </div>
+  </div>
+
+  <!-- Access, slice C0. OWNERS ONLY, both here and at every route behind it.
+       Everything in #acc-access is drawn by accessRender() from
+       /api/accounting/access; nothing about who has what is in this markup. -->
+  <div class="tab-panel" id="tab-accounting-access">
+    <div class="admin-hub">
+      <div class="admin-hub-head">
+        <div class="admin-hub-title">Access</div>
+        <div class="admin-hub-sub">Who can use Invoicing and Payroll. Owners always can; only owners can give or remove access.</div>
+      </div>
+      <div id="acc-access"></div>
     </div>
   </div>
 
@@ -3678,6 +3717,33 @@ function hubUrl(path){ return (window._hubBase || 'https://crew.gigpower.com') +
 // values to different privileges. Single source so a new leadership-class
 // cohort is a one-line change.
 window.isReadOnlyCohort = function(c){ return ['leadership','operations'].includes(c || window._cohort); };
+// WHICH ACCOUNTING SUB-TABS ARE DRAWN. Visibility only — every route behind
+// these tabs guards itself, and this function deciding wrong can hide something
+// somebody may use but can never show them something they may not.
+//
+// FAILS CLOSED ON ANYTHING UNEXPECTED: a missing field, an older server, a
+// fetch failure, or accounting_areas arriving as something other than an array
+// all leave every child hidden, and applyGroupVisibility() then leaves the
+// Accounting group button hidden too because it has no visible children.
+function applyAccountingTabs(d){
+  d = d || {};
+  var areas = Array.isArray(d.accounting_areas) ? d.accounting_areas : [];
+  var any = areas.length > 0;
+  var show = {
+    'invoicing':           areas.indexOf('invoicing') !== -1,
+    'payroll':             areas.indexOf('payroll') !== -1,
+    // "Coming soon", so any area is enough to see it.
+    'accounting-dashboard': any,
+    // Owners only. Not "any area": a delegate cannot delegate (C0-6).
+    'accounting-access':   d.accounting_owner === true
+  };
+  Object.keys(show).forEach(function(k){
+    var b = document.getElementById('tab-btn-' + k);
+    if(b) b.style.display = show[k] ? '' : 'none';
+  });
+  return show;
+}
+
 async function loadWhoami(){
   try{
     const r = await fetch('/api/whoami', {cache:'no-store'});
@@ -3687,15 +3753,7 @@ async function loadWhoami(){
     window._ssBase = d.ss_base || window._ssBase;
     window._identity = d;
     applyCohort(d);
-    // Accounting children ship hidden; reveal them only on an explicit true.
-    // applyGroupVisibility() (run after this resolves) then shows the group
-    // button because it now has visible children. Anything else — missing
-    // field, older server, fetch failure — leaves it hidden.
-    if(d.accounting === true){
-      ['invoicing','payroll','accounting-dashboard'].forEach(function(k){
-        const b = document.getElementById('tab-btn-' + k); if(b) b.style.display = '';
-      });
-    }
+    applyAccountingTabs(d);
     // Named greeting for Monty, Rich or Joe; otherwise the shared clips for any
     // other admin, on the first whoami after a real login only (Mike, 5 Nov 2026).
     if(d.greeting) goatGreetOnLogin(d.greeting);
@@ -7883,7 +7941,7 @@ const TAB_GROUPS = {
   crew:        ['forecast', 'induction-checker', 'crew-records'],
   recruitment: ['recruitment', 'recruitment-dashboard', 'recruitment-sessions'],
   admin:       ['administration'],
-  accounting:  ['invoicing', 'payroll', 'accounting-dashboard'],
+  accounting:  ['invoicing', 'payroll', 'accounting-dashboard', 'accounting-access'],
 };
 
 let _activeTab = 'schedule';   // set by switchTab; the source of truth for pop-out
@@ -7963,6 +8021,10 @@ function switchTab(tab){
   // away a search Mike had just typed.
   if(tab==='invoicing') invViewEnter();
   if(tab==='payroll') payViewEnter();
+  // Always refetched on entry, unlike Invoicing and Payroll: there is no
+  // search or page to throw away, and a stale roster is the one thing this
+  // tab must not show after somebody has just changed it.
+  if(tab==='accounting-access') accessLoad();
   // Unconditional, not `if(!_recruitRows.length)`: book-on-behalf filters
   // _recruitRows and Sessions is now reachable directly (deep link, or the group's
   // remembered child), so a Sessions entry that skipped the fetch would offer an
@@ -46969,6 +47031,310 @@ function payViewBind(){
     });
   });
   window._payViewBound = true;
+}
+
+// ─── ACCOUNTING › ACCESS (slice C0) ─────────────────────────────
+// OWNERS ONLY, and the routes behind every call here say so again: this tab is
+// drawn from whoami.accounting_owner, which decides nothing on its own.
+//
+// Names arrive HTML-ENCODED (SmartStaff stores them that way), so every one of
+// them goes through decodeEntities() then escapeHtml() before it reaches the
+// page — decode to get the real characters, escape to make them text again.
+
+var _accState = {data: null};
+
+// "Last, First", from a row's two name fields. Unknown either way is a dash:
+// a grant whose account was deleted still has to list (the PHP LEFT JOINs for
+// exactly that reason) rather than drawing "undefined, undefined".
+function accName(last, first){
+  var l = decodeEntities(last == null ? '' : String(last)).trim();
+  var f = decodeEntities(first == null ? '' : String(first)).trim();
+  if(!l && !f) return '—';
+  if(!l) return escapeHtml(f);
+  if(!f) return escapeHtml(l);
+  return escapeHtml(l + ', ' + f);
+}
+
+// "12 Dec 2026" from a YYYY-MM-DD day. Built from the parts, never
+// new Date(s) — that reads a bare date as UTC and can show the day before.
+var ACC_MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+function accDay(s){
+  if(!s) return '';
+  var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(s));
+  if(!m) return escapeHtml(String(s));
+  return Number(m[3]) + ' ' + (ACC_MONTHS[Number(m[2]) - 1] || '?') + ' ' + m[1];
+}
+
+// A stored DATETIME, shown as the day only: the Access tables answer "since
+// when", and the minute a grant was typed is in the audit log.
+function accStamp(s){
+  if(!s) return '—';
+  var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(s));
+  return m ? accDay(m[0]) : escapeHtml(String(s));
+}
+
+async function accessLoad(){
+  var el = document.getElementById('acc-access');
+  if(!el) return;
+  el.innerHTML = '<div class="inv-loading">Reading who has access…</div>';
+  try{
+    var r = await fetch('/api/accounting/access', {cache:'no-store'});
+    var d = {};
+    try{ d = await r.json(); }catch(e){ d = {}; }
+    if(!r.ok || d.error){
+      el.innerHTML = '<div class="inv-error"><div>Couldn\'t read the access list: <b></b></div>'
+                   + '<button type="button" class="inv-retry" id="acc-retry">Retry</button></div>';
+      var b = el.querySelector('.inv-error b');
+      if(b) b.textContent = String(d.error || ('the server answered HTTP ' + r.status));
+      var rt = document.getElementById('acc-retry');
+      if(rt) rt.addEventListener('click', function(){ accessLoad(); });
+      return;
+    }
+    _accState.data = d;
+    accessRender(d);
+  }catch(e){
+    el.innerHTML = '<div class="inv-error"><div>Couldn\'t read the access list.</div></div>';
+  }
+}
+
+// One area's table: the owners as fixed rows first, then that area's ACTIVE
+// grants. Owners have no Remove — ownership is a code change on purpose.
+function accBlockHtml(area, label, d){
+  var grants = (d.grants || []).filter(function(g){
+    return g.area === area && g.state === 'active';
+  });
+  var owners = d.owners || [];
+  var byId = {};
+  (d.grants || []).forEach(function(g){ byId[g.user_id] = g; });
+
+  var rows = '';
+  owners.forEach(function(oid){
+    // An owner's own name is not in `admins` (the picker excludes them) and may
+    // not be in `grants` either, so the id is the honest fallback.
+    var g = byId[oid];
+    var nm = g ? accName(g.user_firstname, g.user_lastname) : ('#' + Number(oid));
+    rows += '<tr><td>' + nm + '</td>'
+          + '<td class="acc-owner">Owner</td><td class="acc-owner">—</td>'
+          + '<td class="acc-owner">—</td><td class="acc-owner">—</td><td></td></tr>';
+  });
+
+  grants.forEach(function(g){
+    var until = g.expires_on
+      ? accDay(g.expires_on)
+      : '<span class="acc-noend">No end date</span>';
+    rows += '<tr><td>' + accName(g.user_firstname, g.user_lastname) + '</td>'
+          + '<td>' + until + '</td>'
+          + '<td>' + accName(g.granted_by_firstname, g.granted_by_lastname) + '</td>'
+          + '<td>' + accStamp(g.granted_at) + '</td>'
+          + '<td>' + (g.note ? escapeHtml(decodeEntities(String(g.note))) : '') + '</td>'
+          + '<td><button type="button" class="acc-rm" data-rm="' + Number(g.id) + '">Remove</button></td>'
+          + '</tr>';
+  });
+
+  if(!grants.length && !owners.length){
+    return '<div class="acc-blk"><div class="inv-sec">' + escapeHtml(label) + '</div>'
+         + '<div class="inv-empty">No one else has access.</div></div>';
+  }
+
+  return '<div class="acc-blk"><div class="inv-sec">' + escapeHtml(label) + '</div>'
+       + '<div class="inv-ln-wrap"><table class="inv-ln"><thead><tr>'
+       + '<th>Name</th><th>Until</th><th>Given by</th><th>Given</th><th>Note</th><th></th>'
+       + '</tr></thead><tbody>' + rows + '</tbody></table></div>'
+       + (grants.length ? '' : '<div class="inv-empty">No one else has access.</div>')
+       + '</div>';
+}
+
+// Expired and removed grants, collapsed. The history C0-3 keeps the rows for.
+function accPastHtml(d){
+  var past = (d.grants || []).filter(function(g){ return g.state !== 'active'; });
+  if(!past.length) return '';
+  var rows = past.map(function(g){
+    var ended = g.state === 'removed'
+      ? ('Removed by ' + accName(g.revoked_by_firstname, g.revoked_by_lastname)
+         + ' on ' + accStamp(g.revoked_at))
+      : ('Ended ' + accDay(g.expires_on));
+    return '<tr><td>' + accName(g.user_firstname, g.user_lastname) + '</td>'
+         + '<td>' + escapeHtml(g.area === 'payroll' ? 'Payroll' : 'Invoicing') + '</td>'
+         + '<td>' + ended + '</td>'
+         + '<td>' + accName(g.granted_by_firstname, g.granted_by_lastname) + '</td>'
+         + '<td>' + (g.note ? escapeHtml(decodeEntities(String(g.note))) : '') + '</td></tr>';
+  }).join('');
+  return '<details class="acc-past"><summary>Past access (' + past.length + ')</summary>'
+       + '<div class="inv-ln-wrap"><table class="inv-ln"><thead><tr>'
+       + '<th>Name</th><th>Area</th><th>What happened</th><th>Given by</th><th>Note</th>'
+       + '</tr></thead><tbody>' + rows + '</tbody></table></div></details>';
+}
+
+function accessRender(d){
+  var el = document.getElementById('acc-access');
+  if(!el) return;
+  el.innerHTML = accBlockHtml('invoicing', 'Invoicing', d)
+               + accBlockHtml('payroll', 'Payroll', d)
+               + '<button type="button" class="acc-give" id="acc-give">Give access…</button>'
+               + accPastHtml(d);
+  accessBind();
+}
+
+// ONCE ONLY: #acc-access is replaced on every render, so the listener goes on
+// the panel above it and reads data-rm off whatever was clicked.
+function accessBind(){
+  if(window._accBound) return;
+  var panel = document.getElementById('tab-accounting-access');
+  if(!panel) return;
+  panel.addEventListener('click', function(ev){
+    var t = ev.target;
+    if(!t || !t.getAttribute) return;
+    if(t.id === 'acc-give'){ accessGiveOpen(); return; }
+    var rm = t.getAttribute('data-rm');
+    if(rm) accessRemove(Number(rm));
+  });
+  window._accBound = true;
+}
+
+// ── Give access ────────────────────────────────────────
+
+function accessGiveOpen(){
+  var d = _accState.data || {};
+  var admins = d.admins || [];
+  openEntityModal();
+  entityModalWidth(520);
+  document.getElementById('entity-modal-title').textContent = 'Give access';
+  document.getElementById('entity-modal-sub').textContent =
+    'Owners always have both areas, so they are not listed here.';
+
+  if(!admins.length){
+    document.getElementById('entity-modal-body').innerHTML =
+      '<div class="inv-dlg"><div class="inv-empty">There is no other admin account to give access to.</div></div>';
+    document.getElementById('entity-modal-actions').innerHTML = entityBtn('Close', 'closeEntityModal()');
+    return;
+  }
+
+  var opts = admins.map(function(a){
+    return '<option value="' + Number(a.id) + '">'
+         + accName(a.firstname, a.lastname) + '</option>';
+  }).join('');
+
+  document.getElementById('entity-modal-body').innerHTML =
+      '<div class="inv-dlg">'
+    + '<div class="acc-fld"><label for="acc-who">Person</label>'
+    + '<select id="acc-who">' + opts + '</select></div>'
+    + '<div class="acc-fld"><label for="acc-area">Area</label>'
+    + '<select id="acc-area">'
+    + '<option value="invoicing">Invoicing</option>'
+    + '<option value="payroll">Payroll</option>'
+    + '<option value="both">Invoicing and Payroll</option>'
+    + '</select></div>'
+    + '<div class="acc-fld"><label for="acc-until">Until</label>'
+    + '<input type="date" id="acc-until" min="' + escapeHtml(String(d.today || '')) + '">'
+    + '<div class="acc-hint">Leave it blank for no end date. The last day counts in full.</div></div>'
+    + '<div class="acc-fld"><label for="acc-note">Note (optional)</label>'
+    + '<input type="text" id="acc-note" maxlength="200" placeholder="e.g. Joe away 8-12 Dec"></div>'
+    + '<div id="acc-replaces" class="acc-warn"></div>'
+    + '<div id="acc-err" class="acc-warn"></div>'
+    + '</div>';
+
+  document.getElementById('entity-modal-actions').innerHTML =
+      entityBtn('Give access', 'accessGrant()')
+    + entityBtn('Cancel', 'closeEntityModal()');
+
+  ['acc-who', 'acc-area'].forEach(function(id){
+    var e = document.getElementById(id);
+    if(e) e.addEventListener('change', accessReplaceHint);
+  });
+  accessReplaceHint();
+}
+
+// "This replaces their current access (until 12 Dec 2026)" — shown BEFORE the
+// click, because a replace silently revokes the row they already had (C0-4).
+function accessReplaceHint(){
+  var box = document.getElementById('acc-replaces');
+  if(!box) return;
+  var d = _accState.data || {};
+  var who = Number((document.getElementById('acc-who') || {}).value || 0);
+  var area = (document.getElementById('acc-area') || {}).value || '';
+  var areas = area === 'both' ? ['invoicing', 'payroll'] : [area];
+  var msgs = [];
+  areas.forEach(function(a){
+    var live = (d.grants || []).filter(function(g){
+      return g.user_id === who && g.area === a && g.state === 'active';
+    })[0];
+    if(!live) return;
+    var label = a === 'payroll' ? 'Payroll' : 'Invoicing';
+    msgs.push('This replaces their current ' + label + ' access ('
+            + (live.expires_on ? 'until ' + accDay(live.expires_on) : 'no end date') + ').');
+  });
+  box.innerHTML = msgs.join('<br>');
+}
+
+async function accessGrant(){
+  var err = document.getElementById('acc-err');
+  var who = Number((document.getElementById('acc-who') || {}).value || 0);
+  var area = (document.getElementById('acc-area') || {}).value || '';
+  var until = (document.getElementById('acc-until') || {}).value || '';
+  var note = (document.getElementById('acc-note') || {}).value || '';
+  if(!who){ if(err) err.textContent = 'Choose a person.'; return; }
+
+  // "Both" is TWO grants, because a grant is per area (D13). Sequential, not
+  // parallel: the second must not race the first through the same table.
+  var areas = area === 'both' ? ['invoicing', 'payroll'] : [area];
+  if(err) err.textContent = '';
+
+  for(var i = 0; i < areas.length; i++){
+    var body = {user_id: who, area: areas[i],
+                expires_on: until || null, note: note || null};
+    var r, d = {};
+    try{
+      r = await fetch('/api/accounting/access/grants', {
+        method: 'POST', cache: 'no-store',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify(body)
+      });
+      try{ d = await r.json(); }catch(e){ d = {}; }
+    }catch(e){
+      if(err) err.textContent = 'The server could not be reached.';
+      return;
+    }
+    if(!r.ok || d.error){
+      // The PHP's messages are written for a person; show them as they come.
+      if(err) err.textContent = String(d.error || ('The server answered HTTP ' + r.status));
+      // A partial "both" is real: say which one landed rather than implying none did.
+      if(i > 0) accessLoad();
+      return;
+    }
+  }
+  closeEntityModal();
+  accessLoad();
+}
+
+// ── Remove ────────────────────────────────────────────
+
+async function accessRemove(id){
+  var d = _accState.data || {};
+  var g = (d.grants || []).filter(function(x){ return x.id === id; })[0];
+  if(!g) return;
+  // decodeEntities for the confirm text, which is plain text and not markup.
+  var first = decodeEntities(String(g.user_firstname || '')).trim() || 'this person';
+  var label = g.area === 'payroll' ? 'Payroll' : 'Invoicing';
+  // "within a minute" is the 60 s access cache in every other copy of THE GOAT;
+  // the PHP gate refuses immediately regardless.
+  if(!confirm('Remove ' + first + '’s ' + label + ' access now?'
+            + '\nThey lose it within a minute.')) return;
+
+  var el = document.getElementById('acc-access');
+  try{
+    var r = await fetch('/api/accounting/access/grants/' + Number(id),
+                        {method: 'DELETE', cache: 'no-store'});
+    var out = {};
+    try{ out = await r.json(); }catch(e){ out = {}; }
+    if(!r.ok || out.error){
+      alert(String(out.error || ('The server answered HTTP ' + r.status)));
+      return;
+    }
+  }catch(e){
+    alert('The server could not be reached.');
+    return;
+  }
+  accessLoad();
 }
 
 // ─── SYSTEM HEALTH TAB ───────────────────────────────────────────────────────

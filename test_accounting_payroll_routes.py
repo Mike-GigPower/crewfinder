@@ -5,7 +5,7 @@ BRIEF-accounting-slice-c1.md §6, in the style of test_accounting_access.py.
 
 TWO LAYERS, AND THEY ARE NOT THE SAME THING: the ROUTE guard is the access
 control, and the tab button in index.html only decides what is drawn. "Hiding a
-tab is not access control" (the note on ACCOUNTING_USERS in app.py), so the
+tab is not access control" (the note on the accounting gate in app.py), so the
 route tests are the ones that matter.
 
 SmartStaff is faked at the HTTP boundary and every call to it is RECORDED, so
@@ -46,11 +46,17 @@ ROUTES = (
     ("api_accounting_payrun_print", "/api/accounting/payruns/%d/print" % WE),
 )
 
-# An account that may see Accounting, and one that may not. Both are admins:
-# the second one is the whole point of the user check existing on top of the
-# cohort check.
-MIKE = sorted(A.ACCOUNTING_USERS)[0]
+# Mike's prod admin login. A LITERAL since C0: app.py holds no accounting set
+# any more, so there is nothing to read it from -- it is only a plausible
+# session identity for the fake.
+MIKE = 10261
 OTHER = 2973                      # the shared admin login on test
+
+# What accounting_access() answers. These routes need "payroll"; the failure
+# case is None, which must never read as "no access".
+OWNER_ACCESS = {"owner": True, "areas": ["invoicing", "payroll"]}
+NO_AREA = {"owner": False, "areas": []}
+_UNSET = object()
 
 LIST_BODY = {
     "page": 0, "per_page": 26, "total": 3, "start": None, "end": None,
@@ -163,12 +169,15 @@ class Base(unittest.TestCase):
         }
         self.ss = FakeSS(self)
 
-    def call(self, path, cohort="admin", user_id=MIKE, logged_in=True):
+    def call(self, path, cohort="admin", user_id=MIKE, logged_in=True,
+             access=_UNSET):
         ss = self.ss if logged_in else None
+        acc = OWNER_ACCESS if access is _UNSET else access
         with A.app.test_client() as c:
             with c.session_transaction() as s:
                 s["sid"] = "t"
-            with mock.patch.multiple(A, get_ss_session=lambda: ss):
+            with mock.patch.multiple(A, get_ss_session=lambda: ss,
+                                     accounting_access=lambda: acc):
                 with mock.patch.object(
                         A, "_write_audit",
                         side_effect=lambda *a, **k: self.audits.append(a)):
@@ -199,21 +208,15 @@ class RouteGates(Base):
                 self.assertEqual(r.status_code, 403, (cohort, path))
                 self.assertEqual(self.calls, [], (cohort, path))
 
-    def test_an_admin_who_is_not_an_accounting_user_is_refused(self):
+    def test_an_admin_with_no_accounting_area_is_refused(self):
         """THE CHECK THAT MATTERS. 2973 is an admin on test and must still be
-        refused: hiding the tab is not access control."""
+        refused: hiding the tab is not access control. Since C0 what refuses
+        it is having no grant, not its userID failing to match a set."""
         for _, path in ROUTES:
             self.calls = []
-            r, body = self.call(path, cohort="admin", user_id=OTHER)
+            r, body = self.call(path, cohort="admin", user_id=OTHER, access=NO_AREA)
             self.assertEqual(r.status_code, 403, path)
             self.assertEqual(body.get("error"), "Not enabled for this account", path)
-            self.assertEqual(self.calls, [], path)
-
-    def test_an_identity_with_no_user_id_is_refused(self):
-        for _, path in ROUTES:
-            self.calls = []
-            r, _ = self.call(path, cohort="admin", user_id="0")
-            self.assertEqual(r.status_code, 403, path)
             self.assertEqual(self.calls, [], path)
 
     def test_no_session_is_401_not_403(self):
@@ -229,13 +232,47 @@ class RouteGates(Base):
         none at all."""
         for _, path in ROUTES:
             self.audits = []
-            self.call(path, cohort="admin", user_id=OTHER)
+            self.call(path, cohort="admin", user_id=OTHER, access=NO_AREA)
             self.assertEqual(self.audits, [], path)
 
-    def test_the_accounting_user_set_has_not_quietly_widened(self):
-        """Widening Accounting is one edit here and one in each of the two new
-        PHP files, and it should be deliberate (brief §8)."""
-        self.assertEqual(A.ACCOUNTING_USERS, {10261})
+    def test_invoicing_alone_does_not_open_the_pay_runs(self):
+        """A grant is PER AREA (D13). Somebody given Invoicing must not be
+        able to read what anybody is paid."""
+        for _, path in ROUTES:
+            self.calls = []
+            r, body = self.call(path, access={"owner": False, "areas": ["invoicing"]})
+            self.assertEqual(r.status_code, 403, path)
+            self.assertEqual(body.get("error"), "Not enabled for this account", path)
+            self.assertEqual(self.calls, [], path)
+
+    def test_payroll_alone_is_enough_for_these_routes(self):
+        """The other half of per-area access: no invoicing grant is needed.
+        The print route gets the print fixture, as its own tests do -- the
+        default workslips.php answer is the WAGES file, which /print rightly
+        refuses whoever asks for it."""
+        for name, path in ROUTES:
+            if path.endswith("/print"):
+                self.answers["workslips.php"] = FakeResp(
+                    200, PRINT_BODY, ctype="text/html; charset=iso-8859-1")
+            r, _ = self.call(path, access={"owner": False, "areas": ["payroll"]})
+            self.assertEqual(r.status_code, 200, path)
+
+    def test_a_lookup_failure_is_503_and_never_200(self):
+        """A FAILURE NEVER GRANTS, and never reads as "not enabled" either."""
+        for _, path in ROUTES:
+            self.calls = []
+            r, body = self.call(path, access=None)
+            self.assertEqual(r.status_code, 503, path)
+            self.assertIn("Couldn't check Accounting access", body.get("error", ""), path)
+            self.assertEqual(self.calls, [], path)
+
+    def test_a_lookup_failure_writes_no_audit_row(self):
+        """An audit row for a disclosure that did not happen is worse than
+        none at all, and a 503 is not a disclosure."""
+        for _, path in ROUTES:
+            self.audits = []
+            self.call(path, access=None)
+            self.assertEqual(self.audits, [], path)
 
     def test_every_response_is_no_store(self):
         for _, path in ROUTES:

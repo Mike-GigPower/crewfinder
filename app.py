@@ -862,55 +862,182 @@ def current_checkin_switcher_id():
         return None
     return uid if uid in CHECKIN_PILOT_SWITCHERS else None
 
-# ─── ACCOUNTING TAB (Invoicing · Payroll · Dashboard) ─────────────────────────
-# A new top-level group, visible to one person while its contents are built
-# (Mike, 11 Nov 2026). Keyed on SmartStaff userID for exactly the reasons set out
-# at CHECKIN_PILOT_SWITCHERS above: admin accounts return ein "0", and the id
-# that counts is the account the operator SIGNS IN WITH. 10261 is Mike's admin
-# login; his crew record (9734) is deliberately absent.
+# ─── ACCOUNTING TAB (Invoicing · Payroll · Access) ───────────────────
+# WHO MAY USE ACCOUNTING IS NOT IN THIS FILE ANY MORE (slice C0).
 #
-# Elevating with a SHARED admin account replaces the session identity, so the
-# tab disappears while elevated that way — expected, not a bug.
+# Until C0 it was a set of userIDs typed into this file, repeated by hand as
+# an owners array in six PHP files. Adding one person meant editing seven
+# places and cutting a release, and nobody could delegate at all.
 #
-# Today this only drives whoami.accounting (the tab's visibility). Every
-# /api/accounting/* route added later MUST also refuse unless
-# current_accounting_user_id() is not None — hiding a tab is not access control.
-ACCOUNTING_USERS = {10261}
+# Now there are exactly two sources, both in SmartStaff:
+#   OWNERS, in code, in accounting-access-lib.php ($GOAT_ACCOUNTING_OWNERS).
+#     Every area, and the only people who may grant. Today 10261 (Mike).
+#   GRANTS, in the goat_accounting_access table. One area, one admin account,
+#     an optional end date. Made and removed by an owner from Accounting >
+#     Access.
+#
+# FLASK HOLDS NO LIST AND NO COPY OF ONE (C0-1). It asks
+# get-accounting-access.php and caches the answer for 60 seconds, so there is
+# nothing here that can drift out of step with the PHP. The PHP is the real
+# gate regardless: an admin signed straight into SmartStaff could open those
+# URLs in a browser, so a Flask-only check would never have been enough.
+#
+# HIDING A TAB IS STILL NOT ACCESS CONTROL. Every /api/accounting/* route is
+# @require_accounting("<area>"), and whoami's fields only decide what is drawn.
+ACCOUNTING_AREAS = ("invoicing", "payroll")
+
+# sid -> (monotonic deadline, {"owner": bool, "areas": [...]})
+# ONLY SUCCESSFUL ANSWERS GO IN HERE. A failure is never cached, because the
+# next request has to be free to ask again rather than inherit a 503.
+_accounting_access_cache = {}
+ACCOUNTING_ACCESS_TTL = 60.0   # design §4.5: a removal takes effect "within a minute"
+
+
+def _accounting_access_forget(sid=None):
+    """Drop one session's cached access, or everybody's when sid is None.
+
+    Called on logout and on both directions of admin step-up (the identity
+    changes, so the answer does too), and with no sid after a grant or a
+    revoke, which makes the change effective AT ONCE in this process. Other
+    people's copies of THE GOAT are separate processes and pick it up within
+    ACCOUNTING_ACCESS_TTL; that is the design's "about a minute", and the PHP
+    gate is immediate for all of them either way.
+    """
+    if sid is None:
+        _accounting_access_cache.clear()
+    else:
+        _accounting_access_cache.pop(sid, None)
+
+
+def accounting_access():
+    """{"owner": bool, "areas": [...]} for this session, or None if unknowable.
+
+    NONE IS NOT "NO ACCESS". None means the lookup itself failed -- SmartStaff
+    unreachable, the session lapsed, the PHP not deployed, the table missing --
+    and every caller turns it into a 503 that says so. Answering "not enabled"
+    to a failure would send somebody looking for a grant that is already there.
+
+    A non-admin cohort is answered locally, with no SmartStaff call at all: the
+    PHP refuses a non-admin too, so asking would only be a round trip to be
+    told what the session already knows.
+    """
+    sid = session.get("sid")
+    if not sid:
+        return None
+
+    hit = _accounting_access_cache.get(sid)
+    if hit is not None and hit[0] > time.monotonic():
+        return hit[1]
+
+    # Local, authoritative, and free: the cohort was captured from SmartStaff at
+    # login and the client cannot influence it.
+    if current_cohort() != "admin":
+        return {"owner": False, "areas": []}
+
+    ss = get_ss_session()
+    if not ss:
+        return None
+
+    data, err, _status = _accounting_call(
+        ss, "get-accounting-access.php", "Accounting access")
+    if err or not isinstance(data, dict):
+        return None
+
+    areas = data.get("areas")
+    if not isinstance(areas, list):
+        return None
+
+    # Filtered through ACCOUNTING_AREAS, so the order is ours and an area the
+    # PHP did not expect cannot reach a route guard.
+    out = {"owner": data.get("owner") is True,
+           "areas": [a for a in ACCOUNTING_AREAS if a in areas]}
+
+    _accounting_access_cache[sid] = (time.monotonic() + ACCOUNTING_ACCESS_TTL, out)
+    return out
+
 
 def current_accounting_user_id():
-    """The session's SmartStaff userID if it may see Accounting, else None.
-    Same defensive coercion as current_checkin_switcher_id()."""
+    """The session's SmartStaff userID if it may see ANY accounting area, else
+    None.
+
+    The meaning widened in C0 -- it used to be "is in the hard-coded set" and is
+    now "has at least one area" -- because that is what its callers actually
+    ask: whoami's `accounting` flag and C1's audit rows want to know whether
+    this person is in Accounting at all, not which half of it they can see.
+    Same defensive coercion as current_checkin_switcher_id().
+    """
+    access = accounting_access()
+    if not access or not access.get("areas"):
+        return None
     ident = current_identity() or {}
     raw = ident.get("user_id")
     if raw in (None, "", 0, "0"):
         return None
     try:
-        uid = int(str(raw).strip())
+        return int(str(raw).strip())
     except (TypeError, ValueError):
         return None
-    return uid if uid in ACCOUNTING_USERS else None
 
-def require_accounting(fn):
-    """Route guard for every /api/accounting/* route.
 
-    401 if not logged in, 403 unless the cohort is admin, then 403 unless
-    current_accounting_user_id() is set. It sits ON TOP of require_cohort
-    ("admin"), so a non-admin is refused for being a non-admin before the
-    narrower "not enabled for this account" is ever considered.
+def require_accounting(area):
+    """Route guard for every /api/accounting/* route: admin, AND this area.
 
-    This decorator exists so no route repeats the check by hand: HIDING THE TAB
-    IS NOT ACCESS CONTROL (BRIEF-accounting-tab.md, and the note on
-    ACCOUNTING_USERS above). The matching check is also made in
-    list-invoices.php and get-invoice.php, because an admin logged straight
-    into SmartStaff could otherwise open those URLs in a browser.
+    A DECORATOR FACTORY, not a decorator -- @require_accounting("payroll").
+    There is deliberately no bare form and no default area: a route that was
+    added without one would be a route nobody had decided the area of, and
+    test_accounting_access.py fails the build if a bare one appears.
+
+    Three answers, and they are not the same thing:
+      401/503  no session, or SmartStaff unreachable  (require_cohort's own)
+      403 Forbidden for your access level             not an admin at all
+      503 Couldn't check Accounting access            the lookup failed
+      403 Not enabled for this account                admin, but not this area
+
+    THE ORDER OF THE LAST TWO IS THE POINT. A failure never grants, and it
+    never reads as "not enabled" either -- those send a person to two different
+    places, and only one of them is "ask Mike for access".
+
+    It sits ON TOP of require_cohort("admin"), applied here rather than written
+    as a second decorator at every route so the admin test can never be left
+    off one of them. The matching check is made in the PHP as well, because an
+    admin logged straight into SmartStaff could otherwise open these URLs.
+    """
+    if area not in ACCOUNTING_AREAS:
+        raise ValueError("unknown accounting area: %r" % (area,))
+
+    def deco(fn):
+        @functools.wraps(fn)
+        def inner(*args, **kwargs):
+            access = accounting_access()
+            if access is None:
+                return jsonify({
+                    "error": "Couldn't check Accounting access: "
+                             "SmartStaff didn't answer. Sign out and back in."
+                }), 503
+            if area not in access.get("areas", ()):
+                return jsonify({"error": "Not enabled for this account"}), 403
+            return fn(*args, **kwargs)
+        return require_cohort("admin")(inner)
+    return deco
+
+
+def require_accounting_owner(fn):
+    """Route guard for the Access routes themselves: an OWNER, not a delegate.
+
+    Delegates cannot delegate (C0-6), so this is the gate on reading the roster
+    and on every grant and removal. Owners live in the PHP lib; this asks.
     """
     @functools.wraps(fn)
     def inner(*args, **kwargs):
-        if current_accounting_user_id() is None:
-            return jsonify({"error": "Not enabled for this account"}), 403
+        access = accounting_access()
+        if access is None:
+            return jsonify({
+                "error": "Couldn't check Accounting access: "
+                         "SmartStaff didn't answer. Sign out and back in."
+            }), 503
+        if not access.get("owner"):
+            return jsonify({"error": "Only an owner can change access"}), 403
         return fn(*args, **kwargs)
-    # Applied here rather than written as a second decorator at every route, so
-    # the admin test can never be left off one of them.
     return require_cohort("admin")(inner)
 
 
@@ -918,7 +1045,7 @@ def require_accounting(fn):
 # The margin cards on Today › Performance (weekly, by customer, forward,
 # financial year) were Mike and Joe only while tested (Mike, 16 Nov 2026;
 # BRIEF-performance-cost-slice-a.md §5.0); Rich and Monty added 17 Nov 2026.
-# Keyed on SmartStaff userID for the same reasons as ACCOUNTING_USERS above.
+# Keyed on SmartStaff userID for the same reasons as the accounting gate above.
 # Prod ADMIN logins (usergroupID 1), never anyone's crew/ops account:
 #   10261 Mike · 10260 Joe · 10259 Rich (Richard Cosgriff) · 10258 Monty (Emil Camilleri)
 # A sign-in on an ops account sees no margin, elevated or not, unless the
@@ -6783,6 +6910,8 @@ def logout():
         _ss_identity.pop(sid, None)
         _ss_creds.pop(sid, None)
         _pre_elevation.pop(sid, None)
+        # The identity is gone, so its cached accounting answer must go too.
+        _accounting_access_forget(sid)
     return redirect(url_for("login"))
 
 # ─── ADMIN STEP-UP ("sudo") ───────────────────────────────────────────────────
@@ -6831,6 +6960,11 @@ def api_elevate():
         }
     _ss_sessions[sid] = ss_admin
     _ss_identity[sid] = admin_ident
+    # A DIFFERENT PERSON is running this session now, so the cached accounting
+    # answer belongs to the one who is no longer here. Elevating with a shared
+    # admin account hides the Accounting tab today, and that stays true: the
+    # shared account is not an owner and has no grant.
+    _accounting_access_forget(sid)
     # Session-only creds so an expired elevated session re-auths as admin.
     # NOT persisted to config.json — elevation is transient.
     _ss_creds[sid] = {"username": username, "password": password}
@@ -6861,6 +6995,10 @@ def api_exit_admin():
             _ss_identity[sid] = pre["ident"]
         if pre.get("creds") is not None:
             _ss_creds[sid] = pre["creds"]
+
+    # Back to the crew identity, so the elevated account's cached accounting
+    # answer must not survive the swap either (the same reason as elevating).
+    _accounting_access_forget(sid)
 
     ident = current_identity() or {}
     return jsonify({"ok": True, "cohort": ident.get("cohort", "crew"),
@@ -19494,14 +19632,24 @@ def api_whoami():
     if not get_ss_session():
         return _ss_missing_response()
     ident = current_identity() or {}
+    # ONE access lookup for the three accounting fields, so whoami cannot report
+    # a person as having an area and not being able to use it. None (the lookup
+    # failed) collapses to an empty dict and therefore to false/empty for all
+    # three -- fails closed, as it did before C0.
+    _whoami_access = accounting_access() or {}
     return jsonify({
         "name":        ident.get("name", ""),
         "ein":         ident.get("ein", ""),
         "cohort":      ident.get("cohort", "crew"),
         "can_elevate": bool(ident.get("can_elevate", False)),
         "elevated":    session.get("sid") in _pre_elevation,
-        # Accounting group visibility (ACCOUNTING_USERS). Visibility only.
-        "accounting":  current_accounting_user_id() is not None,
+        # Accounting visibility. VISIBILITY ONLY -- the routes guard themselves.
+        # `accounting` is "has any area" and is kept for older UI code; the two
+        # fields under it are what C0's sub-tabs actually read. All three fail
+        # closed together when the lookup fails, exactly as before C0.
+        "accounting":        bool(_whoami_access.get("areas")),
+        "accounting_areas":  list(_whoami_access.get("areas") or ()),
+        "accounting_owner":  bool(_whoami_access.get("owner")),
         "margin":      current_margin_user_id() is not None,
         "ss_base":     BASE_URL,
         # Opaque per-person id for UI preferences. Safe to expose: a one-way
@@ -29930,8 +30078,9 @@ def api_docs_reload():
 # NOTHING HERE WRITES. Generate, Edit, Delete, Email and Export stay in
 # SmartStaff for now (design D2); those are slices B–E.
 #
-# EVERY ROUTE IS @require_accounting — admin cohort AND an ACCOUNTING_USERS
-# account. The two PHP endpoints check the same thing again.
+# EVERY ROUTE IS @require_accounting("invoicing") — admin cohort AND a live
+# grant (or ownership) for the invoicing area, which C0 moved out of this file
+# into goat_accounting_access. The PHP endpoints check the same thing again.
 #
 # THE PDF IS SMARTSTAFF'S. THE GOAT does not re-render it, so the number on the
 # paper the customer got is the number Mike sees. The money THE GOAT does
@@ -30036,7 +30185,7 @@ def _no_store(payload, status=200):
 
 
 @app.route("/api/accounting/invoices", methods=["GET"])
-@require_accounting
+@require_accounting("invoicing")
 def api_accounting_invoices():
     """One page of SmartStaff invoices, newest first, with totals added.
 
@@ -30077,7 +30226,7 @@ def api_accounting_invoices():
 
 
 @app.route("/api/accounting/invoices/<int:invoice_id>", methods=["GET"])
-@require_accounting
+@require_accounting("invoicing")
 def api_accounting_invoice(invoice_id):
     """One invoice: header, every line with its display fields, and its calls.
 
@@ -30103,7 +30252,7 @@ def api_accounting_invoice(invoice_id):
 
 
 @app.route("/api/accounting/invoices/<int:invoice_id>/pdf", methods=["GET"])
-@require_accounting
+@require_accounting("invoicing")
 def api_accounting_invoice_pdf(invoice_id):
     """SmartStaff's own invoice PDF, streamed through THE GOAT's session.
 
@@ -30175,7 +30324,7 @@ ACCOUNTING_GENERATE_TIMEOUT = 120   # SmartStaff writes every line in PHP, one I
 
 
 @app.route("/api/accounting/ready", methods=["GET"])
-@require_accounting
+@require_accounting("invoicing")
 def api_accounting_ready():
     """Bookings with locked, uninvoiced work, grouped by customer.
 
@@ -30210,7 +30359,7 @@ def api_accounting_ready():
 
 
 @app.route("/api/accounting/invoices/generate", methods=["POST"])
-@require_accounting
+@require_accounting("invoicing")
 def api_accounting_generate():
     """Generate one booking's invoice in SmartStaff, then report what happened.
 
@@ -30335,10 +30484,16 @@ def api_accounting_generate():
 # computes the same figures only to SHOW them, and its wages_file_text() exists
 # for one test fixture and is never served.
 #
-# EVERY ROUTE IS @require_accounting — admin cohort AND an ACCOUNTING_USERS
-# userID, the same two-step gate slices A and B use, repeated inside
-# list-pay-runs.php and get-pay-run.php because an admin logged straight into
-# SmartStaff could otherwise open those URLs in a browser.
+# EVERY ROUTE IS @require_accounting("payroll") — admin cohort AND a live grant
+# (or ownership) for the payroll area, the same two-step gate slices A and B
+# use, repeated inside list-pay-runs.php and get-pay-run.php because an admin
+# logged straight into SmartStaff could otherwise open those URLs in a browser.
+#
+# C0-8: /payruns/<we>/wages and /payruns/<we>/print reach SmartStaff's OWN
+# workslips.php, which is gated by checkPermissions(1) — any admin — and is
+# not ours to change. Any admin can already open SmartStaff's Print Workslips
+# page directly, so C0 does not narrow that; what it gates is THE GOAT's
+# route, here. Accepted deliberately, like C0-7.
 #
 # NO CACHING, anywhere in this block. A pay run is immutable once generated, so
 # a cache would in theory be safe — but the LIST is not (Generate adds a run),
@@ -30420,7 +30575,7 @@ def _payrun_bad_number(week_ending):
 
 
 @app.route("/api/accounting/payruns", methods=["GET"])
-@require_accounting
+@require_accounting("payroll")
 def api_accounting_payruns():
     """One page of pay runs, newest first, each with a Melbourne label.
 
@@ -30468,7 +30623,7 @@ def api_accounting_payruns():
 # being explicit is one line. test_accounting_payroll_routes.py asserts which
 # handler actually answers.
 @app.route("/api/accounting/payruns/next", methods=["GET"])
-@require_accounting
+@require_accounting("payroll")
 def api_accounting_payrun_next():
     """What SmartStaff's Generate would take if it were clicked right now.
 
@@ -30502,7 +30657,7 @@ def api_accounting_payrun_next():
 
 
 @app.route("/api/accounting/payruns/<int:week_ending>", methods=["GET"])
-@require_accounting
+@require_accounting("payroll")
 def api_accounting_payrun(week_ending):
     """One pay run: every person, every pay category, and what is wrong with it.
 
@@ -30539,7 +30694,7 @@ def api_accounting_payrun(week_ending):
 
 
 @app.route("/api/accounting/payruns/<int:week_ending>/wages", methods=["GET"])
-@require_accounting
+@require_accounting("payroll")
 def api_accounting_payrun_wages(week_ending):
     """SmartStaff's own Employment Hero wages file for a run, byte for byte.
 
@@ -30598,7 +30753,7 @@ ACCOUNTING_PRINT_CSP = "sandbox; script-src 'none'; object-src 'none'"
 
 
 @app.route("/api/accounting/payruns/<int:week_ending>/print", methods=["GET"])
-@require_accounting
+@require_accounting("payroll")
 def api_accounting_payrun_print(week_ending):
     """SmartStaff's own HTML print view of every workslip in a run (A1).
 
@@ -30665,6 +30820,141 @@ def api_accounting_payrun_print(week_ending):
         "X-Content-Type-Options": "nosniff",
         "Cache-Control": "no-store",
     })
+
+
+# ─── ACCOUNTING › ACCESS (who may use Invoicing and Payroll) ──────────────
+# Slice C0 §5.3. OWNERS ONLY, every route — delegates cannot delegate (C0-6).
+#
+#   GET    /api/accounting/access                  who has what, and who it could go to
+#   POST   /api/accounting/access/grants           give access
+#   DELETE /api/accounting/access/grants/<id>      take it away
+#
+# THE PHP DECIDES, NOT THIS FILE. Every refusal below is either the owner gate
+# or a shape check on the body; who may be granted what, and whether a date is
+# in the past, are set-accounting-access.php's answers, worded for a person and
+# passed straight through. Flask re-checks the shapes anyway so a malformed
+# body is a 400 here rather than a round trip to be told the same thing.
+#
+# EVERY WRITE DROPS THE WHOLE ACCESS CACHE, not just the actor's: the person
+# whose access changed is a DIFFERENT session, and theirs is the one that has
+# to stop working. Other copies of THE GOAT are separate processes and pick it
+# up within ACCOUNTING_ACCESS_TTL (the design's "about a minute"); the PHP gate
+# is immediate for all of them regardless.
+#
+# AUDIT AFTER THE READ-BACK, NEVER BEFORE. _write_audit fails open, so it can
+# never block a grant — but an audit row for a change that did not happen is
+# worse than none at all, so it goes after the PHP has confirmed the row.
+
+
+@app.route("/api/accounting/access", methods=["GET"])
+@require_accounting_owner
+def api_accounting_access():
+    """The Access tab's data: grants, the accounts a grant may go to, today.
+
+    DECODES NOTHING. Names come out of SmartStaff HTML-encoded and the page runs
+    decodeEntities() then escapeHtml() on them; decoding here as well would
+    decode twice and hand the page markup it would then trust.
+    """
+    ss, bad = _accounting_ss()
+    if bad:
+        return bad
+
+    data, err, status = _accounting_call(
+        ss, "get-accounting-access.php", "The accounting access list",
+        params={"all": "1"})
+    if err:
+        return _no_store({"error": err}, status)
+
+    return _no_store(data)
+
+
+@app.route("/api/accounting/access/grants", methods=["POST"])
+@require_accounting_owner
+def api_accounting_access_grant():
+    """Give one person one area, with an optional end date and note."""
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        return _no_store({"error": "Expected a JSON body"}, 400)
+
+    try:
+        user_id = int(body.get("user_id"))
+    except (TypeError, ValueError):
+        return _no_store({"error": "No account was named"}, 400)
+    if user_id <= 0:
+        return _no_store({"error": "No account was named"}, 400)
+
+    area = body.get("area")
+    if area not in ACCOUNTING_AREAS:
+        return _no_store({"error": "That is not an Accounting area"}, 400)
+
+    # Blank and absent both mean "no end date", which is allowed (Q3).
+    expires_on = body.get("expires_on")
+    if expires_on in ("", None):
+        expires_on = None
+    else:
+        if not isinstance(expires_on, str) or not re.match(
+                r"^\d{4}-\d{2}-\d{2}$", expires_on):
+            return _no_store({"error": "The end date has to be YYYY-MM-DD"}, 400)
+
+    note = body.get("note")
+    if note in ("", None):
+        note = None
+    else:
+        if not isinstance(note, str):
+            return _no_store({"error": "The note has to be text"}, 400)
+        note = note.strip() or None
+        if note and len(note) > 200:
+            return _no_store({"error": "The note is longer than 200 characters"}, 400)
+
+    ss, bad = _accounting_ss()
+    if bad:
+        return bad
+
+    data, err, status = _accounting_call(
+        ss, "set-accounting-access.php", "Giving access",
+        body={"action": "grant", "user_id": user_id, "area": area,
+              "expires_on": expires_on, "note": note})
+    if err:
+        return _no_store({"error": err}, status)
+
+    grant = data.get("grant") if isinstance(data, dict) else None
+    if not isinstance(grant, dict) or not grant.get("id"):
+        return _no_store({"error": "SmartStaff did not confirm the grant"}, 502)
+
+    _write_audit("accounting.access.grant", "user", user_id,
+                 {"area": area, "expires_on": expires_on, "note": note,
+                  "grant_id": grant.get("id"),
+                  "replaced_id": data.get("replaced_id")})
+
+    _accounting_access_forget()
+    return _no_store(data)
+
+
+@app.route("/api/accounting/access/grants/<int:grant_id>", methods=["DELETE"])
+@require_accounting_owner
+def api_accounting_access_revoke(grant_id):
+    """Take one grant away. Soft: the row stays, with who removed it and when."""
+    ss, bad = _accounting_ss()
+    if bad:
+        return bad
+
+    data, err, status = _accounting_call(
+        ss, "set-accounting-access.php", "Removing access",
+        body={"action": "revoke", "id": grant_id})
+    if err:
+        return _no_store({"error": err}, status)
+
+    grant = data.get("grant") if isinstance(data, dict) else None
+    if not isinstance(grant, dict) or not grant.get("revoked_at"):
+        return _no_store({"error": "SmartStaff did not confirm the removal"}, 502)
+
+    # The subject is the person who LOST the access, not the owner who clicked:
+    # the actor is resolved from the session by _write_audit itself.
+    _write_audit("accounting.access.revoke", "user", grant.get("user_id"),
+                 {"area": grant.get("area"), "grant_id": grant_id})
+
+    _accounting_access_forget()
+    return _no_store(data)
 
 
 # ─── SYSTEM HEALTH (Today → System) ───────────────────────────────────────────

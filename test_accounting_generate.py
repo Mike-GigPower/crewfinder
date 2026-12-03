@@ -22,8 +22,14 @@ from unittest import mock
 
 import app as A
 
-MIKE  = sorted(A.ACCOUNTING_USERS)[0]
-OTHER = 2973                      # an admin who is NOT an accounting user
+# Mike's prod admin login, a literal since C0 took the set out of app.py.
+MIKE  = 10261
+OTHER = 2973                      # an admin with no accounting area at all
+
+# What accounting_access() answers. Generate is an invoicing route.
+OWNER_ACCESS = {"owner": True, "areas": ["invoicing", "payroll"]}
+NO_AREA = {"owner": False, "areas": []}
+_UNSET = object()
 
 FP    = "a" * 40                  # a well-formed fingerprint
 BKID  = 90001
@@ -99,12 +105,14 @@ class Base(unittest.TestCase):
         self.addCleanup(p.stop)
 
     def call(self, path, method="GET", body=None, cohort="admin",
-             user_id=MIKE, logged_in=True):
+             user_id=MIKE, logged_in=True, access=_UNSET):
         ss = self.ss if logged_in else None
+        acc = OWNER_ACCESS if access is _UNSET else access
         with A.app.test_client() as c:
             with c.session_transaction() as s:
                 s["sid"] = "t"
-            with mock.patch.multiple(A, get_ss_session=lambda: ss):
+            with mock.patch.multiple(A, get_ss_session=lambda: ss,
+                                     accounting_access=lambda: acc):
                 with mock.patch.dict(A._ss_identity,
                                      {"t": {"cohort": cohort, "usergroupID": 1,
                                             "user_id": user_id}}):
@@ -140,14 +148,15 @@ class RouteGates(Base):
             self.assertEqual(r.status_code, 403, cohort)
             self.assertEqual(self.calls, [], cohort)
 
-    def test_an_admin_who_is_not_an_accounting_user_is_refused(self):
-        """2973 is an admin on test and must still be refused on both."""
+    def test_an_admin_with_no_accounting_area_is_refused(self):
+        """2973 is an admin on test and must still be refused on both. Since
+        C0 it is the missing grant that refuses it, not its userID."""
         for path, method in (("/api/accounting/ready", "GET"),
                              ("/api/accounting/invoices/generate", "POST")):
             self.calls = []
             r, body = self.call(path, method,
                                 {"booking_id": BKID, "fingerprint": FP},
-                                user_id=OTHER)
+                                user_id=OTHER, access=NO_AREA)
             self.assertEqual(r.status_code, 403, path)
             self.assertEqual(body.get("error"), "Not enabled for this account", path)
             self.assertEqual(self.calls, [], path)
@@ -159,7 +168,8 @@ class RouteGates(Base):
 
     def test_a_refused_request_is_never_audited(self):
         self.generate(cohort="operations")
-        self.generate(user_id=OTHER)
+        self.generate(user_id=OTHER, access=NO_AREA)
+        self.generate(access=None)            # the lookup failed: a 503 is no disclosure
         self.assertEqual(self.audits, [])
 
     def test_generate_refuses_a_get(self):

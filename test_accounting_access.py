@@ -8,9 +8,14 @@ TWO LAYERS, AND THEY ARE NOT THE SAME THING:
   * the ROUTE guard, which is the actual access control;
   * the tab button in index.html, which only decides what is drawn.
 
-"Hiding a tab is not access control" (the note on ACCOUNTING_USERS in app.py),
-so the route tests are the ones that matter. The tab test is here because a tab
-that is drawn and then 403s is a bug of its own.
+"Hiding a tab is not access control" (the note on the accounting gate in
+app.py), so the route tests are the ones that matter. The tab test is here
+because a tab that is drawn and then 403s is a bug of its own.
+
+SINCE SLICE C0 the gate asks SmartStaff instead of reading a set, so these
+tests mock accounting_access() -- the one function that answers "which areas
+does this session have". Mocking it is what lets a refusal test still assert
+the stronger thing, that SmartStaff was never asked at all.
 
 SmartStaff is faked at the HTTP boundary and every call to it is RECORDED, so
 the refusal tests can assert the stronger thing: not merely that the answer was
@@ -30,11 +35,18 @@ ROUTES = (
     ("api_accounting_invoice_pdf",  "/api/accounting/invoices/34782/pdf"),
 )
 
-# An account that may see Accounting, and one that may not. Both are admins:
-# the second one is the whole point of the user check existing on top of the
-# cohort check.
-MIKE  = sorted(A.ACCOUNTING_USERS)[0]
+# Mike's prod admin login. A LITERAL now: C0 took the hard-coded set out of
+# app.py, so there is no longer a set to read it from -- who may use Accounting
+# is the owners array in accounting-access-lib.php plus the grants in
+# goat_accounting_access, and this number is only a plausible session identity
+# for the fake.
+MIKE  = 10261
 OTHER = 2973                      # the shared admin login on test
+
+# accounting_access()'s two interesting answers. OWNER_ACCESS is the default for
+# call(); None is the failure, which must never read as "no access".
+OWNER_ACCESS = {"owner": True, "areas": ["invoicing", "payroll"]}
+_UNSET = object()
 
 LIST_BODY = {
     "page": 0, "per_page": 50, "total": 1, "q": "",
@@ -106,12 +118,21 @@ class Base(unittest.TestCase):
         self.answer = FakeResp(200, "{}")
         self.ss = FakeSS(self)
 
-    def call(self, path, cohort="admin", user_id=MIKE, logged_in=True):
+    def call(self, path, cohort="admin", user_id=MIKE, logged_in=True,
+             access=_UNSET):
+        """One request. `access` is what accounting_access() answers:
+
+          a dict          this session's owner flag and areas
+          None            THE LOOKUP FAILED -- not "no access"
+          _UNSET          the default, both areas
+        """
         ss = self.ss if logged_in else None
+        acc = OWNER_ACCESS if access is _UNSET else access
         with A.app.test_client() as c:
             with c.session_transaction() as s:
                 s["sid"] = "t"
-            with mock.patch.multiple(A, get_ss_session=lambda: ss):
+            with mock.patch.multiple(A, get_ss_session=lambda: ss,
+                                     accounting_access=lambda: acc):
                 with mock.patch.dict(A._ss_identity,
                                      {"t": {"cohort": cohort, "usergroupID": 1,
                                             "user_id": user_id}}):
@@ -139,24 +160,64 @@ class RouteGates(Base):
                 self.assertEqual(r.status_code, 403, (cohort, path))
                 self.assertEqual(self.calls, [], (cohort, path))
 
-    def test_an_admin_who_is_not_an_accounting_user_is_refused(self):
+    def test_an_admin_with_no_area_at_all_is_refused(self):
         """THE CHECK THIS SLICE TURNS ON. 2973 is an admin on test and must
         still be refused: hiding the tab is not access control."""
         for _, path in ROUTES:
             self.calls = []
-            r, body = self.call(path, cohort="admin", user_id=OTHER)
+            r, body = self.call(path, cohort="admin", user_id=OTHER,
+                                access={"owner": False, "areas": []})
             self.assertEqual(r.status_code, 403, path)
             self.assertEqual(body.get("error"), "Not enabled for this account", path)
             # The stronger assertion: SmartStaff was never asked.
             self.assertEqual(self.calls, [], path)
 
-    def test_an_identity_with_no_user_id_is_refused(self):
-        """An admin account whose userID did not come back is not Mike."""
+    def test_payroll_alone_does_not_open_the_invoice_routes(self):
+        """C0's point: a grant is PER AREA. The bookkeeper who was given
+        Payroll must not be able to read a single invoice."""
         for _, path in ROUTES:
             self.calls = []
-            r, _ = self.call(path, cohort="admin", user_id="0")
+            r, body = self.call(path, access={"owner": False, "areas": ["payroll"]})
             self.assertEqual(r.status_code, 403, path)
+            self.assertEqual(body.get("error"), "Not enabled for this account", path)
             self.assertEqual(self.calls, [], path)
+
+    def test_invoicing_alone_is_enough_for_these_routes(self):
+        """And the other half of it: no payroll grant is needed here."""
+        import json as _json
+        for _, path in ROUTES:
+            self.answer = (FakeResp(200, "", b"%PDF-1.4") if path.endswith("/pdf")
+                           else FakeResp(200, _json.dumps(
+                               INVOICE_BODY if path.endswith("34782") else LIST_BODY)))
+            r, _ = self.call(path, access={"owner": False, "areas": ["invoicing"]})
+            self.assertEqual(r.status_code, 200, path)
+
+    def test_a_lookup_failure_is_503_and_never_200(self):
+        """None means "I could not find out", which is not "you have nothing".
+        A FAILURE NEVER GRANTS, and it must not read as "not enabled" either:
+        that sends somebody looking for a grant that is already there."""
+        for _, path in ROUTES:
+            self.calls = []
+            r, body = self.call(path, access=None)
+            self.assertEqual(r.status_code, 503, path)
+            self.assertIn("Couldn't check Accounting access", body.get("error", ""), path)
+            self.assertEqual(self.calls, [], path)
+
+    def test_an_identity_with_no_user_id_still_cannot_be_an_accounting_user(self):
+        """current_accounting_user_id() is "has any area" since C0, and the
+        audit rows and C1's code still read it. An identity with no userID has
+        nothing to credit a row to, whatever the lookup said."""
+        with A.app.test_client() as c:
+            with c.session_transaction() as s:
+                s["sid"] = "t"
+            with mock.patch.multiple(A, accounting_access=lambda: OWNER_ACCESS):
+                with mock.patch.dict(A._ss_identity,
+                                     {"t": {"cohort": "admin", "usergroupID": 1,
+                                            "user_id": "0"}}):
+                    with A.app.test_request_context("/"):
+                        from flask import session as fsession
+                        fsession["sid"] = "t"
+                        self.assertIsNone(A.current_accounting_user_id())
 
     def test_no_session_is_401_not_403(self):
         """"Log in again" and "you may not have this" are different answers."""
@@ -166,10 +227,32 @@ class RouteGates(Base):
             self.assertEqual(r.status_code, 401, path)
             self.assertEqual(self.calls, [], path)
 
-    def test_the_accounting_user_set_has_not_quietly_widened(self):
-        """Widening Accounting is one edit here and one in each PHP file, and
-        it should be deliberate (brief §10, Q2)."""
-        self.assertEqual(A.ACCOUNTING_USERS, {10261})
+    def test_app_py_keeps_no_accounting_set_of_its_own(self):
+        """C0-1: owners live in the PHP lib and grants live in the table, so
+        there is nothing here to drift out of step with them. A set reappearing
+        in app.py would be a second source of truth that nobody updates."""
+        with open("app.py", encoding="utf-8") as f:
+            src = f.read()
+        self.assertNotIn("ACCOUNTING" + "_USERS", src)
+
+    def test_no_route_is_left_without_an_area(self):
+        """@require_accounting is a decorator FACTORY now. A bare one would be
+        a route whose area nobody decided, and it would raise at import -- but
+        only if that route were ever called, so grep for it instead."""
+        with open("app.py", encoding="utf-8") as f:
+            lines = f.read().splitlines()
+        bare = [i + 1 for i, l in enumerate(lines)
+                if l.strip() == "@require_accounting"]
+        self.assertEqual(bare, [], "bare @require_accounting at lines %s" % bare)
+        # And the ten real ones are all still spelled with an area.
+        witharea = [l for l in lines if l.startswith('@require_accounting("')]
+        self.assertEqual(len(witharea), 10, witharea)
+
+    def test_an_unknown_area_is_refused_when_the_decorator_is_built(self):
+        """A typo in an area is a route that can never be reached by anybody.
+        Better to refuse it at import than to serve a permanent 403."""
+        with self.assertRaises(ValueError):
+            A.require_accounting("margin")
 
 
 class ListRoute(Base):

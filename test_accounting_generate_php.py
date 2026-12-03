@@ -34,6 +34,23 @@ SLICE_A = [os.path.join(SS, f) for f in ("list-invoices.php", "get-invoice.php")
 ENDPOINTS = [GEN, LIST]
 ALL_NEW   = [GEN, LIST, LIB]
 
+# Slice C0: ONE gate, in one lib, and every accounting endpoint calls it with
+# its own area. The old parity tests compared a userID set copied into five
+# places; there is no set to compare any more, so what is checked instead is
+# that the copies are really gone and that each file names the right area.
+ACCESS_LIB = os.path.join(SS, "accounting-access-lib.php")
+GATED = {
+    "list-invoices.php":         "invoicing",
+    "get-invoice.php":           "invoicing",
+    "list-ready-to-invoice.php": "invoicing",
+    "generate-invoice.php":      "invoicing",
+    "list-pay-runs.php":         "payroll",
+    "get-pay-run.php":           "payroll",
+}
+# Spelled in two halves so this file does not itself match the grep in
+# test_the_retired_user_set_is_gone_from_every_tracked_file.
+RETIRED = "GOAT_" + "ACCOUNTING_USERS"
+
 
 def read(path):
     with io.open(path, encoding="utf-8") as fh:
@@ -208,29 +225,60 @@ class HouseRules(unittest.TestCase):
                             src.index("include('../../global.php')"),
                             os.path.basename(p))
 
-    def test_the_cohort_and_the_user_are_both_checked(self):
-        """Two steps, as get-performance-cost.php does: an admin logged
-        straight into SmartStaff could otherwise open the URL in a browser."""
-        for p in ENDPOINTS:
-            code = strip_comments(read(p))
-            self.assertIn("goat_user_cohort() !== 'admin'", code, os.path.basename(p))
-            self.assertIn("$GOAT_ACCOUNTING_USERS", code, os.path.basename(p))
-            self.assertIn("'Not enabled for this account'", code, os.path.basename(p))
+    def test_every_gated_endpoint_calls_the_one_gate_with_its_area(self):
+        """Slice C0 replaced two hand-written checks per file with one call.
+        A file that did its own check again would be a second gate nobody
+        would think to widen."""
+        for name, area in GATED.items():
+            code = strip_comments(read(os.path.join(SS, name)))
+            self.assertIn("goat_accounting_gate('%s')" % area, code, name)
+            # the lib has to be included, or the call is a fatal error
+            self.assertIn("accounting-access-lib.php", code, name)
+            # and the file still sends the refusal with its OWN fail function
+            self.assertIn("$gate['code']", code, name)
 
-    def test_the_gate_list_is_the_same_in_all_five_places(self):
-        """ACCOUNTING_USERS in app.py plus four PHP files. Widening one and
-        forgetting another is the whole reason this test exists."""
-        import app as A
-        want = sorted(A.ACCOUNTING_USERS)
-        for p in ENDPOINTS + SLICE_A:
-            m = re.search(r"\$GOAT_ACCOUNTING_USERS\s*=\s*array\(([^)]*)\)", read(p))
-            self.assertIsNotNone(m, os.path.basename(p))
-            got = sorted(int(x) for x in m.group(1).split(",") if x.strip())
-            self.assertEqual(got, want, os.path.basename(p))
+    def test_no_gated_endpoint_checks_the_cohort_by_hand_any_more(self):
+        """The gate answers 'Admin only' itself. A leftover cohort check would
+        shadow it and send a 403 the lib never decided."""
+        for name in GATED:
+            code = strip_comments(read(os.path.join(SS, name)))
+            self.assertNotIn("goat_user_cohort() !== 'admin'", code, name)
+            self.assertNotIn("'Not enabled for this account'", code, name)
 
-    def test_each_file_says_the_sets_must_change_together(self):
-        for p in ENDPOINTS + SLICE_A:
-            self.assertIn("change both together", read(p), os.path.basename(p))
+    def test_the_retired_user_set_is_gone_from_every_tracked_file(self):
+        """THE WHOLE POINT OF C0. One copy left behind is one place that still
+        has to be edited to add a person, which is what this slice removed.
+        Tracked files only: an untracked local probe is not part of the repo
+        (finding S1), and the check Mike runs is `git grep`."""
+        out = subprocess.run(["git", "grep", "-l", RETIRED],
+                             cwd=HERE, capture_output=True, text=True)
+        # git grep exits 1 when it finds nothing, which is the pass.
+        self.assertEqual(out.stdout.strip(), "", out.stdout)
+
+    def test_the_owners_array_is_mike_alone(self):
+        """Joe (10260) is added to the lib, and only the lib, when Mike says
+        so (C0 Q1). Shipping with him already there would be a decision this
+        release did not make."""
+        m = re.search(r"\$GOAT_ACCOUNTING_OWNERS\s*=\s*array\(([^)]*)\)",
+                      read(ACCESS_LIB))
+        self.assertIsNotNone(m)
+        got = sorted(int(x) for x in m.group(1).split(",") if x.strip())
+        self.assertEqual(got, [10261])
+
+    def test_the_lib_never_uses_curdate(self):
+        """expires_on is a MELBOURNE day (C0-2). CURDATE() is the database
+        server's idea of today, which is the one thing this must not use."""
+        code = strip_comments(read(ACCESS_LIB))
+        self.assertNotIn("CURDATE", code.upper())
+        self.assertIn("Australia/Melbourne", read(ACCESS_LIB))
+
+    def test_the_lib_checks_goat_pdo_for_null(self):
+        """goat_pdo() returns NULL when it cannot resolve credentials rather
+        than throwing (finding S6), so without this check a dead database is a
+        PHP fatal instead of the 500 the gate promises."""
+        code = strip_comments(read(ACCESS_LIB))
+        self.assertIn("=== null", code)
+        self.assertIn("throw new RuntimeException", code)
 
     def test_no_php_7_only_syntax(self):
         """The server is PHP 5.6; the local php is 8.x and would accept all of

@@ -7,6 +7,7 @@
 	include('../../global.php');
 	include('cohort.php');
 	include_once(dirname(__FILE__) . '/goat-db.php');
+	include_once(dirname(__FILE__) . '/accounting-access-lib.php');
 
 	/*
 	/* JSON response */
@@ -37,9 +38,17 @@
 	/* break_day and break_night are not among them -- chargeout is what the
 	/* CUSTOMER is billed and has no business in a payroll response.
 	/*
-	/* WHO: admin cohort AND one of $GOAT_ACCOUNTING_USERS -- today 10261,
-	/* Mike's admin login. The same set is ACCOUNTING_USERS in THE GOAT's
-	/* app.py and in list-pay-runs.php; ALL THREE MUST CHANGE TOGETHER.
+	/* WHO: admin cohort AND the `payroll` area, decided by
+	/* goat_accounting_gate('payroll') in accounting-access-lib.php -- the ONE
+	/* gate (C0). Owners ($GOAT_ACCOUNTING_OWNERS in that lib, today 10261) have
+	/* every area; anybody else needs a live grant in goat_accounting_access,
+	/* which an owner makes from Accounting > Access. THERE IS NO LIST IN THIS
+	/* FILE ANY MORE, and none in app.py either: THE GOAT asks
+	/* get-accounting-access.php and caches the answer for 60 seconds, so a
+	/* removal takes effect within a minute and this gate is immediate. Checked
+	/* here as well as in Flask because an admin logged straight into SmartStaff
+	/* could otherwise open this URL in a browser (the get-performance-cost.php
+	/* two-step gate).
 	/*
 	/* `calculated` COMES BACK AS THE RAW STORED STRING, never decoded here
 	/* (§3). It is the one column whose decoding RULE DIFFERS between the two
@@ -74,8 +83,6 @@
 	/* never mysqli_ on the class connection.
 	/* PHP 5.6 -- array(), no null-coalescing, no short array syntax, tabs. */
 
-	$GOAT_ACCOUNTING_USERS = array(10261);   /* = ACCOUNTING_USERS in app.py; change both together */
-
 	/* ---- helpers ---- */
 
 	function send_status($code, $msg)
@@ -93,18 +100,21 @@
 		die($out);
 	}
 
-	/* ---- admin cohort, then the accounting users only ---- */
+	/* ---- the one accounting gate: admin cohort, then this area ---- */
 
-	if (goat_user_cohort() !== 'admin')
+	/*
+	/* Three answers, and they are not the same thing: 403 'Admin only',
+	/* 403 'Not enabled for this account', and 500 "Couldn't check
+	/* Accounting access" when the lookup itself failed. A FAILURE NEVER
+	/* GRANTS and never reads as 'not enabled' either, which would send
+	/* somebody looking for a grant that is already there. The lib returns
+	/* the answer and THIS file sends it, with its own fail function.
+	*/
+	$gate = goat_accounting_gate('payroll');
+
+	if ($gate !== null)
 	{
-		payrun_fail(403, 'Forbidden', array('error' => 'Admin only'));
-	}
-
-	$sessionUser = (int) $_SESSION[SITE_KEY]['userID'];
-
-	if (!in_array($sessionUser, $GOAT_ACCOUNTING_USERS, true))
-	{
-		payrun_fail(403, 'Forbidden', array('error' => 'Not enabled for this account'));
+		payrun_fail($gate['code'], $gate['status'], array('error' => $gate['error']));
 	}
 
 	/* ---- parameters ---- */
