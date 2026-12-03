@@ -1,6 +1,6 @@
 {
-  "version": "5.134.0",
+  "version": "5.135.0",
   "release_date": "2026-12-03",
-  "dmg_url": "https://github.com/Mike-GigPower/crewfinder/releases/download/v5.134.0/TheGOAT.dmg",
-  "release_notes": "Accounting has a new Payroll tab for Accounting users: SmartStaff's pay runs, each person's workslip lines and gross, the Employment Hero wages file named by the run's date, and Print all. Nothing on it changes anything; closing the pay week is still done in SmartStaff."
+  "dmg_url": "https://github.com/Mike-GigPower/crewfinder/releases/download/v5.135.0/TheGOAT.dmg",
+  "release_notes": "Accounting has a new Access tab for the account owner: give another admin access to Invoicing or Payroll, with an optional end date, and remove it again. Changes take effect within a minute."
 }
