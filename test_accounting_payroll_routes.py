@@ -1,0 +1,456 @@
+#!/usr/bin/env python3
+"""Who may reach /api/accounting/payruns/* — and what the two documents do.
+
+BRIEF-accounting-slice-c1.md §6, in the style of test_accounting_access.py.
+
+TWO LAYERS, AND THEY ARE NOT THE SAME THING: the ROUTE guard is the access
+control, and the tab button in index.html only decides what is drawn. "Hiding a
+tab is not access control" (the note on ACCOUNTING_USERS in app.py), so the
+route tests are the ones that matter.
+
+SmartStaff is faked at the HTTP boundary and every call to it is RECORDED, so
+the refusal tests can assert the stronger thing: not merely that the answer was
+403, but that SmartStaff was never asked in the first place.
+
+THE TWO DOCUMENT ROUTES GET THE MOST ATTENTION HERE, because they are the two
+that hand Mike a FILE. SmartStaff answers a lapsed session with an HTML login
+page and an HTTP 200, so without a first-bytes check the wages route would save
+that page as a .txt for someone to feed to Employment Hero. Both checks, and
+the rule that the audit row is written only AFTER good bytes exist, are tested
+rather than trusted.
+
+Run:  python3 test_accounting_payroll_routes.py
+"""
+import json
+import unittest
+from unittest import mock
+
+import app as A
+
+# The 27 Oct 2026 run from brief §7 step 10.
+WE = 1793072538
+
+ROUTES = (
+    ("api_accounting_payruns",      "/api/accounting/payruns"),
+    ("api_accounting_payrun_next",  "/api/accounting/payruns/next"),
+    ("api_accounting_payrun",       "/api/accounting/payruns/%d" % WE),
+    ("api_accounting_payrun_wages", "/api/accounting/payruns/%d/wages" % WE),
+    ("api_accounting_payrun_pdf",   "/api/accounting/payruns/%d/pdf" % WE),
+)
+
+# An account that may see Accounting, and one that may not. Both are admins:
+# the second one is the whole point of the user check existing on top of the
+# cohort check.
+MIKE = sorted(A.ACCOUNTING_USERS)[0]
+OTHER = 2973                      # the shared admin login on test
+
+LIST_BODY = {
+    "page": 0, "per_page": 26, "total": 3, "start": None, "end": None,
+    "runs": [
+        {"week_ending": WE, "rows": 820, "crew": 234},
+        {"week_ending": 1791043140, "rows": 4, "crew": 2},
+    ],
+}
+
+# Two made-up people, one pay category. Floats arrive as strings and
+# `calculated` as raw stored text, exactly as get-pay-run.php sends them.
+RUN_ROWS = [
+    {"id": 11, "userID": 900, "callID": 500, "bookingID": 300, "paygradeID": 7,
+     "week_ending": WE,
+     "calculated": '[{"timeTotal": 8, "rate": 40.00, "description": "Ordinary",'
+                   ' "myobCode": "ORD"}]',
+     "day_hours": "0", "night_hours": "0", "day_rate": "0", "night_rate": "0",
+     "start_date": 1792800000, "call_name": "Bump In", "booking_name": "Civic Hall",
+     "ein": "7001", "firstname": "Dana", "lastname": "Abel",
+     "day_desc": "Ordinary", "night_desc": "Night",
+     "day_myob": "ORD", "night_myob": "NGT", "specialrate": "0"},
+    {"id": 12, "userID": 901, "callID": 501, "bookingID": 300, "paygradeID": 7,
+     "week_ending": WE, "calculated": None,
+     "day_hours": "6", "night_hours": "0", "day_rate": "44.00", "night_rate": "0",
+     "start_date": 1792800000, "call_name": "Bump Out", "booking_name": "Civic Hall",
+     "ein": "7002", "firstname": "Kim", "lastname": "Brandt",
+     "day_desc": "Ordinary", "night_desc": "Night",
+     "day_myob": "ORD", "night_myob": "NGT", "specialrate": "0"},
+]
+
+RUN_BODY = {"mode": "run", "week_ending": WE, "rows": RUN_ROWS,
+            "calls_without_pay_rows": None}
+
+NEXT_BODY = {"mode": "next", "week_ending": None, "rows": RUN_ROWS,
+             "calls_without_pay_rows": [7001, 7002, 7003]}
+
+WAGES_BODY = (b"Pay category external ID,Date,Units,Employee External ID\r\n"
+              b"ORD,27/10/26,8,7001\r\n"
+              b"ORD,27/10/26,6,7002")
+
+# What SmartStaff actually answers a lapsed session with: a login page, and an
+# HTTP 200 on top of it.
+LOGIN_PAGE = b"<!DOCTYPE html><html><head><title>SmartStaff</title></head><body>"
+
+PDF_BODY = b"%PDF-1.4\n% a very short pretend document\n"
+
+
+class FakeResp:
+    def __init__(self, code, content=b"", text=None):
+        self.status_code = code
+        self.content = content
+        self.text = text if text is not None else content.decode("utf-8", "replace")
+
+
+class FakeSS:
+    """Answers per endpoint, and records every request.
+
+    The two JSON endpoints live under /ajax/crew/ and the two documents live at
+    the SmartStaff docroot, so the recorded url is kept whole — a route that
+    quietly started asking /ajax/crew/workslips.php would still "work" against
+    a fake that only matched on the filename.
+    """
+    def __init__(self, t):
+        self.t = t
+
+    def get(self, url, params=None, timeout=None):
+        self.t.calls.append((url, dict(params or {}), timeout))
+        for frag, answer in self.t.answers.items():
+            if frag in url:
+                return answer
+        return FakeResp(200, b"{}")
+
+
+def _cohorts_for(view_name):
+    """The cohorts require_cohort() was actually given for a route.
+
+    Read out of the live wrapper's closure, not grepped, so this tests the
+    object that runs. require_accounting applies require_cohort("admin")
+    itself, so a route that forgot the decorator has no tuple to find and this
+    raises rather than passing quietly.
+    """
+    view = A.app.view_functions[view_name]
+    for cell in (view.__closure__ or ()):
+        val = cell.cell_contents
+        if isinstance(val, tuple) and val and all(isinstance(x, str) for x in val):
+            return set(val)
+    raise AssertionError("no cohort tuple in the closure of %s" % view_name)
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.calls = []
+        self.audits = []
+        self.answers = {
+            "list-pay-runs.php": FakeResp(200, json.dumps(LIST_BODY).encode()),
+            "get-pay-run.php":   FakeResp(200, json.dumps(RUN_BODY).encode()),
+            "workslips.php":     FakeResp(200, WAGES_BODY),
+        }
+        self.ss = FakeSS(self)
+
+    def call(self, path, cohort="admin", user_id=MIKE, logged_in=True):
+        ss = self.ss if logged_in else None
+        with A.app.test_client() as c:
+            with c.session_transaction() as s:
+                s["sid"] = "t"
+            with mock.patch.multiple(A, get_ss_session=lambda: ss):
+                with mock.patch.object(
+                        A, "_write_audit",
+                        side_effect=lambda *a, **k: self.audits.append(a)):
+                    with mock.patch.dict(A._ss_identity,
+                                         {"t": {"cohort": cohort, "usergroupID": 1,
+                                                "user_id": user_id}}):
+                        r = c.get(path)
+        body = None
+        try:
+            body = r.get_json()
+        except Exception:
+            body = None
+        return r, body
+
+
+class RouteGates(Base):
+
+    def test_every_route_is_admin_only(self):
+        """Not READ_ALL_COHORTS, and not admin+operations. It is payroll."""
+        for view, _ in ROUTES:
+            self.assertEqual(_cohorts_for(view), {"admin"}, view)
+
+    def test_a_non_admin_cohort_is_refused_and_smartstaff_is_never_asked(self):
+        for cohort in ("operations", "leadership", "crew"):
+            for _, path in ROUTES:
+                self.calls = []
+                r, _ = self.call(path, cohort=cohort)
+                self.assertEqual(r.status_code, 403, (cohort, path))
+                self.assertEqual(self.calls, [], (cohort, path))
+
+    def test_an_admin_who_is_not_an_accounting_user_is_refused(self):
+        """THE CHECK THAT MATTERS. 2973 is an admin on test and must still be
+        refused: hiding the tab is not access control."""
+        for _, path in ROUTES:
+            self.calls = []
+            r, body = self.call(path, cohort="admin", user_id=OTHER)
+            self.assertEqual(r.status_code, 403, path)
+            self.assertEqual(body.get("error"), "Not enabled for this account", path)
+            self.assertEqual(self.calls, [], path)
+
+    def test_an_identity_with_no_user_id_is_refused(self):
+        for _, path in ROUTES:
+            self.calls = []
+            r, _ = self.call(path, cohort="admin", user_id="0")
+            self.assertEqual(r.status_code, 403, path)
+            self.assertEqual(self.calls, [], path)
+
+    def test_no_session_is_401_not_403(self):
+        """"Log in again" and "you may not have this" are different answers."""
+        for _, path in ROUTES:
+            self.calls = []
+            r, _ = self.call(path, logged_in=False)
+            self.assertEqual(r.status_code, 401, path)
+            self.assertEqual(self.calls, [], path)
+
+    def test_a_refused_request_writes_no_audit_row(self):
+        """An audit row for a disclosure that did not happen is worse than
+        none at all."""
+        for _, path in ROUTES:
+            self.audits = []
+            self.call(path, cohort="admin", user_id=OTHER)
+            self.assertEqual(self.audits, [], path)
+
+    def test_the_accounting_user_set_has_not_quietly_widened(self):
+        """Widening Accounting is one edit here and one in each of the two new
+        PHP files, and it should be deliberate (brief §8)."""
+        self.assertEqual(A.ACCOUNTING_USERS, {10261})
+
+    def test_every_response_is_no_store(self):
+        for _, path in ROUTES:
+            r, _ = self.call(path)
+            self.assertEqual(r.headers.get("Cache-Control"), "no-store", path)
+
+
+class Routing(Base):
+
+    def test_next_routes_to_the_next_handler_not_the_int_one(self):
+        """The int converter will not match "next", so the two cannot collide
+        — but relying on that means a future change of converter silently
+        reroutes this. Asserted on the real url_map."""
+        adapter = A.app.url_map.bind("localhost")
+        endpoint, args = adapter.match("/api/accounting/payruns/next")
+        self.assertEqual(endpoint, "api_accounting_payrun_next")
+        self.assertEqual(args, {})
+
+    def test_a_number_still_routes_to_the_int_handler(self):
+        adapter = A.app.url_map.bind("localhost")
+        endpoint, args = adapter.match("/api/accounting/payruns/%d" % WE)
+        self.assertEqual(endpoint, "api_accounting_payrun")
+        self.assertEqual(args, {"week_ending": WE})
+
+    def test_next_asks_get_pay_run_with_next_1_and_no_week_ending(self):
+        self.answers["get-pay-run.php"] = FakeResp(200, json.dumps(NEXT_BODY).encode())
+        r, _ = self.call("/api/accounting/payruns/next")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(len(self.calls), 1)
+        url, params, _timeout = self.calls[0]
+        self.assertIn("/ajax/crew/get-pay-run.php", url)
+        self.assertEqual(params, {"next": "1"})
+
+    def test_a_week_ending_of_zero_is_refused_before_any_smartstaff_call(self):
+        """workslips.php would answer ?id=0 with a cheerful EMPTY wages file
+        rather than an error, so it is stopped here."""
+        for suffix in ("", "/wages", "/pdf"):
+            self.calls = []
+            r, body = self.call("/api/accounting/payruns/0" + suffix)
+            self.assertEqual(r.status_code, 400, suffix)
+            self.assertEqual(body.get("error"), "That is not a pay run number")
+            self.assertEqual(self.calls, [], suffix)
+
+
+class ListRoute(Base):
+
+    def test_a_label_is_added_to_every_run(self):
+        r, body = self.call("/api/accounting/payruns")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(body["total"], 3)
+        self.assertEqual(body["per_page"], 26)
+        self.assertEqual(body["runs"][0]["label"], "Tue 27 Oct 2026, 14:42")
+        self.assertEqual(body["runs"][1]["label"], "Sun 4 Oct 2026, 01:59")
+
+    def test_the_dates_are_forwarded_and_an_empty_one_is_not(self):
+        self.call("/api/accounting/payruns?p=2&start=2026-10-01&end=")
+        _url, params, _t = self.calls[0]
+        self.assertEqual(params, {"p": "2", "start": "2026-10-01"})
+
+    def test_a_body_of_the_wrong_shape_is_a_502_not_an_empty_list(self):
+        """A failure is never an empty list: "no pay runs" and "the query
+        failed" look identical in a blank table and mean opposite things."""
+        self.answers["list-pay-runs.php"] = FakeResp(200, b'{"runs": "oops"}')
+        r, body = self.call("/api/accounting/payruns")
+        self.assertEqual(r.status_code, 502)
+        self.assertIn("unexpected shape", body["error"])
+
+    def test_a_lapsed_session_says_to_sign_out_and_back_in(self):
+        self.answers["list-pay-runs.php"] = FakeResp(200, LOGIN_PAGE)
+        r, body = self.call("/api/accounting/payruns")
+        self.assertEqual(r.status_code, 502)
+        self.assertIn("Sign out and back in", body["error"])
+
+    def test_a_web_server_404_says_it_may_not_be_deployed(self):
+        self.answers["list-pay-runs.php"] = FakeResp(404, b"<html>Not Found</html>")
+        r, body = self.call("/api/accounting/payruns")
+        self.assertEqual(r.status_code, 404)
+        self.assertIn("may not be deployed", body["error"])
+
+
+class RunRoute(Base):
+
+    def test_the_summary_and_the_label_come_back(self):
+        r, body = self.call("/api/accounting/payruns/%d" % WE)
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(body["mode"], "run")
+        self.assertEqual(body["week_ending"], WE)
+        self.assertEqual(body["label"], "Tue 27 Oct 2026, 14:42")
+        self.assertEqual([p["name"] for p in body["people"]],
+                         ["Abel, Dana", "Brandt, Kim"])
+        # 8 × 40 = 320, 6 × 44 = 264.
+        self.assertEqual(body["totals"]["gross"], 584.00)
+        self.assertEqual(body["totals"]["hours"], 14.0)
+        self.assertEqual(body["totals"]["crew"], 2)
+        self.assertEqual(body["calls_without_pay_rows"], None)
+
+    def test_the_week_ending_is_forwarded_untouched(self):
+        self.call("/api/accounting/payruns/%d" % WE)
+        _url, params, _t = self.calls[0]
+        self.assertEqual(params, {"week_ending": WE})
+
+    def test_a_php_404_passes_straight_through_with_its_own_message(self):
+        self.answers["get-pay-run.php"] = FakeResp(
+            404, b'{"error": "No pay run with that number"}')
+        r, body = self.call("/api/accounting/payruns/%d" % WE)
+        self.assertEqual(r.status_code, 404)
+        self.assertEqual(body["error"], "No pay run with that number")
+
+    def test_the_next_route_returns_the_calls_with_no_pay_rows(self):
+        self.answers["get-pay-run.php"] = FakeResp(200, json.dumps(NEXT_BODY).encode())
+        r, body = self.call("/api/accounting/payruns/next")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(body["mode"], "next")
+        self.assertIsNone(body["week_ending"])
+        self.assertEqual(body["calls_without_pay_rows"], [7001, 7002, 7003])
+        # N4: both rows already carry a week_ending, so Generate would move them.
+        kinds = [f["kind"] for f in body["flags"]]
+        self.assertIn("already_in_a_run", kinds)
+
+
+class WagesRoute(Base):
+
+    PATH = "/api/accounting/payruns/%d/wages" % WE
+
+    def test_a_good_file_comes_back_as_an_attachment_named_for_the_run(self):
+        r, _ = self.call(self.PATH)
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.headers["Content-Disposition"],
+                         'attachment; filename="20261027 Wages.txt"')
+        self.assertTrue(r.headers["Content-Type"].startswith("text/plain"))
+
+    def test_the_bytes_are_not_touched(self):
+        """This file is what Employment Hero is fed. The one promise worth
+        making about it is that THE GOAT changed nothing — CRLFs and the
+        missing trailing newline included."""
+        r, _ = self.call(self.PATH)
+        self.assertEqual(r.data, WAGES_BODY)
+        self.assertFalse(r.data.endswith(b"\r\n"))
+
+    def test_it_asks_workslips_php_at_the_docroot_not_ajax_crew(self):
+        self.call(self.PATH)
+        self.assertEqual(len(self.calls), 1)
+        url, params, timeout = self.calls[0]
+        self.assertNotIn("/ajax/crew/", url)
+        self.assertTrue(url.endswith("/workslips.php"))
+        self.assertEqual(params, {"action": "getworkslips", "id": WE})
+        self.assertEqual(timeout, A.ACCOUNTING_WAGES_TIMEOUT)
+
+    def test_a_login_page_is_a_502_and_not_a_downloaded_html_file(self):
+        """SmartStaff answers a lapsed session with a login page AND AN HTTP
+        200, so the status alone proves nothing."""
+        self.answers["workslips.php"] = FakeResp(200, LOGIN_PAGE)
+        r, body = self.call(self.PATH)
+        self.assertEqual(r.status_code, 502)
+        self.assertEqual(body["error"], "SmartStaff did not return a wages file")
+
+    def test_an_empty_body_is_a_502(self):
+        self.answers["workslips.php"] = FakeResp(200, b"")
+        r, _ = self.call(self.PATH)
+        self.assertEqual(r.status_code, 502)
+
+    def test_the_audit_row_is_written_once_and_only_on_good_bytes(self):
+        r, _ = self.call(self.PATH)
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(len(self.audits), 1)
+        action, subject_type, subject_id, detail = self.audits[0]
+        self.assertEqual(action, "payrun.wages.download")
+        self.assertEqual(subject_type, "payrun")
+        self.assertEqual(subject_id, str(WE))
+        self.assertEqual(detail, {"week_ending": WE})
+
+    def test_no_audit_row_when_the_body_was_a_login_page(self):
+        self.answers["workslips.php"] = FakeResp(200, LOGIN_PAGE)
+        self.call(self.PATH)
+        self.assertEqual(self.audits, [])
+
+
+class PdfRoute(Base):
+
+    PATH = "/api/accounting/payruns/%d/pdf" % WE
+
+    def setUp(self):
+        super().setUp()
+        self.answers["workslips.php"] = FakeResp(200, PDF_BODY)
+
+    def test_good_bytes_come_back_inline(self):
+        r, _ = self.call(self.PATH)
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.headers["Content-Type"], "application/pdf")
+        self.assertEqual(r.headers["Content-Disposition"],
+                         'inline; filename="workslips_20261027.pdf"')
+        self.assertEqual(r.data, PDF_BODY)
+
+    def test_it_asks_for_the_pdf_action_with_the_pdf_timeout(self):
+        self.call(self.PATH)
+        url, params, timeout = self.calls[0]
+        self.assertTrue(url.endswith("/workslips.php"))
+        self.assertEqual(params, {"action": "pdf", "id": WE})
+        self.assertEqual(timeout, A.ACCOUNTING_PDF_TIMEOUT)
+
+    def test_anything_that_is_not_a_pdf_is_a_502(self):
+        for body in (LOGIN_PAGE, b"", b"PDF-1.4", WAGES_BODY):
+            self.answers["workslips.php"] = FakeResp(200, body)
+            self.audits = []
+            r, out = self.call(self.PATH)
+            self.assertEqual(r.status_code, 502, body[:12])
+            self.assertEqual(out["error"], "SmartStaff did not return a PDF")
+            # And the audit row is only written once bytes exist.
+            self.assertEqual(self.audits, [], body[:12])
+
+    def test_the_audit_row_is_written_once_after_the_bytes(self):
+        r, _ = self.call(self.PATH)
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(len(self.audits), 1)
+        self.assertEqual(self.audits[0][0], "payrun.pdf.view")
+        self.assertEqual(self.audits[0][3], {"week_ending": WE})
+
+    def test_a_403_from_smartstaff_stays_a_403(self):
+        self.answers["workslips.php"] = FakeResp(403, b"")
+        r, _ = self.call(self.PATH)
+        self.assertEqual(r.status_code, 403)
+
+
+class NothingWrites(unittest.TestCase):
+
+    def test_every_payroll_route_is_get_only(self):
+        """Slice C1 is read-only: closing the pay week is C2. A POST appearing
+        on one of these would be the first write in payroll, and it should not
+        arrive by accident."""
+        for rule in A.app.url_map.iter_rules():
+            if not str(rule).startswith("/api/accounting/payruns"):
+                continue
+            methods = rule.methods - {"HEAD", "OPTIONS"}
+            self.assertEqual(methods, {"GET"}, str(rule))
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

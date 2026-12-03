@@ -1142,10 +1142,47 @@ body.cohort-readonly #unavail-add-section{display:none}
    centred column and puts its lower half out of reach. The placeholders were
    short enough never to show it; an invoice list is not. */
 #tab-invoicing,#tab-payroll,#tab-accounting-dashboard{overflow-y:auto;flex-direction:column}
-#tab-payroll .admin-hub,#tab-accounting-dashboard .admin-hub{max-width:880px;margin:0 auto;padding:26px 22px 40px}
+#tab-accounting-dashboard .admin-hub{max-width:880px;margin:0 auto;padding:26px 22px 40px}
 /* Invoicing is WIDER than the other hubs: nine columns of invoice need about
-   1,200px, and 880 would wrap the money. The other two stay as they were. */
-#tab-invoicing .admin-hub{max-width:1200px;margin:0 auto;padding:26px 22px 40px}
+   1,200px, and 880 would wrap the money. Payroll joins it (slice C1): the
+   lines that open under a person are the workslip PDF's six columns, and 880
+   wraps the gross. The dashboard stays as it was. */
+#tab-invoicing .admin-hub,#tab-payroll .admin-hub{max-width:1200px;margin:0 auto;padding:26px 22px 40px}
+/* ── Accounting › Payroll (slice C1, read only) ── */
+.pay-bar{display:flex;align-items:center;gap:8px;margin:18px 0 6px;flex-wrap:wrap}
+.pay-bar-lbl{font-family:'Bebas Neue',sans-serif;font-size:12px;letter-spacing:.12em;
+  color:var(--muted);text-transform:uppercase}
+.pay-date{flex:0 0 150px}
+.pay-search{flex:0 0 260px}
+.pay-strip{display:flex;align-items:baseline;gap:22px;flex-wrap:wrap;margin:2px 0 10px;
+  padding:10px 13px;background:var(--surface2);border:1px solid var(--border);border-radius:5px}
+.pay-strip-cell{display:flex;flex-direction:column;gap:2px}
+.pay-strip-lbl{font-family:'Bebas Neue',sans-serif;font-size:11px;letter-spacing:.14em;
+  color:var(--muted);text-transform:uppercase}
+.pay-strip-val{font-family:'Share Tech Mono',monospace;font-size:15px;color:var(--text)}
+.pay-strip-acts{margin-left:auto;display:flex;gap:8px;align-items:center}
+.pay-flags{margin:10px 0 4px;display:flex;flex-direction:column;gap:5px}
+.pay-flag{padding:7px 11px;border:1px solid var(--border-gold);border-radius:4px;
+  background:rgba(212,175,55,0.10);color:var(--accent);
+  font-family:'Rajdhani',sans-serif;font-size:12.5px}
+/* F1 is money a crew member may not have been paid — louder than the rest. */
+.pay-flag.pay-flag-hard{border-color:var(--conflict);background:rgba(227,30,36,0.08);
+  color:var(--conflict)}
+.pay-people tbody tr.pay-prow{cursor:pointer}
+.pay-lines-row>td{padding:0 0 0 0;border-bottom:1px solid var(--border)}
+.pay-lines{width:100%;border-collapse:collapse;font-size:12px;background:#0a0a0a}
+.pay-lines th{text-align:left;font-family:'Bebas Neue',sans-serif;font-size:10px;letter-spacing:.1em;
+  color:var(--muted);text-transform:uppercase;padding:5px 9px;border-bottom:1px solid var(--border)}
+.pay-lines td{padding:4px 9px;border-bottom:1px solid rgba(255,255,255,0.05);vertical-align:top}
+.pay-tot td{font-family:'Share Tech Mono',monospace;border-top:1px solid var(--border-gold);
+  border-bottom:none;color:var(--accent)}
+.pay-caret{color:var(--muted);font-family:'Share Tech Mono',monospace;font-size:10px;padding-right:5px}
+.pay-cats{margin-top:20px}
+.pay-cats>summary{font-family:'Bebas Neue',sans-serif;font-size:14px;letter-spacing:.14em;
+  color:var(--muted);text-transform:uppercase;cursor:pointer;padding-bottom:5px;
+  border-bottom:1px solid var(--border)}
+.pay-head{font-family:'Rajdhani',sans-serif;font-size:14px;color:var(--text);margin:14px 0 4px}
+.pay-head b{color:var(--accent);font-family:'Share Tech Mono',monospace}
 /* ── Accounting › Invoicing (slice A, read only) ── */
 .inv-bar{display:flex;align-items:center;gap:8px;margin:18px 0 12px}
 .inv-search{flex:0 0 320px;background:#0a0a0a;border:1px solid var(--border);color:var(--text);
@@ -3345,11 +3382,38 @@ body.goat-shaking{animation:goatShake .6s cubic-bezier(.36,.07,.19,.97) both}
       </div>
     </div>
   </div>
+  <!-- Accounting › Payroll (slice C1). READ ONLY: this replaces SmartStaff's
+       Print Workslips page for looking at pay runs. Generating one, and
+       closing the pay week, are still done in SmartStaff (slice C2), so there
+       is no button here that writes — not even a disabled one. -->
   <div class="tab-panel" id="tab-payroll">
     <div class="admin-hub">
       <div class="admin-hub-head">
         <div class="admin-hub-title">Payroll</div>
-        <div class="admin-hub-sub">Coming soon.</div>
+        <div class="admin-hub-sub">SmartStaff's pay runs, workslips and Employment Hero wages files.</div>
+      </div>
+
+      <div class="inv-views">
+        <button type="button" class="inv-vtab on" id="pay-tab-runs" data-view="runs">Pay runs</button>
+        <button type="button" class="inv-vtab" id="pay-tab-next" data-view="next">Next pay run</button>
+      </div>
+
+      <div class="inv-view on" id="pay-view-runs">
+        <div class="pay-bar">
+          <span class="pay-bar-lbl">From</span>
+          <input type="date" id="pay-from" class="inv-search pay-date">
+          <span class="pay-bar-lbl">To</span>
+          <input type="date" id="pay-to" class="inv-search pay-date">
+          <button type="button" class="inv-clear" id="pay-dates-clear" title="Clear both dates">Clear</button>
+          <span class="inv-count" id="pay-count"></span>
+        </div>
+        <div class="inv-note" id="pay-runs-note">A pay run is dated when it was generated in SmartStaff, not by a week-ending day.</div>
+        <div id="pay-list"></div>
+        <div id="pay-pager" class="inv-pager"></div>
+      </div>
+
+      <div class="inv-view" id="pay-view-next">
+        <div id="pay-next"></div>
       </div>
     </div>
   </div>
@@ -7898,6 +7962,7 @@ function switchTab(tab){
   // that were on screen (BRIEF §6.1) — a refetch on every entry would throw
   // away a search Mike had just typed.
   if(tab==='invoicing') invViewEnter();
+  if(tab==='payroll') payViewEnter();
   // Unconditional, not `if(!_recruitRows.length)`: book-on-behalf filters
   // _recruitRows and Sessions is now reachable directly (deep link, or the group's
   // remembered child), so a Sessions entry that skipped the fetch would offer an
@@ -46175,6 +46240,726 @@ function rdyRefreshAfterGenerate(){
   loadReady();
   var lv = document.getElementById('inv-view-list');
   if(lv && lv.classList.contains('on')) loadInvoices();
+}
+
+// ─── ACCOUNTING › PAYROLL (slice C1) ─────────────────────────────────────────
+// BRIEF-accounting-slice-c1.md §5. The pay run list, one pay run in the shared
+// dialog shell, and a preview of what SmartStaff's Generate would take next.
+//
+// READ ONLY, AND DELIBERATELY SHORT OF BUTTONS. Closing the pay week is slice
+// C2, so there is nothing here that writes — not even a disabled Generate. The
+// wages file and the all-crew PDF are SmartStaff's OWN documents, streamed by
+// /api/accounting/payruns/<we>/wages and /pdf; THE GOAT re-renders neither.
+//
+// EVERY FIGURE COMES FROM THE SERVER. accounting_payroll.py adds the hours and
+// the gross in Decimal, rounding each workslip line the way the PDF does, and
+// this page draws what it is given and adds nothing up. Two rounded figures
+// added in a browser is exactly how a total ends up a cent from the PDF — and
+// the PDF is the document a crew member is holding.
+//
+// HANDLERS ARE DELEGATED, NEVER INLINE (slice A's rule): these rows carry crew
+// names, an inline onclick breaks on the first O'Lack, and node --check cannot
+// see inside an onclick attribute at all.
+
+var _payState = { page:0, per:26, total:0, loaded:false, from:'', to:'',
+                  nextLoaded:false, nextData:null,
+                  dlg:null, search:{dlg:'', next:''}, open:{} };
+
+// Names arrive HTML-ENCODED from SmartStaff: decode, then re-escape for this
+// page (the house order).
+function paySafe(s){ return escapeHtml(decodeEntities(s == null ? '' : String(s))); }
+
+function payMoney(n){
+  if(n === null || n === undefined || n === '') return '—';
+  return '$' + Number(n).toLocaleString('en-AU', {minimumFractionDigits:2, maximumFractionDigits:2});
+}
+
+function payHours(n){
+  if(n === null || n === undefined || n === '') return '—';
+  return Number(n).toLocaleString('en-AU', {minimumFractionDigits:2, maximumFractionDigits:2});
+}
+
+function payInt(n){ return Number(n || 0).toLocaleString('en-AU'); }
+
+// A workslip line's date is the CALL's start date, as the PDF prints it.
+function payLineDate(ts){
+  var n = Number(ts || 0);
+  if(!(n > 0)) return '—';
+  return new Date(n * 1000).toLocaleDateString('en-AU',
+    {timeZone:'Australia/Melbourne', day:'2-digit', month:'2-digit', year:'2-digit'});
+}
+
+// THE ONE SOURCE OF THE RUN'S FIGURES. The summary strip and the people
+// table's totals row both draw from here, so they cannot disagree — which is
+// what §6's JS test asserts, because two places formatting the same number is
+// how they drift.
+function payTotals(d){
+  var t = (d && d.totals) || {};
+  return {
+    crew:  payInt(t.crew),
+    rows:  payInt(t.rows),
+    calls: payInt(t.calls),
+    hours: payHours(t.hours),
+    gross: payMoney(t.gross)
+  };
+}
+
+// ── The pay run list ────────────────────────────────────────────────────────
+
+async function payRunsLoad(){
+  var el = document.getElementById('pay-list');
+  if(!el) return;
+  payBind();
+  _payState.loaded = true;              // before the await: a second tab entry
+                                        // must not refetch
+  el.innerHTML = '<div class="inv-loading">Loading pay runs…</div>';
+  var pager = document.getElementById('pay-pager');
+  if(pager) pager.innerHTML = '';
+  var q = '/api/accounting/payruns?p=' + encodeURIComponent(_payState.page);
+  if(_payState.from) q += '&start=' + encodeURIComponent(_payState.from);
+  if(_payState.to)   q += '&end='   + encodeURIComponent(_payState.to);
+  try{
+    var r = await fetch(q, {cache:'no-store'});
+    var d = {};
+    try{ d = await r.json(); }catch(e){ d = {}; }
+    // An error is shown as an error, NEVER an empty table: "no pay runs" and
+    // "the query failed" look identical in a blank table and mean opposite
+    // things (slice A §5.2).
+    if(!r.ok || d.error){ payRunsError(d.error || ('the server answered HTTP ' + r.status)); return; }
+    _payState.total = Number(d.total || 0);
+    _payState.per   = Number(d.per_page || 26) || 26;
+    payRunsRender(d);
+    // THE NEXT-RUN PREVIEW IS FETCHED HERE, not on tab entry: it is a second
+    // full scan of `accounting` (P1 — nothing in that table is indexed but
+    // its primary key), and firing both at once would double the wait for the
+    // list nobody can read yet. §5.1's "lazily, after the list" literally.
+    if(!_payState.nextLoaded) payNextLoad();
+  }catch(e){
+    payRunsError(e && e.message ? e.message : 'the request failed');
+  }
+}
+
+function payRunsRender(d){
+  var el = document.getElementById('pay-list');
+  if(!el) return;
+  var runs = (d && d.runs) || [];
+  var countEl = document.getElementById('pay-count');
+  if(countEl){
+    if(!_payState.total){
+      countEl.textContent = '';
+    }else{
+      var first = _payState.page * _payState.per + 1;
+      var last  = Math.min(_payState.total, first + runs.length - 1);
+      countEl.textContent = 'Showing ' + payInt(first) + '–' + payInt(last)
+                          + ' of ' + payInt(_payState.total);
+    }
+  }
+  if(!runs.length){
+    el.innerHTML = '<div class="inv-empty">'
+      + ((_payState.from || _payState.to)
+          ? 'No pay run was generated between those dates.'
+          : 'No pay runs yet.')
+      + '</div>';
+    payPagerRender();
+    return;
+  }
+  var h = '<table class="inv-table"><thead><tr>'
+        + '<th>Pay run</th>'
+        + '<th style="text-align:right">Crew</th>'
+        + '<th style="text-align:right">Pay rows</th>'
+        + '<th>Actions</th>'
+        + '</tr></thead><tbody>';
+  runs.forEach(function(run){
+    var we = Number(run.week_ending || 0);
+    h += '<tr class="inv-row pay-run-row" data-we="' + we + '">'
+       + '<td class="inv-num">' + paySafe(run.label) + '</td>'
+       + '<td class="inv-n">' + payInt(run.crew) + '</td>'
+       + '<td class="inv-n">' + payInt(run.rows) + '</td>'
+       + '<td>'
+       +   '<button type="button" class="inv-link pay-open" data-we="' + we + '">Open</button>'
+       +   payDocLinks(we)
+       + '</td>'
+       + '</tr>';
+  });
+  h += '</tbody></table>';
+  el.innerHTML = h;
+  payPagerRender();
+}
+
+// Both documents open in a NEW TAB, which is not only tidier: on a failure the
+// route answers JSON, and a same-tab navigation would replace THE GOAT with
+// it. The wages file is an attachment, so its tab closes itself.
+function payDocLinks(we){
+  var n = Number(we);
+  return ' <a class="inv-pdf" style="font-size:13px" target="_blank" rel="noopener"'
+       + ' href="/api/accounting/payruns/' + n + '/wages"'
+       + ' title="SmartStaff\'s own Employment Hero wages file for this run">⬇</a>'
+       + ' <a class="inv-pdf" target="_blank" rel="noopener"'
+       + ' href="/api/accounting/payruns/' + n + '/pdf"'
+       + ' title="SmartStaff\'s own workslip PDF for everyone in this run">📄</a>';
+}
+
+function payRunsError(msg){
+  var el = document.getElementById('pay-list');
+  if(!el) return;
+  el.innerHTML = '<div class="inv-error"><div>Couldn\'t load the pay runs: <b></b></div>'
+               + '<button type="button" class="inv-retry" id="pay-retry">Retry</button></div>';
+  // textContent: the message is the route's own and may quote a query label.
+  var b = el.querySelector('.inv-error b');
+  if(b) b.textContent = String(msg);
+  var r = document.getElementById('pay-retry');
+  if(r) r.addEventListener('click', function(){ payRunsLoad(); });
+  var countEl = document.getElementById('pay-count');
+  if(countEl) countEl.textContent = '';
+  var pager = document.getElementById('pay-pager');
+  if(pager) pager.innerHTML = '';
+}
+
+function payPagerRender(){
+  var el = document.getElementById('pay-pager');
+  if(!el) return;
+  var pages = Math.max(1, Math.ceil(_payState.total / _payState.per));
+  if(pages <= 1){ el.innerHTML = ''; return; }
+  var cur = _payState.page + 1;
+  el.innerHTML = '<button type="button" class="inv-pg" id="pay-prev"' + (cur <= 1 ? ' disabled' : '') + '>‹ Prev</button>'
+               + '<span>Page ' + cur + ' of ' + pages + '</span>'
+               + '<button type="button" class="inv-pg" id="pay-next-pg"' + (cur >= pages ? ' disabled' : '') + '>Next ›</button>';
+  var p = document.getElementById('pay-prev');
+  if(p) p.addEventListener('click', function(){ payPage(-1); });
+  var n = document.getElementById('pay-next-pg');
+  if(n) n.addEventListener('click', function(){ payPage(1); });
+}
+
+function payPage(delta){
+  var pages = Math.max(1, Math.ceil(_payState.total / _payState.per));
+  var next = _payState.page + Number(delta);
+  if(next < 0 || next >= pages) return;
+  _payState.page = next;
+  payRunsLoad();
+}
+
+function payDatesApply(){
+  var f = document.getElementById('pay-from');
+  var t = document.getElementById('pay-to');
+  _payState.from = f ? String(f.value || '').trim() : '';
+  _payState.to   = t ? String(t.value || '').trim() : '';
+  _payState.page = 0;                   // a new filter starts at page 1
+  payRunsLoad();
+}
+
+function payDatesClear(){
+  var f = document.getElementById('pay-from');
+  var t = document.getElementById('pay-to');
+  if(f) f.value = '';
+  if(t) t.value = '';
+  _payState.from = '';
+  _payState.to   = '';
+  _payState.page = 0;
+  payRunsLoad();
+}
+
+function payBind(){
+  if(window._payBound) return;
+  var el = document.getElementById('pay-list');
+  if(!el) return;
+  el.addEventListener('click', payListClick);
+  ['pay-from', 'pay-to'].forEach(function(id){
+    var i = document.getElementById(id);
+    if(i) i.addEventListener('change', payDatesApply);
+  });
+  var c = document.getElementById('pay-dates-clear');
+  if(c) c.addEventListener('click', payDatesClear);
+  window._payBound = true;
+}
+
+function payListClick(ev){
+  var t = ev.target;
+  if(!t || !t.closest) return;
+  if(t.closest('a')) return;                       // a document link; let it open
+  var row = t.closest('tr.pay-run-row');
+  if(row) payOpenRun(Number(row.getAttribute('data-we')));
+}
+
+// ── The shared blocks: flags, the people table, the categories ──────────────
+
+function payFlagsHtml(flags){
+  var list = flags || [];
+  if(!list.length) return '';
+  var h = '<div class="pay-flags">';
+  list.forEach(function(f){
+    // F1 is possibly-unpaid work, so it is drawn in the conflict colour rather
+    // than amber. Everything else is amber.
+    var hard = (f.kind === 'workslip_not_in_wages_file' || f.kind === 'negative_hours');
+    h += '<div class="pay-flag' + (hard ? ' pay-flag-hard' : '') + '">'
+       + escapeHtml(String(f.text == null ? '' : f.text)) + '</div>';
+  });
+  return h + '</div>';
+}
+
+function payStripHtml(d, we){
+  var t = payTotals(d);
+  return '<div class="pay-strip">'
+    + '<div class="pay-strip-cell"><div class="pay-strip-lbl">Crew</div>'
+    +   '<div class="pay-strip-val">' + t.crew + '</div></div>'
+    + '<div class="pay-strip-cell"><div class="pay-strip-lbl">Hours</div>'
+    +   '<div class="pay-strip-val">' + t.hours + '</div></div>'
+    + '<div class="pay-strip-cell"><div class="pay-strip-lbl">SmartStaff gross</div>'
+    +   '<div class="pay-strip-val">' + t.gross + '</div></div>'
+    + (Number(we) > 0
+        ? '<div class="pay-strip-acts">'
+          + '<a class="inv-pdf-btn" target="_blank" rel="noopener"'
+          + ' href="/api/accounting/payruns/' + Number(we) + '/wages">⬇ Wages file</a>'
+          + '<a class="inv-pdf-btn" target="_blank" rel="noopener"'
+          + ' href="/api/accounting/payruns/' + Number(we) + '/pdf">📄 PDF (all)</a>'
+          + '</div>'
+        : '')
+    + '</div>';
+}
+
+// "<booking> - <call>", as the PDF prints it.
+function payCallText(ln){
+  var b = ln.booking == null ? '' : String(ln.booking);
+  var c = ln.call == null ? '' : String(ln.call);
+  if(b && c) return b + ' - ' + c;
+  return b || c;
+}
+
+function payPersonMatches(p, q){
+  if(!q) return true;
+  var name = String(p.name == null ? '' : p.name).toLowerCase();
+  var ein  = String(p.ein  == null ? '' : p.ein ).toLowerCase();
+  return name.indexOf(q) >= 0 || ein.indexOf(q) >= 0;
+}
+
+// mode is 'dlg' or 'next' — it keys the expand state and the search box, and
+// `we` being 0 is what removes the Workslip column (a next run has no
+// week_ending yet, so there is no per-person PDF to link to).
+function payPeopleHtml(d, we, mode){
+  var people = (d && d.people) || [];
+  var q = String((_payState.search && _payState.search[mode]) || '').trim().toLowerCase();
+  var shown = people.filter(function(p){ return payPersonMatches(p, q); });
+  var cols = Number(we) > 0 ? 6 : 5;
+
+  if(!people.length){
+    return '<div class="inv-empty">'
+      + (Number(we) > 0 ? 'This pay run has no rows.'
+                        : 'Nothing is waiting for the next pay run.')
+      + '</div>';
+  }
+  if(!shown.length){
+    return '<div class="inv-empty">Nobody in this pay run matches that search.</div>';
+  }
+
+  var h = '<table class="inv-table pay-people"><thead><tr>'
+        + '<th>Name</th><th>EIN</th>'
+        + '<th style="text-align:right">Calls</th>'
+        + '<th style="text-align:right">Hours</th>'
+        + '<th style="text-align:right">Gross</th>'
+        + (cols === 6 ? '<th>Workslip</th>' : '')
+        + '</tr></thead><tbody>';
+
+  shown.forEach(function(p){
+    var uid = Number(p.user_id || 0);
+    var key = mode + ':' + uid;
+    var open = !!_payState.open[key];
+    var name = paySafe(p.name);
+    h += '<tr class="inv-row pay-prow" data-key="' + escapeHtml(key) + '">'
+       + '<td><span class="pay-caret">' + (open ? '▾' : '▸') + '</span>'
+       +   (uid > 0 && name
+              ? '<button type="button" class="inv-link pay-crew" data-uid="' + uid + '"'
+                + ' style="padding-left:0;font-family:\'Rajdhani\',sans-serif;font-size:13px;color:var(--text)">'
+                + name + '</button>'
+              : '<span style="color:var(--muted)">no crew record</span>')
+       + '</td>'
+       + '<td>' + (p.ein == null || String(p.ein).trim() === ''
+                    ? '<span style="color:var(--accent)">none</span>' : paySafe(p.ein)) + '</td>'
+       + '<td class="inv-n">' + payInt(p.calls) + '</td>'
+       + '<td class="inv-n">' + payHours(p.hours) + '</td>'
+       + '<td class="inv-n">' + payMoney(p.gross) + '</td>'
+       + (cols === 6
+            ? '<td><a class="inv-pdf" target="_blank" rel="noopener"'
+              + ' href="/api/admin/crew/' + uid + '/payslips/' + Number(we) + '"'
+              + ' title="This person\'s own workslip PDF for this run">📄</a></td>'
+            : '')
+       + '</tr>';
+    if(open) h += payLinesHtml(p, cols);
+  });
+
+  var t = payTotals(d);
+  h += '<tr class="pay-tot">'
+     + '<td>Total · ' + payInt(people.length) + ' people'
+     +   (q ? ' <span style="color:var(--muted)">(' + payInt(shown.length) + ' shown)</span>' : '')
+     + '</td><td></td>'
+     + '<td class="inv-n">' + t.calls + '</td>'
+     + '<td class="inv-n">' + t.hours + '</td>'
+     + '<td class="inv-n">' + t.gross + '</td>'
+     + (cols === 6 ? '<td></td>' : '')
+     + '</tr>';
+
+  return h + '</tbody></table>';
+}
+
+// One person's workslip lines, in the PDF's own columns and the PDF's own
+// order (oldest call first — workslips.php orders start_date ASC).
+function payLinesHtml(p, cols){
+  var lines = (p && p.lines) || [];
+  var h = '<tr class="pay-lines-row"><td colspan="' + cols + '">'
+        + '<table class="pay-lines"><thead><tr>'
+        + '<th style="width:80px">Date</th><th>Call</th><th>Rate</th>'
+        + '<th style="text-align:right;width:80px">$/hr</th>'
+        + '<th style="text-align:right;width:70px">Hours</th>'
+        + '<th style="text-align:right;width:95px">Gross</th>'
+        + '</tr></thead><tbody>';
+  if(!lines.length){
+    h += '<tr><td colspan="6" style="color:var(--muted)">No hours data on this'
+       + ' person\'s rows.</td></tr>';
+  }
+  lines.forEach(function(ln){
+    var txt = payCallText(ln);
+    var bid = Number(ln.booking_id || 0);
+    var cid = Number(ln.call_id || 0);
+    // THE LINK IS ONLY DRAWN WHEN BOTH IDS ARE THERE (N6). The joins to calls
+    // and bookings are LEFT joins, copied from SmartStaff, so a row whose call
+    // was deleted still prints — and openCallDialog(0, 0) would open a dialog
+    // for a call that does not exist.
+    h += '<tr>'
+       + '<td>' + payLineDate(ln.date) + '</td>'
+       + '<td>' + (txt
+                    ? (bid > 0 && cid > 0
+                        ? '<button type="button" class="inv-call-link pay-call"'
+                          + ' data-cbook="' + bid + '" data-call="' + cid + '">'
+                          + paySafe(txt) + '</button>'
+                        : paySafe(txt))
+                    : '<span style="color:var(--muted)">no call record</span>') + '</td>'
+       + '<td>' + paySafe(ln.description) + '</td>'
+       + '<td class="inv-n">' + payMoney(ln.rate) + '</td>'
+       + '<td class="inv-n">' + escapeHtml(String(ln.hours_text == null ? '' : ln.hours_text)) + '</td>'
+       + '<td class="inv-n">' + payMoney(ln.gross) + '</td>'
+       + '</tr>';
+  });
+  return h + '</tbody></table></td></tr>';
+}
+
+function payCatsHtml(d){
+  var cats = (d && d.categories) || [];
+  if(!cats.length) return '';
+  var t = payTotals(d);
+  var h = '<details class="pay-cats"><summary>Pay categories ('
+        + payInt(cats.length) + ')</summary>'
+        + '<table class="inv-table"><thead><tr>'
+        + '<th>Code</th><th style="text-align:right">Crew</th>'
+        + '<th style="text-align:right">Hours</th>'
+        + '<th style="text-align:right">Gross</th></tr></thead><tbody>';
+  cats.forEach(function(c){
+    h += '<tr>'
+       + '<td class="inv-num">' + (String(c.code || '').trim()
+            ? paySafe(c.code) : '<span style="color:var(--accent)">no code</span>') + '</td>'
+       + '<td class="inv-n">' + payInt(c.crew) + '</td>'
+       + '<td class="inv-n">' + payHours(c.hours) + '</td>'
+       + '<td class="inv-n">' + payMoney(c.gross) + '</td>'
+       + '</tr>';
+  });
+  // The same two figures as the people table's totals row, added the other way
+  // round (by category rather than by person). If they ever differ on screen,
+  // pay_run_summary is wrong — which is why both are drawn.
+  h += '<tr class="pay-tot"><td>Total</td><td></td>'
+     + '<td class="inv-n">' + t.hours + '</td>'
+     + '<td class="inv-n">' + t.gross + '</td></tr>';
+  return h + '</tbody></table></details>';
+}
+
+function paySearchHtml(mode){
+  var q = String((_payState.search && _payState.search[mode]) || '');
+  return '<div class="pay-bar"><input type="search" class="inv-search pay-search"'
+       + ' id="pay-q-' + mode + '" placeholder="Filter by name or EIN"'
+       + ' value="' + escapeHtml(q) + '"></div>';
+}
+
+// ── One pay run, in the shared dialog shell ─────────────────────────────────
+
+async function payOpenRun(weekEnding){
+  var we = Number(weekEnding);
+  if(!(we > 0)) return;
+  openEntityModal();
+  entityModalWidth(ENTITY_MODAL_W_INVOICE);
+  entityStackTrim('payrun:' + we);      // re-entry by breadcrumb trims, never stacks
+  document.getElementById('entity-modal-title').textContent = 'Pay run';
+  document.getElementById('entity-modal-sub').textContent = '';
+  document.getElementById('entity-modal-body').innerHTML =
+    '<div style="color:var(--muted);font-size:12px;padding:8px 0">Loading pay run…</div>';
+  document.getElementById('entity-modal-actions').innerHTML = '';
+  // A fresh run starts with nothing expanded and no filter. The expand keys
+  // are "dlg:<userID>", so without this a person left open in one run would
+  // open again in the next one Mike looks at.
+  _payState.search.dlg = '';
+  Object.keys(_payState.open).forEach(function(k){
+    if(k.indexOf('dlg:') === 0) delete _payState.open[k];
+  });
+  try{
+    var r = await fetch('/api/accounting/payruns/' + we, {cache:'no-store'});
+    var d = {};
+    try{ d = await r.json(); }catch(e){ d = {}; }
+    if(!r.ok || d.error){ payDialogError(we, d.error || ('the server answered HTTP ' + r.status)); return; }
+    _payState.dlg = {we: we, data: d};
+    payRenderDialog(we, d);
+  }catch(e){
+    payDialogError(we, e && e.message ? e.message : 'the request failed');
+  }
+}
+
+function payDialogError(we, msg){
+  var body = document.getElementById('entity-modal-body');
+  body.innerHTML = '<div style="color:var(--conflict);font-size:12px"></div>';
+  body.firstChild.textContent = "Couldn't load that pay run: " + String(msg);
+  var back = entityStackTop();
+  document.getElementById('entity-modal-actions').innerHTML =
+      (back ? entityBtn('‹ Back to ' + escapeHtml(back.name || back.label), 'entityBack()') : '')
+    + entityBtn('Close', 'closeEntityModal()');
+}
+
+function payRenderDialog(we, d){
+  var label = String(d.label == null ? '' : d.label);
+  document.getElementById('entity-modal-sub').textContent = label;
+  // The crumb a child view shows for this one: a bare timestamp means nothing
+  // three dialogs deep.
+  entitySetCrumb('Pay run ' + label);
+
+  var h = '<div class="inv-dlg">'
+        + payStripHtml(d, we)
+        // Always shown, not only when something is odd: SmartStaff's hours are
+        // what was CALCULATED, and Employment Hero's payslip is what was PAID.
+        // Those are different documents and this is the one place to say so.
+        + '<div class="inv-note">Hours and rates as SmartStaff calculated them.'
+        + ' The Employment Hero payslip is what was paid.</div>'
+        + payFlagsHtml(d.flags)
+        + paySearchHtml('dlg')
+        + '<div id="pay-table-dlg">' + payPeopleHtml(d, we, 'dlg') + '</div>'
+        + payCatsHtml(d)
+        + '</div>';
+
+  document.getElementById('entity-modal-body').innerHTML = h;
+  payDlgBind();
+
+  var back = entityStackTop();
+  var acts = (back ? entityBtn('‹ Back to ' + escapeHtml(back.name || back.label), 'entityBack()') : '')
+           + '<a class="inv-pdf-btn" target="_blank" rel="noopener"'
+           + ' href="/api/accounting/payruns/' + Number(we) + '/wages">⬇ Wages file</a>'
+           + '<a class="inv-pdf-btn" target="_blank" rel="noopener"'
+           + ' href="/api/accounting/payruns/' + Number(we) + '/pdf">📄 PDF (all)</a>'
+           + entityBtn('Close', 'closeEntityModal()');
+  document.getElementById('entity-modal-actions').innerHTML = acts;
+}
+
+// ONCE ONLY: #entity-modal-body outlives every render, so binding per render
+// would stack handlers and one click would expand a person twice.
+function payDlgBind(){
+  if(!window._payDlgBound){
+    document.getElementById('entity-modal-body').addEventListener('click', payPeopleClick);
+    document.getElementById('entity-modal-body').addEventListener('input', paySearchInput);
+    window._payDlgBound = true;
+  }
+}
+
+// ── Next pay run ────────────────────────────────────────────────────────────
+
+async function payNextLoad(){
+  var el = document.getElementById('pay-next');
+  if(!el) return;
+  _payState.nextLoaded = true;
+  el.innerHTML = '<div class="inv-loading">Working out what Generate would take…</div>';
+  try{
+    var r = await fetch('/api/accounting/payruns/next', {cache:'no-store'});
+    var d = {};
+    try{ d = await r.json(); }catch(e){ d = {}; }
+    if(!r.ok || d.error){
+      el.innerHTML = '<div class="inv-error"><div>Couldn\'t work out the next pay run: <b></b></div>'
+                   + '<button type="button" class="inv-retry" id="pay-next-retry">Retry</button></div>';
+      var b = el.querySelector('.inv-error b');
+      if(b) b.textContent = String(d.error || ('the server answered HTTP ' + r.status));
+      var rt = document.getElementById('pay-next-retry');
+      if(rt) rt.addEventListener('click', function(){ payNextLoad(); });
+      return;
+    }
+    _payState.nextData = d;
+    payNextRender(d);
+    payNextTabLabel(d);
+  }catch(e){
+    el.innerHTML = '<div class="inv-error"><div>Couldn\'t work out the next pay run.</div></div>';
+  }
+}
+
+// "Next pay run (12 people)" — n is only known once the preview has loaded,
+// which is why the toggle starts without it (§5.1).
+function payNextTabLabel(d){
+  var tab = document.getElementById('pay-tab-next');
+  if(!tab) return;
+  var n = Number(((d || {}).totals || {}).crew || 0);
+  tab.textContent = n ? ('Next pay run (' + payInt(n) + ' people)') : 'Next pay run';
+}
+
+function payNextRender(d){
+  var el = document.getElementById('pay-next');
+  if(!el) return;
+  var t = (d && d.totals) || {};
+  var without = (d && d.calls_without_pay_rows) || [];
+  var people = (d && d.people) || [];
+
+  var head = '';
+  if(people.length){
+    head = '<div class="pay-head">If SmartStaff\'s Generate were clicked now, it would take '
+         + '<b>' + payInt(t.calls) + '</b> call' + (Number(t.calls) === 1 ? '' : 's')
+         + ' for <b>' + payInt(t.crew) + '</b> '
+         + (Number(t.crew) === 1 ? 'person' : 'people')
+         + ', <b>' + payHours(t.hours) + '</b> hours'
+         + (without.length
+              ? ', and <b>' + payInt(without.length) + '</b> locked call'
+                + (without.length === 1 ? '' : 's') + ' with no pay rows'
+              : '')
+         + '.</div>';
+  }
+
+  var h = head
+        + payFlagsHtml(d.flags)
+        + (people.length ? paySearchHtml('next') : '')
+        + '<div id="pay-table-next">' + payPeopleHtml(d, 0, 'next') + '</div>'
+        + payCatsHtml(d)
+        // NO BUTTON THAT WRITES, and it should be obvious why rather than
+        // mysterious (§5.4).
+        + '<div class="inv-note" style="margin-top:16px">Closing the pay week is'
+        + ' still done in SmartStaff.</div>';
+
+  el.innerHTML = h;
+  if(!window._payNextBound){
+    el.addEventListener('click', payPeopleClick);
+    el.addEventListener('input', paySearchInput);
+    window._payNextBound = true;
+  }
+}
+
+// ── Expanding a person, filtering, and the links out ────────────────────────
+
+// Which block a click or a keystroke landed in. The dialog and the Next view
+// share every render function, so they share these handlers too.
+function payModeOf(node){
+  if(!node || !node.closest) return null;
+  if(node.closest('#pay-next')) return 'next';
+  if(node.closest('#entity-modal-body')) return 'dlg';
+  return null;
+}
+
+function payPaintTable(mode){
+  var el = document.getElementById('pay-table-' + mode);
+  if(!el) return;
+  // ONLY THE TABLE IS REPAINTED, never the block around it: the search input
+  // lives outside this div, so typing into it does not destroy the element
+  // being typed into.
+  if(mode === 'next'){
+    el.innerHTML = payPeopleHtml(_payState.nextData || {}, 0, 'next');
+  }else if(_payState.dlg){
+    el.innerHTML = payPeopleHtml(_payState.dlg.data, _payState.dlg.we, 'dlg');
+  }
+}
+
+function payPeopleClick(ev){
+  var t = ev.target;
+  if(!t || !t.closest) return;
+  if(t.closest('a')) return;                        // a PDF link; let it open
+  var mode = payModeOf(t);
+  if(!mode) return;
+
+  var crew = t.closest('button.pay-crew');
+  if(crew){
+    ev.stopPropagation();
+    payOpenCrew(Number(crew.getAttribute('data-uid')), mode);
+    return;
+  }
+  var call = t.closest('button.pay-call');
+  if(call){
+    ev.stopPropagation();
+    payOpenCall(Number(call.getAttribute('data-cbook')),
+                Number(call.getAttribute('data-call')), mode);
+    return;
+  }
+  var row = t.closest('tr.pay-prow');
+  if(row){
+    var key = row.getAttribute('data-key');
+    if(_payState.open[key]) delete _payState.open[key];
+    else _payState.open[key] = true;
+    payPaintTable(mode);
+  }
+}
+
+function paySearchInput(ev){
+  var t = ev.target;
+  if(!t || !t.id) return;
+  var mode = t.id === 'pay-q-dlg' ? 'dlg' : (t.id === 'pay-q-next' ? 'next' : null);
+  if(!mode) return;
+  _payState.search[mode] = String(t.value || '');
+  payPaintTable(mode);
+}
+
+// Both of these PUSH THE PAY RUN ONTO THE BACK-STACK FIRST, so the child view
+// draws a "‹ Back to Pay run …" button. From the Next view there is no dialog
+// to come back to, so nothing is pushed.
+function payOpenCrew(userId, mode){
+  if(!(Number(userId) > 0)) return;
+  payPushRun(mode);
+  openCrewEdit(String(Number(userId)), {tab: 'payslips'});
+}
+
+function payOpenCall(bookingId, callId, mode){
+  if(!(Number(bookingId) > 0) || !(Number(callId) > 0)) return;
+  payPushRun(mode);
+  openCallDialog(Number(bookingId), Number(callId));
+}
+
+function payPushRun(mode){
+  if(mode !== 'dlg' || !_payState.dlg) return;
+  var we = Number(_payState.dlg.we);
+  if(we > 0) entityStackPush('payrun:' + we, 'pay run', function(){ payOpenRun(we); });
+}
+
+// ── The two views ───────────────────────────────────────────────────────────
+
+function paySetView(view){
+  var isNext = (view === 'next');
+  var ids = [['pay-tab-next', 'pay-view-next', isNext],
+             ['pay-tab-runs', 'pay-view-runs', !isNext]];
+  ids.forEach(function(x){
+    var tab = document.getElementById(x[0]);
+    var pan = document.getElementById(x[1]);
+    if(tab) tab.classList.toggle('on', x[2]);
+    if(pan) pan.classList.toggle('on', x[2]);
+  });
+  if(isNext){ if(!_payState.nextLoaded) payNextLoad(); }
+  else      { if(!_payState.loaded)     payRunsLoad(); }
+}
+
+// Entering the tab. Pay runs first (§5.1) — but only on the FIRST entry: once
+// Mike has chosen Next pay run, tabbing away to look something up and back
+// again should not throw him to the other view. payRunsLoad() fetches the
+// preview once the list is in.
+function payViewEnter(){
+  payViewBind();
+  if(!window._payEntered){
+    window._payEntered = true;
+    paySetView('runs');
+    return;
+  }
+  var nextOn = document.getElementById('pay-view-next');
+  paySetView(nextOn && nextOn.classList.contains('on') ? 'next' : 'runs');
+}
+
+function payViewBind(){
+  if(window._payViewBound) return;
+  ['pay-tab-runs', 'pay-tab-next'].forEach(function(id){
+    var b = document.getElementById(id);
+    if(!b) return;
+    b.addEventListener('click', function(){
+      paySetView(b.getAttribute('data-view'));
+    });
+  });
+  window._payViewBound = true;
 }
 
 // ─── SYSTEM HEALTH TAB ───────────────────────────────────────────────────────

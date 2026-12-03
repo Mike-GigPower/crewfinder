@@ -121,6 +121,7 @@ import forward_cost
 import call_types
 import invoice_expect
 import accounting_invoices
+import accounting_payroll
 import name_match
 import drive_contracts
 import accred_names
@@ -30304,6 +30305,311 @@ def api_accounting_generate():
         body.get("hourly_sum"), body.get("flat_sum_pdf"), body.get("flat_sum_qty"))
 
     return _no_store(body)
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# ACCOUNTING, SLICE C1 — PAYROLL (pay runs, workslips, the wages file)
+# ──────────────────────────────────────────────────────────────────────────────
+#
+#   GET /api/accounting/payruns?p=&start=&end=    the pay run list, newest first
+#   GET /api/accounting/payruns/next              what Generate would take now
+#   GET /api/accounting/payruns/<we>              one run: people, categories
+#   GET /api/accounting/payruns/<we>/wages        SmartStaff's own EH wages file
+#   GET /api/accounting/payruns/<we>/pdf          SmartStaff's own all-crew PDF
+#
+# NOTHING HERE WRITES. No SmartStaff table, no Supabase table, no Employment
+# Hero. Closing the pay week is slice C2 and EH payslips are C3, so there is no
+# Generate button in this slice — not even a disabled one (the slice A rule: a
+# greyed button invites a question this slice cannot answer).
+#
+# TWO OF THESE FIVE DO NOT GO THROUGH THE NEW PHP AT ALL. The wages file and
+# the all-crew PDF are SmartStaff's OWN documents, fetched from workslips.php
+# at the SmartStaff docroot and passed through AS BYTES. THE GOAT must not
+# rebuild either one: the wages file is what Employment Hero is fed and the PDF
+# is what a crew member is handed, and a re-rendered copy that was a cent or a
+# line different would be a second, competing record. accounting_payroll.py
+# computes the same figures only to SHOW them, and its wages_file_text() exists
+# for one test fixture and is never served.
+#
+# EVERY ROUTE IS @require_accounting — admin cohort AND an ACCOUNTING_USERS
+# userID, the same two-step gate slices A and B use, repeated inside
+# list-pay-runs.php and get-pay-run.php because an admin logged straight into
+# SmartStaff could otherwise open those URLs in a browser.
+#
+# NO CACHING, anywhere in this block. A pay run is immutable once generated, so
+# a cache would in theory be safe — but the LIST is not (Generate adds a run),
+# the next-run preview is not by definition, and a stale payroll figure is the
+# kind of wrong nobody can act on. These are ~1 s reads (P1) made by one person
+# a few times a week.
+#
+# A FAILURE IS NEVER AN EMPTY LIST, and never a partial document.
+
+# The same full scan as the PDF, without dompdf's render on top of it. Separate
+# from ACCOUNTING_PDF_TIMEOUT so P3 can raise one without the other.
+ACCOUNTING_WAGES_TIMEOUT = 120
+
+
+def _accounting_doc(ss, path, label, params=None, timeout=60):
+    """One of SmartStaff's OWN documents, as bytes: (body, err, status).
+
+    NOT _accounting_call, which builds {BASE_URL}/ajax/crew/{path} and
+    json.loads()es what comes back. These documents live at the SmartStaff
+    DOCROOT and answer with bytes, so the two cannot share a helper — but the
+    WORDING is deliberately the same, because they are the same three failures
+    and _accounting_call's docstring explains why each one is worded as it is.
+
+    THE FIRST BYTES ARE THE CALLER'S JOB, not this function's. SmartStaff
+    answers a lapsed session with a LOGIN PAGE AND AN HTTP 200, so every caller
+    checks what it actually got against what that document should start with,
+    and only the caller knows which magic to expect.
+    """
+    url = f"{BASE_URL}/{path}"
+    try:
+        resp = ss.get(url, params=params, timeout=timeout)
+    except http.exceptions.Timeout:
+        return None, f"SmartStaff didn't answer within {timeout} s.", 504
+    except Exception as e:
+        return None, f"{label} could not be reached: {e}", 502
+
+    if resp.status_code == 403:
+        return None, f"SmartStaff refused {label}", 403
+    if resp.status_code == 404:
+        return None, (f"SmartStaff doesn't have {path} (404). "
+                      f"It may not be deployed on this server."), 404
+    if resp.status_code != 200:
+        return None, f"{label} failed (HTTP {resp.status_code})", 502
+
+    return (resp.content or b""), None, 200
+
+
+def _payrun_bad_number(week_ending):
+    """A 400 for a week_ending that cannot name a run, or None.
+
+    The <int:> converter already refuses a negative and anything non-numeric,
+    which leaves 0 — and workslips.php would answer ?id=0 with a cheerful empty
+    wages file rather than an error, so it is stopped here before any
+    SmartStaff call is made.
+    """
+    if int(week_ending) <= 0:
+        return _no_store({"error": "That is not a pay run number"}, 400)
+    return None
+
+
+@app.route("/api/accounting/payruns", methods=["GET"])
+@require_accounting
+def api_accounting_payruns():
+    """One page of pay runs, newest first, each with a Melbourne label.
+
+    `p`, `start` and `end` are forwarded verbatim; list-pay-runs.php owns the
+    page size, the date validation and the Melbourne midnight arithmetic, so
+    there is one definition of each. The LABEL is added here because it is a
+    presentation choice and zoneinfo is better at it than PHP.
+    """
+    ss, bad = _accounting_ss()
+    if bad:
+        return bad
+
+    params = {"p": request.args.get("p") or "0"}
+    for k in ("start", "end"):
+        v = (request.args.get(k) or "").strip()
+        if v:
+            params[k] = v
+
+    data, err, status = _accounting_call(
+        ss, "list-pay-runs.php", "The pay run list", params=params)
+    if err:
+        return _no_store({"error": err}, status)
+
+    runs = data.get("runs")
+    if not isinstance(runs, list):
+        return _no_store({"error": "The pay run list came back in an unexpected shape"}, 502)
+
+    for run in runs:
+        if isinstance(run, dict):
+            run["label"] = accounting_payroll.pay_run_label(run.get("week_ending") or 0)
+
+    return _no_store({
+        "page":     int(data.get("page") or 0),
+        "per_page": int(data.get("per_page") or 26) or 26,
+        "total":    int(data.get("total") or 0),
+        "start":    data.get("start"),
+        "end":      data.get("end"),
+        "runs":     runs,
+    })
+
+
+# REGISTERED BEFORE THE <int:> ROUTE. Flask's int converter will not match
+# "next", so the two cannot collide whatever the order — but relying on that
+# means a future change of converter silently reroutes this, and the cost of
+# being explicit is one line. test_accounting_payroll_routes.py asserts which
+# handler actually answers.
+@app.route("/api/accounting/payruns/next", methods=["GET"])
+@require_accounting
+def api_accounting_payrun_next():
+    """What SmartStaff's Generate would take if it were clicked right now.
+
+    A PREVIEW AND NOTHING ELSE: get-pay-run.php reads the same condition
+    generateWorkslips() selects on (call_locked = 1 AND payslips_generated = 0)
+    and writes nothing. There is no button in this slice that calls Generate.
+
+    `calls_without_pay_rows` are locked calls with no `accounting` row at all.
+    Generate stamps their payslips_generated too, so they are part of what it
+    would do — they just add nothing to the wages file or the PDF.
+    """
+    ss, bad = _accounting_ss()
+    if bad:
+        return bad
+
+    data, err, status = _accounting_call(
+        ss, "get-pay-run.php", "The next pay run", params={"next": "1"})
+    if err:
+        return _no_store({"error": err}, status)
+
+    rows = data.get("rows")
+    if not isinstance(rows, list):
+        return _no_store({"error": "The next pay run came back in an unexpected shape"}, 502)
+
+    out = accounting_payroll.pay_run_summary(rows, mode="next")
+    out["mode"] = "next"
+    out["week_ending"] = None
+    out["label"] = None
+    out["calls_without_pay_rows"] = data.get("calls_without_pay_rows") or []
+    return _no_store(out)
+
+
+@app.route("/api/accounting/payruns/<int:week_ending>", methods=["GET"])
+@require_accounting
+def api_accounting_payrun(week_ending):
+    """One pay run: every person, every pay category, and what is wrong with it.
+
+    The rows arrive raw — floats as strings, `calculated` as stored — and every
+    figure on this response is computed once, in Decimal, by
+    accounting_payroll.pay_run_summary. Nothing is added up in the browser
+    (slice A's rule), because adding two rounded figures on screen is how a
+    total ends up a cent away from the PDF.
+    """
+    bad_number = _payrun_bad_number(week_ending)
+    if bad_number:
+        return bad_number
+
+    ss, bad = _accounting_ss()
+    if bad:
+        return bad
+
+    data, err, status = _accounting_call(
+        ss, "get-pay-run.php", "The pay run",
+        params={"week_ending": week_ending})
+    if err:
+        return _no_store({"error": err}, status)
+
+    rows = data.get("rows")
+    if not isinstance(rows, list):
+        return _no_store({"error": "The pay run came back in an unexpected shape"}, 502)
+
+    out = accounting_payroll.pay_run_summary(rows, mode="run")
+    out["mode"] = "run"
+    out["week_ending"] = week_ending
+    out["label"] = accounting_payroll.pay_run_label(week_ending)
+    out["calls_without_pay_rows"] = None
+    return _no_store(out)
+
+
+@app.route("/api/accounting/payruns/<int:week_ending>/wages", methods=["GET"])
+@require_accounting
+def api_accounting_payrun_wages(week_ending):
+    """SmartStaff's own Employment Hero wages file for a run, byte for byte.
+
+    THE BYTES ARE NOT TOUCHED. resp.content goes out exactly as it arrived —
+    not resp.text re-encoded — because this file is what Employment Hero is
+    fed, and the one promise worth making about it is that THE GOAT changed
+    nothing. (It is CRLF-separated with no trailing newline; a text round trip
+    through Python would be a chance to "fix" that.)
+
+    ONLY THE FILENAME IS OURS. workslips.php names the download from TODAY'S
+    date, so two different runs downloaded the same afternoon arrive with the
+    same name and the second overwrites the first in Downloads. This names it
+    from the RUN's Melbourne date (§1 point 4).
+
+    THE FIRST BYTES ARE CHECKED. A lapsed session is an HTML login page with an
+    HTTP 200, which would otherwise be saved as a .txt and fed to payroll.
+    """
+    bad_number = _payrun_bad_number(week_ending)
+    if bad_number:
+        return bad_number
+
+    ss, bad = _accounting_ss()
+    if bad:
+        return bad
+
+    body, err, status = _accounting_doc(
+        ss, "workslips.php", "the wages file",
+        params={"action": "getworkslips", "id": week_ending},
+        timeout=ACCOUNTING_WAGES_TIMEOUT)
+    if err:
+        return _no_store({"error": err}, status)
+
+    if not body.startswith(accounting_payroll.WAGES_HEADER.encode("ascii")):
+        return _no_store({"error": "SmartStaff did not return a wages file"}, 502)
+
+    # After the bytes exist, never before: an audit row for a disclosure that
+    # did not happen is worse than none. _write_audit fails open.
+    _write_audit("payrun.wages.download", "payrun", str(week_ending),
+                 {"week_ending": week_ending})
+
+    return Response(body, mimetype="text/plain", headers={
+        "Content-Disposition":
+            f'attachment; filename="{accounting_payroll.wages_filename(week_ending)}"',
+        "X-Content-Type-Options": "nosniff",
+        "Cache-Control": "no-store",
+    })
+
+
+@app.route("/api/accounting/payruns/<int:week_ending>/pdf", methods=["GET"])
+@require_accounting
+def api_accounting_payrun_pdf(week_ending):
+    """SmartStaff's own all-crew workslip PDF for a run, streamed inline.
+
+    One dompdf document holding every person in the run, which on a 234-crew
+    run is slow — hence ACCOUNTING_PDF_TIMEOUT rather than the 60 s default
+    (P3 measures it on prod and may raise it for this route alone).
+
+    Inline, never a forced download, exactly as api_admin_crew_payslip_pdf and
+    api_accounting_invoice_pdf: the browser's own viewer opens it in the new tab
+    the link already made.
+
+    NOTE ON ORDER, for anyone comparing documents: this PDF lists each person's
+    calls OLDEST FIRST (workslips.php orders start_date ASC) and so does THE
+    GOAT's expanded line table, while the PER-PERSON PDF from a crew record is
+    NEWEST first (get-workslip.php orders DESC). Both are SmartStaff's and
+    neither is changed here.
+    """
+    bad_number = _payrun_bad_number(week_ending)
+    if bad_number:
+        return bad_number
+
+    ss, bad = _accounting_ss()
+    if bad:
+        return bad
+
+    body, err, status = _accounting_doc(
+        ss, "workslips.php", "the workslip PDF",
+        params={"action": "pdf", "id": week_ending},
+        timeout=ACCOUNTING_PDF_TIMEOUT)
+    if err:
+        return _no_store({"error": err}, status)
+
+    if not body[:4] == b"%PDF":
+        return _no_store({"error": "SmartStaff did not return a PDF"}, 502)
+
+    _write_audit("payrun.pdf.view", "payrun", str(week_ending),
+                 {"week_ending": week_ending})
+
+    stamp = accounting_payroll.wages_filename(week_ending).split(" ")[0]
+    return Response(body, mimetype="application/pdf", headers={
+        "Content-Disposition": f'inline; filename="workslips_{stamp}.pdf"',
+        "X-Content-Type-Options": "nosniff",
+        "Cache-Control": "no-store",
+    })
 
 
 # ─── SYSTEM HEALTH (Today → System) ───────────────────────────────────────────
