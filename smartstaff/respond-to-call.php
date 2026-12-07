@@ -46,6 +46,10 @@
 	$callID     = isset($_POST['callID']) ? (int) $_POST['callID'] : 0;
 	$callStatus = isset($_POST['status']) ? (int) $_POST['status'] : 0;
 
+	/* "Accept anyway" — the crew member has seen the rest/hours warnings
+	/* (DESIGN-accept-warnings §4.3). Ignored on declines. */
+	$acknowledged = (isset($_POST['acknowledged']) && (string) $_POST['acknowledged'] === '1') ? true : false;
+
 	if ($callID <= 0)
 	{
 		http_response_code(400);
@@ -401,6 +405,52 @@
 	}
 
 	/*
+	/* WARNING GATE — accepts only (DESIGN-accept-warnings §4.3).
+	/*
+	/* THE GOAT's rules 2-4 (long-shift rest, venue change, 16 h in 24 h) are
+	/* warnings, not blocks. An accept that carries any is refused with
+	/* warning:true until the crew member re-sends it with acknowledged=1
+	/* ("Accept anyway"). Checked HERE, inside the capacity lock and after
+	/* the clash guard, so a page left open while the roster changed is still
+	/* caught, and so $confirmedShifts is already loaded.
+	/*
+	/* Applies to an accept that ends up as standby too — a backup can be
+	/* promoted (D7), same reasoning as the clash guard.
+	/*
+	/* A query failure refuses the accept, like the clash guard.
+	/*
+	/* Same 200 + ok:false shape, so a Crew Hub that doesn't know `warning`
+	/* still shows `error` — which is why Crew Hub must ship BEFORE this file.
+	*/
+
+	$acceptWarnings = array();
+
+	if ($callStatus == 5)
+	{
+		$acceptWarnings = goat_offer_warnings($callIDs, $confirmedShifts);
+
+		if ($acceptWarnings === false)
+		{
+			goat_capacity_unlock();
+			http_response_code(500);
+			die('{"ok":false,"error":"Could not check your other shifts. Please try again."}');
+		}
+
+		if (count($acceptWarnings) && !$acknowledged)
+		{
+			goat_capacity_unlock();
+
+			echo json_encode(array(
+				'ok'       => false,
+				'warning'  => true,
+				'error'    => "This shift doesn't leave you enough rest. Check the warning, then tap Accept anyway if you still want it.",
+				'warnings' => $acceptWarnings
+			));
+			exit;
+		}
+	}
+
+	/*
 	/* Capacity — checked on the package ROOTS, then PEELED.
 	/*
 	/* A root is a call in the package that no other package member feeds. It
@@ -707,6 +757,43 @@
 				{
 					goat_callout_close($coID, 'filled');
 				}
+			}
+		}
+	}
+
+	/*
+	/* ACCEPTED ANYWAY — record each warning the crew member accepted past
+	/* (DESIGN-accept-warnings §4.4), so THE GOAT can show ops. Only when the
+	/* accept actually landed (a 5 or 7 written). Append-only. A failed insert
+	/* does not undo the accept — the shift is theirs either way.
+	*/
+
+	if ($callStatus == 5 && count($acceptWarnings))
+	{
+		$landed = 0;
+
+		foreach ($writtenStatus as $wc => $ws)
+		{
+			if ((int) $ws === 5 || (int) $ws === 7)
+			{
+				$landed = isset($writtenStatus[$callID]) ? (int) $writtenStatus[$callID] : (int) $ws;
+				break;
+			}
+		}
+
+		if ($landed)
+		{
+			$nowStamp = time();
+
+			foreach ($acceptWarnings as $aw)
+			{
+				$other = ($aw['call_id'] === null) ? 'NULL' : (int) $aw['call_id'];
+
+				mysql_query("INSERT INTO call_accept_warning
+				             (userID, callID, other_callID, rule_no, message, accepted_at, outcome)
+				             VALUES (" . (int) $userID . ", " . (int) $aw['offer_call_id'] . ", " . $other . ", "
+				             . (int) $aw['rule'] . ", '" . mysql_real_escape_string(substr($aw['message'], 0, 255)) . "', "
+				             . $nowStamp . ", " . (int) $landed . ")");
 			}
 		}
 	}

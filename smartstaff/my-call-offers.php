@@ -234,6 +234,22 @@
 			);
 		}
 
+		/* Rules 2-4 (DESIGN-accept-warnings). Advisory here: a query failure
+		/* reads as [] and respond-to-call.php still checks before it writes.
+		/* Only computed for an accept that could go through — a clashing offer
+		/* is locked anyway. */
+		$warnOut = array();
+
+		if (!count($clashOut))
+		{
+			$w = goat_offer_warnings($pkg, $confirmedShifts);
+
+			if ($w !== false)
+			{
+				$warnOut = $w;
+			}
+		}
+
 		$offers[] = array(
 			'call_id'      => (int) $row->call_id,
 			'booking_id'   => (int) $row->booking_id,
@@ -256,6 +272,7 @@
 			'is_call_boss' => (int) $row->is_call_boss,
 			'callout'      => isset($calloutCalls[(int) $row->call_id]) ? true : false,
 			'clashes_with' => $clashOut,
+			'warnings'     => $warnOut,
 			/* contact hierarchy — everything emitted here is upcoming by
 			   construction (pass 2 drops started offers and started packages) */
 			'contacts'     => goat_resolve_call_contact((int) $row->call_id, $userID)
