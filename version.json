@@ -1,6 +1,6 @@
 {
-  "version": "5.137.1",
+  "version": "5.137.2",
   "release_date": "2026-12-08",
-  "dmg_url": "https://github.com/Mike-GigPower/crewfinder/releases/download/v5.137.1/TheGOAT.dmg",
-  "release_notes": "THE GOAT now sends Crew Hub notifications only when connected to production SmartStaff, so testing can no longer reach real crew. Nothing changes in everyday use."
+  "dmg_url": "https://github.com/Mike-GigPower/crewfinder/releases/download/v5.137.2/TheGOAT.dmg",
+  "release_notes": "THE GOAT now changes shared Crew Hub and recruitment data only when connected to production SmartStaff, so testing can no longer change live data. Nothing changes in everyday use."
 }
