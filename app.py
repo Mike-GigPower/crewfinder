@@ -162,6 +162,15 @@ def _is_prod_target():
     rule as api_admin_send_reset_link. BASE_URL is fixed at startup, so this
     never changes while the app runs."""
     return BASE_URL.rstrip("/") == PROD_BASE_URL.rstrip("/")
+
+# G27-100: every write to the shared Supabase project (recruitment, KeyPay/EH,
+# booking documents, rate cards, call types, pricing, crew photos, self-times,
+# check-in mode, grade log, induction sessions, audit log) is refused unless
+# connected to production. One Supabase serves every SmartStaff box, and test
+# ids can belong to a real booking or crew member. Reads stay allowed.
+NOT_PROD_WRITE_MSG = ("Only available when THE GOAT is connected to production "
+                      "SmartStaff — this would change live data, and test "
+                      "records can match real crew and bookings.")
 CACHE_MAX_AGE_HRS = 24
 # SmartStaff placeholder / house accounts: not real people, so never marked
 # No-show by Import Times (5.137.0, BRIEF rule R6 / D4). Keyed on SmartStaff
@@ -270,7 +279,7 @@ if not os.environ.get("ANTHROPIC_API_KEY"):
 
 # ─── SMARTSTAFF SESSION ───────────────────────────────────────────────────────
 
-APP_VERSION    = "5.137.1"
+APP_VERSION    = "5.137.2"
 VERSION_URL    = "https://raw.githubusercontent.com/Mike-GigPower/crewfinder/main/version.json"
 
 # ─── CREW HUB PUSH (offer notifications) ──────────────────────────────────────
@@ -1244,6 +1253,8 @@ def save_booking_rate_card(booking_id, mopt, australian_open, source, quote_numb
     set_by is the caller's current_user_id(), taken while it still has the
     request. The import runs in a background thread, where Flask's session
     can't be read, so it MUST pass it."""
+    if not _is_prod_target():
+        return None, NOT_PROD_WRITE_MSG   # G27-100
     err = rate_card_answers_error(mopt, australian_open)
     if err:
         return None, err
@@ -1370,6 +1381,8 @@ def _post_call_types(path, body, what):
     """(result, error) for one call-types POST. A 500 with logged false means
     the change DID take and its log row didn't; treated as saved, and every
     caller warns on logged false, as with the rate card."""
+    if not _is_prod_target():
+        return None, NOT_PROD_WRITE_MSG   # G27-100
     if not GOAT_RATE_CARD_KEY:
         return None, RATE_CARD_KEY_MISSING
     try:
@@ -1532,6 +1545,8 @@ def _pricing_context_request(method, path, what, body=None, params=None):
     false means the change DID take and its log row didn't; treated as saved,
     and every caller warns on logged false. 409 (a live event with that name)
     and 422 (archive with bookings, archived event) keep the function's words."""
+    if not _is_prod_target() and not method == "GET":
+        return None, NOT_PROD_WRITE_MSG, 409   # G27-100
     if not GOAT_RATE_CARD_KEY:
         return None, RATE_CARD_KEY_MISSING, 503
     try:
@@ -5968,6 +5983,8 @@ def ss_call_tiers(ss, call_ids):
 def _self_times_post(body):
     """(data, error, status) for one POST to the self-times edge function.
     The key stays here (GOAT_RECRUITMENT_KEY, as goat-crew-photo)."""
+    if not _is_prod_target() and (body or {}).get("mode") not in ("override_status", "photos"):
+        return None, NOT_PROD_WRITE_MSG, 409   # G27-100
     if not GOAT_RECRUITMENT_KEY:
         return None, "Self-times key not configured", 500
     try:
@@ -7488,6 +7505,8 @@ def api_recruitment_vevo_verify(cand_id):
     the current operator's identity server-side — the browser never supplies it.
     Body from the browser is just the candidate id in the URL (+ optional
     {verified:false} to un-tick)."""
+    if not _is_prod_target():
+        return jsonify({"error": NOT_PROD_WRITE_MSG}), 409   # G27-100
     if not GOAT_RECRUITMENT_KEY:
         return jsonify({"error": "Recruitment key not configured"}), 500
     cand_id = str(cand_id or "").strip()
@@ -7602,6 +7621,8 @@ def api_recruitment_candidate_note_add(cand_id):
     long) from 404 (no such candidate); we surface those rather than flattening
     everything to 502, so the panel can tell "your note was empty" apart from
     "the service is down"."""
+    if not _is_prod_target():
+        return jsonify({"error": NOT_PROD_WRITE_MSG}), 409   # G27-100
     if not GOAT_RECRUITMENT_KEY:
         return jsonify({"error": "Recruitment key not configured"}), 500
     cand_id = str(cand_id or "").strip()
@@ -7665,6 +7686,8 @@ def api_recruitment_set_status():
     it (require_cohort), and the secret key stays in Python — it is sent to the
     edge function in the X-Goat-Service-Key header and never exposed to the
     browser. The browser only sends us {id, status}."""
+    if not _is_prod_target():
+        return jsonify({"error": NOT_PROD_WRITE_MSG}), 409   # G27-100
     if not GOAT_RECRUITMENT_KEY:
         return jsonify({"error": "Recruitment key not configured"}), 500
 
@@ -7733,6 +7756,8 @@ def api_recruitment_invite():
     candidate's, so inviting without one sends a real email whose link opens an
     empty page. Refused here as well as in the edge function, so the round trip
     is saved and the message is one the operator can act on."""
+    if not _is_prod_target():
+        return jsonify({"error": NOT_PROD_WRITE_MSG}), 409   # G27-100
     if not GOAT_RECRUITMENT_KEY:
         return jsonify({"error": "Recruitment key not configured"}), 500
 
@@ -7785,6 +7810,8 @@ def api_recruitment_resend():
 
     Same key discipline as every other recruitment route: GOAT_RECRUITMENT_KEY
     stays in Python, sent in X-Goat-Service-Key, never seen by the browser."""
+    if not _is_prod_target():
+        return jsonify({"error": NOT_PROD_WRITE_MSG}), 409   # G27-100
     if not GOAT_RECRUITMENT_KEY:
         return jsonify({"error": "Recruitment key not configured"}), 500
 
@@ -7862,6 +7889,8 @@ def api_recruitment_sessions():
     outcomes come back as HTTP 200 with {ok:false, reason:'...'} (a full session,
     a closed one) and must NOT be rewritten as errors, while malformed requests
     come back as 4xx with {error:'...'}. Rewriting either would blind the UI."""
+    if not _is_prod_target() and str((request.get_json(silent=True) or {}).get("action", "")).strip() not in ("list", "roster", "no_suitable_list"):
+        return jsonify({"error": NOT_PROD_WRITE_MSG}), 409   # G27-100
     if not GOAT_RECRUITMENT_KEY:
         return jsonify({"error": "Recruitment key not configured"}), 500
 
@@ -10023,6 +10052,8 @@ def _send_welcome_email(cand_id, ein, resend=False):
     'blocked' is not an error in the transport sense — it means the send guard
     (EMAIL_LIVE) is off, nothing reached an inbox, and the operator must be told
     exactly that rather than shown a tick."""
+    if not _is_prod_target():
+        return {"ok": False, "outcome": "failed", "error": NOT_PROD_WRITE_MSG}   # G27-100
     if not GOAT_RECRUITMENT_KEY:
         return {"ok": False, "outcome": "failed",
                 "error": "Recruitment key not configured"}
@@ -10105,6 +10136,8 @@ _PORTAL_OUTCOME_TEXT = {
 
 def _grant_eh_portal_access(cand_id):
     """POST mode "grant" to keypay-portal-access. Returns {ok, outcome, text, error}."""
+    if not _is_prod_target():
+        return {"ok": False, "outcome": "failed", "text": NOT_PROD_WRITE_MSG, "error": NOT_PROD_WRITE_MSG}   # G27-100
     if not GOAT_RECRUITMENT_KEY:
         return {"ok": False, "outcome": "failed", "text": "Recruitment key not configured",
                 "error": "Recruitment key not configured"}
@@ -10385,6 +10418,8 @@ def api_recruitment_convert(cand_id):
     it, so a failure to stamp Supabase afterwards is reported as a warning (the
     crew WAS created) — the operator finishes the status move by hand rather than
     re-running convert and creating a duplicate."""
+    if not _is_prod_target():
+        return jsonify({"error": NOT_PROD_WRITE_MSG}), 409   # G27-100
     cand_id = str(cand_id or "").strip()
     if not cand_id:
         return jsonify({"error": "Missing applicant id"}), 400
@@ -10797,6 +10832,8 @@ def api_recruitment_keypay_commit(cand_id):
     timeout here does NOT mean the write failed; the edge function may have
     completed it. So a timeout is surfaced as outcome-UNKNOWN (504 + code), which
     the dialog renders as "check KeyPay before retrying", never as a failure."""
+    if not _is_prod_target():
+        return jsonify({"error": NOT_PROD_WRITE_MSG}), 409   # G27-100
     if not GOAT_RECRUITMENT_KEY:
         return jsonify({"error": "Recruitment key not configured"}), 500
     cand_id = str(cand_id or "").strip()
@@ -10864,6 +10901,8 @@ def api_recruitment_keypay_adopt_name(cand_id):
     and the token matches the discrepancy the operator was shown. Writes Supabase
     only — no payroll write, so no outcome-unknown hazard and a plain failure is
     honest here."""
+    if not _is_prod_target():
+        return jsonify({"error": NOT_PROD_WRITE_MSG}), 409   # G27-100
     if not GOAT_RECRUITMENT_KEY:
         return jsonify({"error": "Recruitment key not configured"}), 500
     cand_id = str(cand_id or "").strip()
@@ -16826,6 +16865,8 @@ def _jpeg_size(b):
 def _crew_photo_upload(user_id, uploaded_by, jpeg_bytes):
     """Store one passport JPEG via goat-crew-photo (mode "upload"). Returns
     ({id, uploaded_at, width, height, bytes}, None) or (None, err); never raises."""
+    if not _is_prod_target():
+        return None, NOT_PROD_WRITE_MSG   # G27-100
     if not GOAT_RECRUITMENT_KEY:
         return None, "Supabase key not configured"
     import base64
@@ -23957,6 +23998,8 @@ def _booking_docs_call(mode, payload, timeout=20):
     error text is passed through when it sends one, because it is written for
     an operator to read — the 409 on a frozen quote is the example that matters.
     """
+    if not _is_prod_target() and mode not in ("list", "quote_get"):
+        return None, NOT_PROD_WRITE_MSG, 409   # G27-100
     if not GOAT_BOOKING_DOCS_KEY:
         return None, "no booking documents key on this machine", 500
     body = dict(payload)
@@ -24413,6 +24456,8 @@ def api_checkin_mode_set(booking_id):
     set_by_user_id is taken from the session identity and NEVER from the request
     body — a body value is ignored rather than rejected, so a stale or malicious
     caller simply cannot attribute a switch to someone else."""
+    if not _is_prod_target():
+        return jsonify({"error": NOT_PROD_WRITE_MSG}), 409   # G27-100
     bid = _checkin_booking_id(booking_id)
     if bid is None:
         return jsonify({"error": "booking_id must be an integer"}), 400
@@ -26089,6 +26134,8 @@ def ss_grade_change_preview(ss, crew_id, new_grade, wef=None):
 def _grade_log_call(mode, payload, timeout=10):
     """(data, error) for one grade-change-log POST. Uses the rate-card key, as
     call-types does (same trust boundary). Never raises."""
+    if not _is_prod_target() and not mode == "kept":
+        return None, NOT_PROD_WRITE_MSG   # G27-100
     if not GOAT_RATE_CARD_KEY:
         return None, RATE_CARD_KEY_MISSING
     body = dict(payload)
@@ -26283,6 +26330,8 @@ GC_LADDER = (10, 26, 25)
 
 def _pay_level_call(payload, timeout):
     """(status, data) from keypay-pay-level. Status 0 = no response. Never raises."""
+    if not _is_prod_target() and not (payload or {}).get("mode") == "preview":
+        return 409, {"ok": False, "code": "NOT_PRODUCTION", "error": NOT_PROD_WRITE_MSG}   # G27-100
     if not GOAT_RECRUITMENT_KEY:
         return 0, {"ok": False, "code": "NOT_CONFIGURED", "error": "Recruitment key not configured"}
     try:
@@ -27492,6 +27541,8 @@ def _write_audit(action, subject_type, subject_id, detail):
     _keypay_acting_user_id rule). During an admin step-up the human who clicked is
     the stashed pre-elevation crew identity, while the request actually runs as the
     elevated admin account; the row credits the human and records the elevation."""
+    if not _is_prod_target():
+        return                # G27-100: test/dev actions are not written to the live audit log
     try:
         sid    = session.get("sid")
         pre    = _pre_elevation.get(sid) or {}
