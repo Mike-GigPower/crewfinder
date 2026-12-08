@@ -151,6 +151,17 @@ try:
         BASE_URL = _cfg_url.rstrip("/")
 except Exception:
     pass
+
+def _is_prod_target():
+    """True only when THE GOAT is connected to production SmartStaff (G27-99).
+
+    Crew Hub always works against production, so every crew push and message
+    goes to live Crew Hub whatever BASE_URL says. A test or dev record's user id
+    can belong to a real crew member, so from a GOAT pointed at test this would
+    notify a real person (it did: change pushes on 6 and 9 Nov 2026). The same
+    rule as api_admin_send_reset_link. BASE_URL is fixed at startup, so this
+    never changes while the app runs."""
+    return BASE_URL.rstrip("/") == PROD_BASE_URL.rstrip("/")
 CACHE_MAX_AGE_HRS = 24
 # SmartStaff placeholder / house accounts: not real people, so never marked
 # No-show by Import Times (5.137.0, BRIEF rule R6 / D4). Keyed on SmartStaff
@@ -259,7 +270,7 @@ if not os.environ.get("ANTHROPIC_API_KEY"):
 
 # ─── SMARTSTAFF SESSION ───────────────────────────────────────────────────────
 
-APP_VERSION    = "5.137.0"
+APP_VERSION    = "5.137.1"
 VERSION_URL    = "https://raw.githubusercontent.com/Mike-GigPower/crewfinder/main/version.json"
 
 # ─── CREW HUB PUSH (offer notifications) ──────────────────────────────────────
@@ -285,6 +296,8 @@ def gp_notify_offer(crew_id, call, force=False):
     including when the dedup suppressed it. The add-crew and send-sms callers
     ignore the return value, and nothing they see has changed: same dedup, same
     stamp-before-send, same swallowed errors."""
+    if not _is_prod_target():
+        return False          # G27-99: never push from test/dev
     try:
         call_id = call.get("call_id")
         key = (str(crew_id), str(call_id))
@@ -332,6 +345,8 @@ def gp_notify_promotion(crew_id, call):
     seconds. Never raises — the promotion already happened; a push must not break
     the response. Uses the same secret as the offer push, posted to a separate
     /api/push/promote webhook so the portal can word it as 'you're booked'."""
+    if not _is_prod_target():
+        return                # G27-99: never push from test/dev
     try:
         call_id = call.get("call_id")
         key = (str(crew_id), str(call_id))
@@ -393,6 +408,8 @@ def gp_notify_callout(crew_id, call, callout_id):
     Never raises. The call-out already happened; a push failure must not turn a
     successful open into an error."""
     out = {"user_id": crew_id, "result": "failed"}
+    if not _is_prod_target():
+        return out            # G27-99: never push from test/dev
     try:
         call_id = call.get("call_id")
         key = (str(crew_id), str(callout_id))
@@ -478,6 +495,8 @@ def gp_notify_change(crew_id, call, kind):
     the offer push, posted to a separate /api/push/change webhook so the portal
     can word it by kind. The push is only a NUDGE — the card renders the full
     delta from my-shifts / my-backups."""
+    if not _is_prod_target():
+        return                # G27-99: never push from test/dev
     try:
         call_id = call.get("call_id")
         key = (str(crew_id), str(call_id))
@@ -534,6 +553,9 @@ def gp_notify_cancel(crew_id, call, kind):
     Never raises. The cancellation already happened; a push failure must not turn
     a successful write into an error page."""
     out = {"user_id": crew_id, "sent": 0, "reached": False, "why": ""}
+    if not _is_prod_target():
+        out["why"] = "not sent: THE GOAT is connected to test, not production"
+        return out            # G27-99: never push from test/dev
     try:
         r = http.post(
             GP_CANCEL_URL,
@@ -27365,6 +27387,10 @@ def api_admin_crew_message(crew_id):
 
     An empty GP_PUSH_SECRET is an ERROR here, not a silent no-op: a packaged build
     without the secret would otherwise report every send as undelivered."""
+    if not _is_prod_target():
+        return jsonify({"error": "Only available when THE GOAT is connected to "
+                                 "production SmartStaff — test records can match "
+                                 "real crew."}), 409
     ss = get_ss_session()
     if not ss:
         return jsonify({"error": "Not logged in"}), 401
