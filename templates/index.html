@@ -27880,7 +27880,8 @@ function _ctTimeOk(s){
 
 function _ctStatusBadge(st){
   const map = {5:['Confirmed','var(--ok,#10b981)'], 6:['Declined','var(--conflict,#ef4444)'],
-               8:['No-show','var(--conflict,#ef4444)'], 1:['Sent','var(--muted)'], 0:['—','var(--muted)'],
+               8:['No-show','var(--conflict,#ef4444)'], 1:['Sent','var(--muted)'], 0:['Unconfirmed','var(--muted)'],
+               7:['Backup','var(--muted)'],
                9:['Cancelled','#64748b'], 13:['Left standby','var(--muted)'], 14:['Moved','var(--muted)']};
   const e = map[st] || ['—','var(--muted)'];
   return '<span style="font-size:9px;letter-spacing:.5px;color:'+e[1]+'">'+e[0]+'</span>';
@@ -31035,11 +31036,14 @@ function _tiMapPairs(manual){
 // sheet and .xlsx imports keep their rule (any matched row ticks the card).
 function _tiSeedInclude(data, keep, source){
   const inc = {};
-  const probe = {rowOff: {}, rowOnHeld: (keep && keep.rowOnHeld) || {}};
+  const probe = {rowOff: {}, rowOnHeld: (keep && keep.rowOnHeld) || {}, nsPick: (keep && keep.nsPick) || {}};
   (data.calls||[]).forEach(function(c){
+    // A ticked No-show row (5.137.0) is work for the card too, so a call whose
+    // only change on the sheet is a No Show still starts ticked.
     inc[c.call_id] = (keep && keep.include && (c.call_id in keep.include))
       ? keep.include[c.call_id]
-      : (source === 'checkin' ? _tiCallRows(probe, c).length > 0 : c.matched.length > 0);
+      : ((source === 'checkin' ? _tiCallRows(probe, c).length > 0 : c.matched.length > 0)
+         || _tiNsRows(probe, c).length > 0);
   });
   return inc;
 }
@@ -31051,16 +31055,20 @@ function _tiSeedInclude(data, keep, source){
 function _tiOffFeed(c){
   const onFeed = {};
   (c.skipped || []).forEach(function(r){ if(r.ein != null) onFeed[String(r.ein)] = true; });
+  (c.no_show || []).forEach(function(r){ if(r.ein != null) onFeed[String(r.ein)] = true; });
   return (c.roster_only || []).filter(function(r){ return !onFeed[String(r.ein)]; });
 }
 
-// The card's "booked but absent" count. Sheet and .xlsx: every rostered person
-// not matched, as always. Check-in: only people off the feed whose SmartStaff
+// The card's "booked but absent" count. Sheet and .xlsx: rostered people with
+// no row on the sheet at all. A No Show row or a row with blank times IS on the
+// sheet and is already named under its own line ("No-show (N)", "with no times
+// (blank)"), so it is not absent too (5.137.0: before this, each such person
+// was counted twice). Check-in: only people off the feed whose SmartStaff
 // status is not Confirmed (5) — the Confirmed ones are a warning, not a count
 // (_tiMissingConfirmedLines).
 function _tiAbsentExtra(c, source){
-  const ro = c.roster_only || [];
   if(source !== 'checkin'){
+    const ro = _tiOffFeed(c);
     return ro.length ? ro.length+' booked but absent from sheet' : '';
   }
   const n = _tiOffFeed(c).filter(function(r){ return r.status != null && Number(r.status) !== 5; }).length;
@@ -31159,7 +31167,7 @@ async function tiLoadCheckin(bookingId, keep){
     if(data.error){ _tiSay(data.error, 'var(--conflict)'); return; }
     _tiState = {bookingId: bookingId, data: data, include: _tiSeedInclude(data, keep, 'checkin'),
                 rowOff: (keep && keep.rowOff) || {}, rowOnHeld: (keep && keep.rowOnHeld) || {},
-                rowOnAdded: (keep && keep.rowOnAdded) || {},
+                rowOnAdded: (keep && keep.rowOnAdded) || {}, nsPick: (keep && keep.nsPick) || {},
                 source: 'checkin', manual: {}, file: null};
     renderTimesheetImportPreview();
   }catch(e){
@@ -31244,7 +31252,7 @@ async function tiLoadLive(bookingId, manual, keep){
     }
     if(data.error){ _tiSay(data.error, 'var(--conflict)'); return; }
     _tiState = {bookingId: bookingId, data: data, include: _tiSeedInclude(data, keep),
-                rowOff: (keep && keep.rowOff) || {}, source: 'gsheet',
+                rowOff: (keep && keep.rowOff) || {}, nsPick: (keep && keep.nsPick) || {}, source: 'gsheet',
                 manual: manual || {}, file: null};
     renderTimesheetImportPreview();
   }catch(e){
@@ -31272,7 +31280,7 @@ async function tiLoadFile(bookingId, file, manual, keep){
     const data = await res.json();
     if(data.error){ _tiSay(data.error, 'var(--conflict)'); return; }
     _tiState = {bookingId: bookingId, data: data, include: _tiSeedInclude(data, keep),
-                rowOff: (keep && keep.rowOff) || {}, source: 'file',
+                rowOff: (keep && keep.rowOff) || {}, nsPick: (keep && keep.nsPick) || {}, source: 'file',
                 manual: manual || {}, file: file};
     renderTimesheetImportPreview();
   }catch(e){
@@ -31292,7 +31300,7 @@ function _tiIsConfirmed(m){ return Number(m && m.status) === 5 && !_tiPromoPendi
 function _tiPromoPending(m){ return Number(m && m.status) === 5 && !!(m && m.promo_pending); }
 
 function _tiStatusChip(st){
-  const map = {0:['—','var(--muted)'], 1:['SMS Sent','var(--muted)'], 5:['Confirmed','var(--ok,#10b981)'],
+  const map = {0:['Unconfirmed','var(--muted)'], 1:['SMS Sent','var(--muted)'], 5:['Confirmed','var(--ok,#10b981)'],
                6:['Declined','var(--conflict)'], 7:['Backup','var(--muted)'], 8:['No-show','var(--conflict)'],
                9:['Cancelled','#64748b'], 13:['Left standby','var(--muted)'], 14:['Moved','var(--muted)']};
   const e = map[Number(st)] || ['Status '+st,'var(--muted)'];
@@ -31312,6 +31320,57 @@ function _tiRowOn(s, callId, m){
 
 function _tiCallRows(s, c){
   return (c.matched || []).filter(function(m){ return _tiRowOn(s, c.call_id, m); });
+}
+
+// ── NO SHOW FROM THE SHEET (5.137.0, BRIEF Import Times applies No Show) ─────
+// A STATUS = No Show row for someone on the call's roster (c.no_show, built by
+// _build_import_preview, the same for the Google Sheet, the .xlsx and
+// check-in). A ticked one is set to No-show (8) on Write, BEFORE that call's
+// times. Reviewing it here IS Ops confirming it: a No-show is a report Ops
+// confirm, never a silent status change.
+//   R1  only someone Confirmed (5) and not promoted-pending can be ticked
+//       (n.markable). Anyone else shows their status and a disabled box.
+//   R2  a No Show with times typed in (n.had_times) is flagged and starts
+//       unticked. Ops decide.
+// nsPick holds only what the operator changed; anything else is the default.
+function _tiNsOn(s, callId, n){
+  if(!n || !n.markable) return false;
+  const k = callId + ':' + n.user_id;
+  if(s.nsPick && (k in s.nsPick)) return !!s.nsPick[k];
+  return !n.had_times;
+}
+function _tiNsRows(s, c){
+  return (c.no_show || []).filter(function(n){ return _tiNsOn(s, c.call_id, n); });
+}
+function _tiNsName(n){
+  return decodeEntities(String(n.name || ('EIN ' + n.ein)));
+}
+function _tiNsBlock(s, c){
+  const list = c.no_show || [];
+  if(!list.length) return '';
+  const rows = list.map(function(n){
+    const on = _tiNsOn(s, c.call_id, n);
+    const box = n.markable
+      ? '<input type="checkbox" '+(on?'checked':'')+' onchange="tiToggleNs('+c.call_id+','+n.user_id+',this)" style="margin:0 6px 0 0;vertical-align:middle">'
+      : '<input type="checkbox" disabled title="Only someone Confirmed on this call can be marked No-show" style="margin:0 6px 0 0;vertical-align:middle">';
+    const chip = n.markable ? ''
+      : (n.promo_pending ? ' <span style="font-size:9px;letter-spacing:.5px;color:#f59e0b">PROMOTED · NOT ACCEPTED</span>' : ' '+_tiStatusChip(n.status));
+    const flag = n.had_times
+      ? ' <span style="font-size:9px;letter-spacing:.3px;color:#f59e0b">No Show on sheet, but times entered</span>' : '';
+    return '<div style="font-size:11px;padding:2px 0;color:var(--text);'+(on?'':'opacity:.7;')+'">'
+      + box + escapeHtml(_tiNsName(n)) + chip + flag
+      + '</div>';
+  }).join('');
+  return '<div style="border-top:1px solid var(--border);margin-top:6px;padding-top:6px">'
+    + '<div style="font-size:10px;letter-spacing:.5px;color:var(--conflict);padding-bottom:2px">No-show ('+list.length+') — ticked crew are set to No-show on this call when you write.</div>'
+    + rows + '</div>';
+}
+function tiToggleNs(callId, userId, el){
+  if(!_tiState) return;
+  _tiState.nsPick = _tiState.nsPick || {};
+  _tiState.nsPick[callId + ':' + userId] = !!el.checked;
+  if(el.checked) _tiState.include[callId] = true;
+  renderTimesheetImportPreview();
 }
 
 // ── Tabs that did NOT become cards, and why ──────────────────────────────────
@@ -31472,6 +31531,7 @@ function renderTimesheetImportPreview(){
   const s = _tiState, d = s.data;
   const calls = d.calls || [];
   const totalWrite = calls.reduce(function(n,c){ return n + (s.include[c.call_id] ? _tiCallRows(s,c).length + _tiAddedRows(s,c).length : 0); }, 0);
+  const totalNs = calls.reduce(function(n,c){ return n + (s.include[c.call_id] ? _tiNsRows(s,c).length : 0); }, 0);
   let totalFlagged = 0, totalPromo = 0;
 
   const cards = calls.map(function(c){
@@ -31507,18 +31567,19 @@ function renderTimesheetImportPreview(){
     if(flagged.length)       extras.push(flagged.length+' not confirmed in SmartStaff');
     if(promoLocked.length)   extras.push(promoLocked.length+' promoted, not accepted — locked');
     if(c.unmatched.length)   extras.push(c.unmatched.length+' on '+src+', not booked on this call');
-    if(c.skipped.length)     extras.push(c.skipped.length+' with no times (no-show / blank)');
+    if(c.skipped.length)     extras.push(c.skipped.length+' with no times (blank)');
     const absent = _tiAbsentExtra(c, s.source);
     if(absent)               extras.push(absent);
 
     return '<div style="border:1px solid var(--border);border-radius:6px;margin-bottom:10px;background:var(--surface2);padding:10px 12px">'
       + '<div style="display:flex;align-items:center;gap:10px">'
-      + '<input type="checkbox" '+(inc?'checked':'')+((c.matched.length || (c.checkin_added||[]).length)?'':' disabled')+' onchange="tiToggleCall('+c.call_id+',this)">'
+      + '<input type="checkbox" '+(inc?'checked':'')+((c.matched.length || (c.checkin_added||[]).length || (c.no_show||[]).some(function(n){ return n.markable; }))?'':' disabled')+' onchange="tiToggleCall('+c.call_id+',this)">'
       + '<div style="flex:1;min-width:0">'
       + '<div style="font-size:13px;color:var(--text)">'+escapeHtml(c.tab_name)+' <span style="color:var(--muted)">→</span> '+escapeHtml(tiCallLabel(c.call_name, c.call_time, c.call_id))+'</div>'
-      + '<div style="font-size:10px;color:var(--muted)">'+escapeHtml(mappedBy)+' · '+(_tiCallRows(s,c).length + _tiAddedRows(s,c).length)+' to write</div>'
+      + '<div style="font-size:10px;color:var(--muted)">'+escapeHtml(mappedBy)+' · '+(_tiCallRows(s,c).length + _tiAddedRows(s,c).length)+' to write'+(_tiNsRows(s,c).length ? ' · '+_tiNsRows(s,c).length+' to mark No-show' : '')+'</div>'
       + '</div></div>'
-      + (c.matched.length ? '<div style="padding:8px 0 2px">'+matchedList+'</div>' : ((c.checkin_added||[]).length ? '' : '<div style="font-size:11px;color:var(--muted);padding:6px 0">Nothing to write for this call.</div>'))
+      + (c.matched.length ? '<div style="padding:8px 0 2px">'+matchedList+'</div>' : (((c.checkin_added||[]).length || (c.no_show||[]).length) ? '' : '<div style="font-size:11px;color:var(--muted);padding:6px 0">Nothing to write for this call.</div>'))
+      + _tiNsBlock(s, c)
       + (s.source === 'checkin' ? _tiAddedBlock(s, c) + _tiMovedBlock(c) : '')
       + (extras.length ? '<div style="font-size:10px;color:var(--muted);border-top:1px solid var(--border);padding-top:6px;margin-top:4px">'+extras.map(escapeHtml).join(' · ')+'</div>' : '')
       + (s.source === 'checkin' ? _tiCheckinCardNotes(c) : '')
@@ -31550,11 +31611,14 @@ function renderTimesheetImportPreview(){
     + _tiCancelledBlock(d)
     + _tiRecoveredBlock(d)
     + flagNote
+    + (totalNs
+    ? '<div style="font-size:11px;color:var(--conflict);padding:0 0 8px">'+totalNs+' crew will be marked No-show.</div>'
+    : '')
     + (cards || '<div style="color:var(--muted);font-size:12px">No call tabs found.</div>')
     + '<div style="font-size:11px;color:var(--muted);padding-top:4px">'+(s.source === 'checkin' ? 'Calls with nobody on them: ' : 'Ignored support tabs: ')+escapeHtml((d.skipped_tabs||[]).join(', '))+'</div>';
 
   document.getElementById('entity-modal-actions').innerHTML =
-      entityBtn('Write '+totalWrite+' times', "writeTimesImport()", {primary:true, id:'ti-write-btn'})
+      entityBtn('Write '+totalWrite+' times'+(totalNs ? ' · mark '+totalNs+' No-show' : ''), "writeTimesImport()", {primary:true, id:'ti-write-btn'})
     + entityBtn('↻ Choose another', "openTimesImport('"+s.bookingId+"')")
     + entityBtn('Close', 'closeEntityModal()');
 }
@@ -31574,7 +31638,7 @@ function tiPickCall(sel){
   if(!tabName || !callId) return;
   const manual = Object.assign({}, _tiState.manual || {});
   manual[tabName] = callId;
-  const keep = {include: _tiState.include, rowOff: _tiState.rowOff, rowOnHeld: _tiState.rowOnHeld, rowOnAdded: _tiState.rowOnAdded};
+  const keep = {include: _tiState.include, rowOff: _tiState.rowOff, rowOnHeld: _tiState.rowOnHeld, rowOnAdded: _tiState.rowOnAdded, nsPick: _tiState.nsPick};
   if(_tiState.source === 'checkin'){
     tiLoadCheckin(_tiState.bookingId, keep);   // every check-in tab carries its Call ID
   } else if(_tiState.source === 'file'){
@@ -31612,7 +31676,7 @@ async function writeTimesImport(){
   const result = document.getElementById('ti-result');
   const btn = document.getElementById('ti-write-btn');
 
-  const targets = (d.calls||[]).filter(function(c){ return s.include[c.call_id] && (_tiCallRows(s,c).length || _tiAddedRows(s,c).length); });
+  const targets = (d.calls||[]).filter(function(c){ return s.include[c.call_id] && (_tiCallRows(s,c).length || _tiAddedRows(s,c).length || _tiNsRows(s,c).length); });
   if(!targets.length){
     result.style.color = 'var(--conflict)';
     result.innerHTML = 'Nothing selected to write.';
@@ -31621,9 +31685,44 @@ async function writeTimesImport(){
   if(btn) btn.disabled = true;
   result.style.color = 'var(--muted)';
 
-  let done = 0, wrote = 0, failed = 0;
+  let done = 0, wrote = 0, failed = 0, marked = 0;
   const refused = [];
+  const nsFailed = [];   // "Name — Call: why", shown in goatTell at the end
   for(const c of targets){
+    const label = tiCallLabel(c.call_name, c.call_time, c.call_id);
+    // No-show FIRST (5.137.0), one request per call; the server re-checks each
+    // person is still Confirmed and sets them to 8 one at a time.
+    const ns = _tiNsRows(s, c);
+    if(ns.length){
+      result.textContent = 'Marking No-show on '+label+'…';
+      const nameOf = {};
+      ns.forEach(function(n){ nameOf[String(n.user_id)] = _tiNsName(n); });
+      try{
+        const res = await fetch('/api/booking/'+s.bookingId+'/import-times/no-show', {
+          method:'POST', headers:{'Content-Type':'application/json'},
+          body: JSON.stringify({call_id:c.call_id, user_ids: ns.map(function(n){ return n.user_id; })})
+        });
+        let j = {};
+        try{ j = await res.json(); }catch(_){ j = {error: 'unreadable answer (HTTP '+res.status+')'}; }
+        if(j.error || !j.ok){
+          ns.forEach(function(n){ nsFailed.push(_tiNsName(n)+' — '+label+': '+(j.error || 'not marked')); });
+        } else {
+          (j.results || []).forEach(function(r){
+            const nm = nameOf[String(r.user_id)] || ('user '+r.user_id);
+            const n = ns.find(function(x){ return String(x.user_id) === String(r.user_id); });
+            if(r.ok){
+              marked++;
+              // Now status 8: shown as such, and can't be ticked again (R1).
+              if(n){ n.status = 8; n.markable = false; }
+            } else {
+              nsFailed.push(nm+' — '+label+': '+(r.error || 'not marked'));
+            }
+          });
+        }
+      }catch(e){
+        ns.forEach(function(n){ nsFailed.push(_tiNsName(n)+' — '+label+': '+e.message); });
+      }
+    }
     result.textContent = 'Writing '+(done+1)+'/'+targets.length+' — '+tiCallLabel(c.call_name, c.call_time, c.call_id)+'…';
     const rows = _tiCallRows(s, c).map(function(m){
       const row = {user_id:m.user_id, on:m.on, off:m.off, break:m.break, break_night:m.break_night, late:m.late, note:m.note};
@@ -31664,11 +31763,25 @@ async function writeTimesImport(){
     done++;
   }
 
-  result.style.color = (failed || refused.length) ? 'var(--conflict)' : 'var(--ok,#10b981)';
-  result.innerHTML = '✓ Wrote times for '+wrote+' crew across '+(targets.length-failed)+' call'+((targets.length-failed)===1?'':'s')
+  // Re-render so the people just marked show as No-show and can't be ticked
+  // again (and the button count drops), then put the result line back.
+  if(marked) renderTimesheetImportPreview();
+  const out = document.getElementById('ti-result') || result;
+  const btn2 = document.getElementById('ti-write-btn') || btn;
+  const okCalls = targets.length - failed;
+  out.style.color = (failed || refused.length || nsFailed.length) ? 'var(--conflict)' : 'var(--ok,#10b981)';
+  out.innerHTML = '✓ Wrote times for '+wrote+' crew'
+                   + (marked ? (' · marked '+marked+' No-show') : '')
+                   + ' across '+okCalls+' call'+(okCalls===1?'':'s')
                    + (failed?(' · '+failed+' call(s) failed'):'') + '.'
-                   + (refused.length ? ('<br>Not written ('+refused.length+'): '+escapeHtml(refused.join('; '))) : '');
-  if(btn) btn.disabled = false;
+                   + (refused.length ? ('<br>Not written ('+refused.length+'): '+escapeHtml(refused.join('; '))) : '')
+                   + (nsFailed.length ? ('<br>Not marked No-show ('+nsFailed.length+') — see the message.') : '');
+  if(btn2) btn2.disabled = false;
+  if(nsFailed.length){
+    goatTell('Not marked No-show',
+      nsFailed.length+' '+(nsFailed.length===1?'person was':'people were')+' not marked No-show. They are unchanged in SmartStaff:\n\n'
+      + nsFailed.join('\n'));
+  }
 }
 
 async function generateTimesheet(bookingId){

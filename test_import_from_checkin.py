@@ -109,7 +109,7 @@ class Converter(unittest.TestCase):
 
     def test_row_has_exactly_the_parse_crew_row_keys(self):
         want = {"ein", "lastname", "firstname", "status", "on", "off", "break",
-                "break_night", "late", "note", "no_show"}
+                "break_night", "late", "note", "no_show", "had_times"}
         for t in self.parsed["tabs"]:
             for r in t["rows"]:
                 self.assertEqual(set(r), want)
@@ -253,8 +253,11 @@ class ThroughPreview(unittest.TestCase):
         unmatched = {u["ein"] for u in c["unmatched"]}
         self.assertEqual(unmatched, {90008, None})
         skipped = {s["ein"]: s["reason"] for s in c["skipped"]}
-        self.assertEqual(skipped, {90005: "No Show", 90006: "no times in sheet",
-                                   90007: "no times in sheet"})
+        # 5.137.0: a No Show on the roster has its own group (no_show), so the
+        # "no times" group keeps only the blank rows.
+        self.assertEqual(skipped, {90006: "no times in sheet", 90007: "no times in sheet"})
+        ns = {n["ein"]: (n["status"], n["markable"], n["had_times"]) for n in c["no_show"]}
+        self.assertEqual(ns, {90005: (5, True, False)})
 
     def test_existing_keys_are_untouched(self):
         m = [m for m in self.by[90011]["matched"] if m["ein"] == 90002][0]
@@ -511,7 +514,7 @@ class ReviewScreen(unittest.TestCase):
 
     JS = H.extract("_tiIsConfirmed", "_tiPromoPending", "_tiRowOn", "_tiCallRows",
                    "_tiCheckinCardNotes", "_tiFlagChips", "_tiOffFeed", "_tiMissingConfirmedLines",
-                   "_tiRowTimes")
+                   "_tiRowTimes", "_tiNsOn", "_tiNsRows")
 
     def run_js(self, body):
         return H.run("""
@@ -603,10 +606,15 @@ console.log(JSON.stringify(_tiCheckinCardNotes({matched:[], skipped:[],
         src = H.page()
         self.assertIn("(s.source === 'checkin' ? _tiCheckinCardNotes(c) : '')", src)
 
-    def test_absent_count_sheet_and_xlsx_unchanged(self):
+    def test_absent_count_sheet_and_xlsx_leaves_out_rows_on_the_sheet(self):
+        # 5.137.0: 7 rostered, but Foxtrot (blank times) and Echo (No Show) have
+        # a row on the sheet, each named under its own line -- not absent.
         for src in ("gsheet", "file"):
             out = self.run_js2(self.CARD + "console.log(JSON.stringify(_tiAbsentExtra(card, '%s')));" % src)
-            self.assertEqual(out, "7 booked but absent from sheet")
+            self.assertEqual(out, "5 booked but absent from sheet")
+        out = self.run_js2("console.log(JSON.stringify(_tiAbsentExtra({skipped:[], roster_only:[{ein:1}],"
+                           " no_show:[{ein:1, user_id:7}]}, 'gsheet')));")
+        self.assertEqual(out, "")
         out = self.run_js2("console.log(JSON.stringify(_tiAbsentExtra({roster_only:[]}, 'gsheet')));")
         self.assertEqual(out, "")
 

@@ -152,6 +152,20 @@ try:
 except Exception:
     pass
 CACHE_MAX_AGE_HRS = 24
+# SmartStaff placeholder / house accounts: not real people, so never marked
+# No-show by Import Times (5.137.0, BRIEF rule R6 / D4). Keyed on SmartStaff
+# userID -- not EIN, not name. 5227 is "Casper the Ghost", the same id on prod
+# and test, and he does appear on generated Google Sheets.
+PLACEHOLDER_USER_IDS = frozenset({5227})
+
+
+def _is_placeholder_user(user_id):
+    try:
+        return int(user_id) in PLACEHOLDER_USER_IDS
+    except (TypeError, ValueError):
+        return False
+
+
 IMPORT_LOG_FILE = os.path.join(BASE_DIR, "import_log.json")
 TIMESHEET_TEMPLATE_FILE = os.path.join(BASE_DIR, "crew_master_template.xlsx")  # bundled; cloned per call by the generator
 
@@ -245,7 +259,7 @@ if not os.environ.get("ANTHROPIC_API_KEY"):
 
 # ─── SMARTSTAFF SESSION ───────────────────────────────────────────────────────
 
-APP_VERSION    = "5.136.0"
+APP_VERSION    = "5.137.0"
 VERSION_URL    = "https://raw.githubusercontent.com/Mike-GigPower/crewfinder/main/version.json"
 
 # ─── CREW HUB PUSH (offer notifications) ──────────────────────────────────────
@@ -22907,13 +22921,49 @@ def _build_import_preview(ss, booking_id, parsed, manual_map=None):
         roster_ein = rosters.get(best["call_id"], {})
         matched_eins = set()
         rows_matched, rows_skipped, rows_unmatched = [], [], []
+        # STATUS = No Show rows for people on this call's roster (5.137.0,
+        # BRIEF Import Times applies No Show). Listed for review, never written
+        # by the preview: a ticked one is set to No-show (8) by the write step,
+        # after the operator has seen it -- the review IS Ops confirming it.
+        #   markable  -- Confirmed (5) and not promoted-pending (R1). Anyone
+        #                else is shown with their status and cannot be ticked.
+        #   had_times -- No Show AND times typed on the sheet (R2): shown
+        #                flagged and left unticked, so Ops decide.
+        # A No Show whose EIN is not on the roster goes to `unmatched` (R4),
+        # "on sheet, not booked on this call"; nothing is applied for them.
+        rows_no_show = []
 
         for r in tab["rows"]:
             ein = r.get("ein")
             nm = ((r.get("lastname") or "") + ", " + (r.get("firstname") or "")).strip(", ")
-            if r.get("no_show") or not r.get("on"):
-                rows_skipped.append({"ein": ein, "name": nm,
-                                     "reason": ("No Show" if r.get("no_show") else "no times in sheet")})
+            if r.get("no_show") and ein is not None and ein in roster_ein \
+               and _is_placeholder_user(roster_ein[ein].get("user_id")):
+                # R6: a placeholder account (Casper) is never offered for
+                # No-show. Today's behaviour: counted under "with no times".
+                rows_skipped.append({"ein": ein, "name": nm, "reason": "no times in sheet"})
+                continue
+            if r.get("no_show"):
+                if ein is not None and ein in roster_ein:
+                    m = roster_ein[ein]
+                    pp = bool(m.get("promo_pending", False))
+                    try:
+                        st_int = int(m.get("status"))
+                    except (TypeError, ValueError):
+                        st_int = None
+                    rows_no_show.append({
+                        "user_id":       m["user_id"],
+                        "ein":           ein,
+                        "name":          m["name"],
+                        "status":        m.get("status"),
+                        "promo_pending": pp,
+                        "had_times":     bool(r.get("had_times")),
+                        "markable":      st_int == 5 and not pp,
+                    })
+                else:
+                    rows_unmatched.append({"ein": ein, "name": nm})
+                continue
+            if not r.get("on"):
+                rows_skipped.append({"ein": ein, "name": nm, "reason": "no times in sheet"})
                 continue
             if ein is not None and ein in roster_ein:
                 matched_eins.add(ein)
@@ -22952,6 +23002,7 @@ def _build_import_preview(ss, booking_id, parsed, manual_map=None):
             "map_by":        map_by,
             "matched":       rows_matched,
             "skipped":       rows_skipped,
+            "no_show":       rows_no_show,
             "unmatched":     rows_unmatched,
             "roster_only":   roster_only,
         })
@@ -23469,6 +23520,90 @@ def api_import_times_add_crew(booking_id):
     if result.get("moved") or result.get("booked"):
         _schedule_cache.clear()
     return jsonify(result), (200 if result["ok"] else 409)
+
+
+def import_mark_no_show(ss, call_id, user_ids):
+    """Import Times, ticked No-show rows on ONE call (5.137.0): set each person
+    to No-show (8) through ss_update_crew_status(), the same write as Confirm
+    No-show and the Booked Crew dropdown. No second status writer.
+
+    Re-checks the roster first (one get-call-times.php read): only someone
+    still Confirmed (5), and not promoted-pending, is marked. Anyone whose
+    status changed since the preview is skipped and named, never written. If
+    the roster can't be read nobody is marked: guessing here would set the
+    wrong person's status. The writes then go one at a time, in order.
+
+    Once a person is 8, any open boss No-show report for them stops counting:
+    goat_unresolved_no_shows_by_call() (time-submission-graph.php) only counts
+    a report while call_crew_map.status = 5, and it feeds both
+    ops-times-outstanding.php's no_show_count and accept-call-times.php's 409.
+
+    Returns {ok, call_id, results: [{user_id, ok, marked?, skipped?, error?}]}.
+    ok is False only when the roster could not be read."""
+    ct, err = ss_get_call_times(ss, call_id)
+    if err or not isinstance(ct, dict):
+        return {"ok": False, "call_id": call_id,
+                "error": "Couldn't re-read the call's crew: %s" % (err or "bad answer"),
+                "results": []}
+    now = {}
+    for cm in ct.get("crew", []) or []:
+        try:
+            now[int(cm.get("user_id"))] = cm
+        except (TypeError, ValueError):
+            continue
+    results = []
+    for uid in user_ids:
+        if _is_placeholder_user(uid):
+            # R6, re-checked at write time: never send a placeholder to 8.
+            results.append({"user_id": uid, "ok": False, "skipped": True,
+                            "error": "placeholder account, never marked No-show"})
+            continue
+        cm = now.get(uid)
+        if cm is None:
+            results.append({"user_id": uid, "ok": False, "skipped": True,
+                            "error": "no longer on this call"})
+            continue
+        try:
+            st = int(cm.get("status"))
+        except (TypeError, ValueError):
+            st = None
+        if st != 5 or cm.get("promo_pending"):
+            why = ("promoted, not accepted" if (st == 5 and cm.get("promo_pending"))
+                   else "status changed since the review (now %s)" % cm.get("status"))
+            results.append({"user_id": uid, "ok": False, "skipped": True, "error": why})
+            continue
+        res, uerr = ss_update_crew_status(ss, call_id, uid, 8)
+        if uerr:
+            results.append({"user_id": uid, "ok": False, "error": uerr})
+        elif isinstance(res, dict) and res.get("ok") is False:
+            # update-crew-status.php only answers 409 for a refused Promote,
+            # which a move to 8 never is. Kept so a refusal never reads as done.
+            results.append({"user_id": uid, "ok": False,
+                            "error": res.get("error") or "refused"})
+        else:
+            results.append({"user_id": uid, "ok": True, "marked": True})
+    return {"ok": True, "call_id": call_id, "results": results}
+
+
+@app.route("/api/booking/<booking_id>/import-times/no-show", methods=["POST"])
+@require_cohort("admin")
+def api_import_times_no_show(booking_id):
+    """Import Times, ticked No-show rows on one call: body {call_id, user_ids}.
+    The review calls it once per call, BEFORE that call's times write.
+    booking_id is for URL symmetry with the other import routes."""
+    ss = get_ss_session()
+    if not ss:
+        return jsonify({"error": "Not logged in"}), 401
+    body = request.get_json(force=True) or {}
+    try:
+        call_id = int(body.get("call_id"))
+        user_ids = [int(u) for u in (body.get("user_ids") or [])]
+    except (TypeError, ValueError):
+        return jsonify({"error": "call_id and user_ids must be integers"}), 400
+    if not user_ids:
+        return jsonify({"error": "user_ids is empty"}), 400
+    result = import_mark_no_show(ss, call_id, user_ids)
+    return jsonify(result), (200 if result["ok"] else 502)
 
 
 class _CallTimesRecorder(object):

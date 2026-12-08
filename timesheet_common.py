@@ -223,9 +223,14 @@ def parse_crew_row(get_cell, col):
     get_cell(column_index_1based) -> the raw cell value (None if empty/out of range).
     col -> the header_map() for this tab.
 
-    The returned dict shape is unchanged from the original .xlsx parser:
+    The returned dict shape is the original .xlsx parser's, plus had_times:
       {ein, lastname, firstname, status, on, off, break, break_night, late, note,
-       no_show}
+       no_show, had_times}
+
+    had_times (5.137.0): True only on a No Show row that ALSO has an on or off
+    time typed in. on/off stay None on every No Show row, exactly as before, so
+    nothing written changes; the flag only lets the review say "No Show on
+    sheet, but times entered" instead of the conflict being invisible.
     """
     last = get_cell(col["lastname"]) if "lastname" in col else None
     ein_raw = get_cell(col["ein"]) if "ein" in col else None
@@ -246,16 +251,20 @@ def parse_crew_row(get_cell, col):
 
     first = get_cell(col["firstname"]) if "firstname" in col else None
 
+    raw_on = to_clock(get_cell(col["on"])) if "on" in col else None
+    raw_off = to_clock(get_cell(col["off"])) if "off" in col else None
+
     return {
         "ein":         ein,
         "lastname":    str(last).strip() if last is not None else "",
         "firstname":   str(first).strip() if first is not None else "",
         "status":      status,
-        "on":          (None if no_show else to_clock(get_cell(col["on"]))) if "on" in col else None,
-        "off":         (None if no_show else to_clock(get_cell(col["off"]))) if "off" in col else None,
+        "on":          None if no_show else raw_on,
+        "off":         None if no_show else raw_off,
         "break":       to_duration(get_cell(col["break"])) if "break" in col else "00:00",
         "break_night": to_duration(get_cell(col["break_night"])) if "break_night" in col else "00:00",
         "late":        1 if status.lower() == "late" else 0,
         "note":        note,
         "no_show":     no_show,
+        "had_times":   bool(no_show and (raw_on or raw_off)),
     }

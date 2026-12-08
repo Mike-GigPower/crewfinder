@@ -156,6 +156,10 @@ def convert_row(row):
         "late":        late,
         "note":        row.get("note") or "",
         "no_show":     no_show,
+        # Same meaning as parse_crew_row's: a No Show that also carries times.
+        # Check-in gives a no_show row no paid times today, so this is False in
+        # practice; kept so all three sources build the same row shape (R5).
+        "had_times":   bool(no_show and (row.get("paid_on") or row.get("paid_off"))),
     }
 
 
