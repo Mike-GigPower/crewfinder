@@ -1,6 +1,6 @@
 {
-  "version": "5.136.0",
-  "release_date": "2026-12-03",
-  "dmg_url": "https://github.com/Mike-GigPower/crewfinder/releases/download/v5.136.0/TheGOAT.dmg",
-  "release_notes": "Performance has moved from Today to Accounting › Dashboard. Owners can give someone the dashboard on its own in Accounting › Access."
+  "version": "5.137.0",
+  "release_date": "2026-12-08",
+  "dmg_url": "https://github.com/Mike-GigPower/crewfinder/releases/download/v5.137.0/TheGOAT.dmg",
+  "release_notes": "Import Times now marks No Show crew as No-show after you review them, from the Google Sheet, an uploaded workbook or check-in."
 }
