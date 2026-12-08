@@ -1,6 +1,6 @@
 {
-  "version": "5.137.0",
+  "version": "5.137.1",
   "release_date": "2026-12-08",
-  "dmg_url": "https://github.com/Mike-GigPower/crewfinder/releases/download/v5.137.0/TheGOAT.dmg",
-  "release_notes": "Import Times now marks No Show crew as No-show after you review them, from the Google Sheet, an uploaded workbook or check-in."
+  "dmg_url": "https://github.com/Mike-GigPower/crewfinder/releases/download/v5.137.1/TheGOAT.dmg",
+  "release_notes": "THE GOAT now sends Crew Hub notifications only when connected to production SmartStaff, so testing can no longer reach real crew. Nothing changes in everyday use."
 }
