@@ -120,6 +120,15 @@
 
 	$is_ops = ($cohort === 'admin' || $cohort === 'leadership' || $cohort === 'operations');
 
+	/*
+	/* OWN ROW ONLY (Mike, 9 Dec 2026). Someone confirmed on a Crew Boss call
+	/* where another person is ticked may send their OWN time. They get the
+	/* form with their row alone: no one else's name, times or No-show, and
+	/* no added-by-EIN rows. submit-call-times.php enforces the same limit.
+	*/
+
+	$ownOnly = false;
+
 	if (!$is_ops)
 	{
 		$es = goat_time_entry_scope_for($actor, array($callID));
@@ -131,7 +140,19 @@
 
 		if (!in_array($callID, $es['call_ids']))
 		{
-			goat_json_error(403, 'You are not the person entering times for this call');
+			$or = goat_own_row_calls_for($actor, array($callID));
+
+			if (!$or['ok'])
+			{
+				goat_json_error(500, 'time-entry scope lookup failed: ' . $or['error']);
+			}
+
+			if (!in_array($callID, $or['call_ids']))
+			{
+				goat_json_error(403, 'You are not the person entering times for this call');
+			}
+
+			$ownOnly = true;
 		}
 	}
 
@@ -228,6 +249,11 @@
 		if ($uid <= 0)
 		{
 			continue;
+		}
+
+		if ($ownOnly && $uid !== (int) $actor)
+		{
+			continue;   /* own row only: nobody else on the roster */
 		}
 
 		/*
@@ -446,7 +472,7 @@
 	/* from query 2, which only sees people who ARE on the call.
 	*/
 
-	$unbookedIDs = mct_unbooked_ids($subByUser, $matched);
+	$unbookedIDs = $ownOnly ? array() : mct_unbooked_ids($subByUser, $matched);
 
 	$unbooked = array();
 
@@ -508,7 +534,7 @@
 	/* accept-call-times.php, which asks the same helper itself.
 	*/
 
-	$ns      = goat_unresolved_no_shows_by_call(array($callID));
+	$ns      = $ownOnly ? array('ok' => false) : goat_unresolved_no_shows_by_call(array($callID));
 	$noShows = null;
 
 	if ($ns['ok'])
@@ -532,7 +558,9 @@
 		'crew'        => $crew,
 		'unbooked'    => $unbooked,
 		'outstanding' => $outstanding,
-		'no_shows'    => $noShows
+		'no_shows'    => $noShows,
+		/* 1 = the viewer may send their own row only (see the gate above) */
+		'own_row_only' => $ownOnly ? 1 : 0
 	));
 
 ?>

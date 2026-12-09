@@ -318,6 +318,29 @@
 	foreach ($es['call_ids'] as $cid) { $entrySet[(int) $cid] = true; }
 
 	/*
+	/* OWN ROW ONLY (Mike, 9 Dec 2026): a Crew Boss call this user is on where
+	/* someone else is ticked. They may enter their own time there, so the
+	/* call carries can_enter_times 1 and own_row_only 1. Marked 'own' here so
+	/* the leaf builder can tell it from full entry. A failed lookup is a 500,
+	/* as above.
+	*/
+
+	$or = goat_own_row_calls_for($userID, $order);
+
+	if (!$or['ok'])
+	{
+		goat_json_error(500, 'time-entry scope lookup failed: ' . $or['error']);
+	}
+
+	foreach ($or['call_ids'] as $cid)
+	{
+		if (!isset($entrySet[(int) $cid]))
+		{
+			$entrySet[(int) $cid] = 'own';
+		}
+	}
+
+	/*
 	/* QUERY 2 of 3 — the rosters. ONE query over every SCOPE call that
 	/* survived the window, grouped into callID -> [crew] in PHP. Boss calls
 	/* are containers and get no roster of their own, so they are excluded
@@ -511,6 +534,7 @@
 		$crew = isset($crewByCall[$cid]) ? $crewByCall[$cid] : array();
 
 		$info['can_enter_times'] = isset($entrySet[$cid]) ? 1 : 0;
+		$info['own_row_only']    = (isset($entrySet[$cid]) && $entrySet[$cid] === 'own') ? 1 : 0;
 
 		$confirmed = 0;
 		$standby   = 0;

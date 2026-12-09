@@ -177,9 +177,31 @@
 		sct_fail(500, 'Internal Server Error', 'time-entry scope lookup failed: ' . $es['error'], array());
 	}
 
+	/*
+	/* OWN ROW ONLY (Mike, 9 Dec 2026). Not the person entering this call's
+	/* times, but confirmed on it and it is a live Crew Boss call where someone
+	/* else is ticked: they may send their OWN time. Every row must then be
+	/* their own booked row, with no No-show. Checked again per row below,
+	/* after validation, so nothing about anyone else can be written.
+	*/
+
+	$ownOnly = false;
+
 	if (!in_array($callID, $es['call_ids']))
 	{
-		sct_fail(403, 'Forbidden', 'You are not the person entering times for this call', array());
+		$or = goat_own_row_calls_for($actor, array($callID));
+
+		if (!$or['ok'])
+		{
+			sct_fail(500, 'Internal Server Error', 'time-entry scope lookup failed: ' . $or['error'], array());
+		}
+
+		if (!in_array($callID, $or['call_ids']))
+		{
+			sct_fail(403, 'Forbidden', 'You are not the person entering times for this call', array());
+		}
+
+		$ownOnly = true;
 	}
 
 	if (!isset($payload->rows) || !is_array($payload->rows) || count($payload->rows) === 0)
@@ -269,6 +291,14 @@
 		if ($v['clean'] !== null && $v['clean']['no_show'] && (int) $v['clean']['userID'] === (int) $actor)
 		{
 			$errors[] = "You can't report yourself as a No-show.";
+		}
+
+		/* own row only: the actor's own booked row, nothing else */
+
+		if ($ownOnly && $v['clean'] !== null
+		    && ((int) $v['clean']['userID'] !== (int) $actor || $v['clean']['unbooked'] || $v['clean']['no_show']))
+		{
+			$errors[] = 'You can only send your own time for this call.';
 		}
 
 		if ($v['clean'] !== null)

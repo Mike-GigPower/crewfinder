@@ -1415,6 +1415,94 @@
 			return array('ok' => true, 'error' => '', 'call_ids' => $out);
 		}
 
+		/*
+		/* OWN ROW ONLY — Mike, 9 Dec 2026: "If someone else on a Crew Boss
+		/* call is ticked, should everyone else on it be able to enter their
+		/* own time too? Yes."
+		/*
+		/*   array('ok' => bool, 'error' => string, 'call_ids' => list of int)
+		/*
+		/* Of the calls asked about: the LIVE Crew Boss calls this user is
+		/* confirmed on (status 5, not promo-pending) where they are NOT one of
+		/* the people entering the whole call's times. On these they may send
+		/* their own row and nobody else's. A call the user may enter in full
+		/* (goat_time_entry_calls) is never in this list, so a caller checks
+		/* that first.
+		/*
+		/* A failed lookup is ok === false and every caller returns a 500 on
+		/* it (review R1), never a refusal.
+		*/
+
+		function goat_own_row_calls_for($userID, $callIDs)
+		{
+			$ok   = array('ok' => true,  'error' => '', 'call_ids' => array());
+			$fail = array('ok' => false, 'error' => '', 'call_ids' => array());
+
+			$userID = (int) $userID;
+			$ids    = goat_sg_clean_ids(is_array($callIDs) ? $callIDs : array());
+
+			if ($userID <= 0 || count($ids) === 0)
+			{
+				return $ok;
+			}
+
+			$res = mysql_query("SELECT c.id AS n, c.call_name AS call_name,
+			                           " . goat_sg_cancelled_sql('c') . " AS cancelled_at
+			                    FROM call_crew_map ccm
+			                    INNER JOIN calls c ON c.id = ccm.callID
+			                    LEFT JOIN call_promo_ack cpa
+			                           ON cpa.callID = ccm.callID
+			                          AND cpa.userID = ccm.userID
+			                          AND cpa.acked_at IS NULL
+			                    WHERE ccm.userID = " . $userID . "
+			                      AND ccm.status = 5
+			                      AND cpa.id IS NULL
+			                      AND ccm.callID IN (" . implode(',', $ids) . ")");
+
+			if ($res === false)
+			{
+				$fail['error'] = 'own row lookup failed: ' . mysql_error();
+				return $fail;
+			}
+
+			$cand = array();
+
+			while ($row = mysql_fetch_object($res))
+			{
+				if ((int) $row->n > 0 && goat_boss_call_is_live($row->call_name, $row->cancelled_at))
+				{
+					$cand[(int) $row->n] = true;
+				}
+			}
+
+			if (count($cand) === 0)
+			{
+				return $ok;
+			}
+
+			$t = goat_call_tiers(array_keys($cand));
+
+			if (!$t['ok'])
+			{
+				$fail['error'] = $t['error'];
+				return $fail;
+			}
+
+			$out = array();
+
+			foreach ($t['by_call'] as $cid => $info)
+			{
+				if (isset($cand[$cid]) && !isset($info['entry_how'][$userID]))
+				{
+					$out[] = (int) $cid;
+				}
+			}
+
+			sort($out);
+
+			return array('ok' => true, 'error' => '', 'call_ids' => $out);
+		}
+
 		function goat_time_entry_scope($userID)
 		{
 			$d = goat_boss_scope_detail_result($userID);
