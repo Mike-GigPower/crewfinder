@@ -8,6 +8,13 @@
 	include('cohort.php');
 
 	/*
+	/* Gig Power office contact (SmartStaff contact 8051). A booking saved with no
+	/* on-site contact points crew at the office, not the customer's booking
+	/* contact. Mike, 9 Dec 2026. */
+
+	define('GP_OFFICE_CONTACT_ID', 8051);
+
+	/*
 	/* JSON response */
 
 	header('Content-Type: application/json');
@@ -36,7 +43,8 @@
 	/*
 	/* Field map (verified against add-booking.php action=edit):
 	/*   bookings : name, creation_date (unix), customerID, userID = CONTACT,
-	/*              onsiteUserID (falls back to contact), venueID, notes, reference
+	/*              onsiteUserID (falls back to the Gig Power office, 8051),
+	/*              venueID, notes, reference
 	/*
 	/* Booking id comes in via ?id=N (mirrors get-booking.php / SmartStaff's own
 	/* /bookings/edit/N). Body is JSON {booking:{...fields...}}.
@@ -126,7 +134,7 @@
 
 	/* ---- update booking (mirrors add-booking.php action=edit, minus status) ---- */
 
-	if (!$onsite) $onsite = intval($b->contact_id);   /* onsite falls back to contact */
+	if (!$onsite) $onsite = GP_OFFICE_CONTACT_ID;   /* onsite falls back to the office */
 
 	$bookingData = array(
 		'name'          => $db->sc(P($b, 'name', '')),
