@@ -20,7 +20,7 @@ Two modes, chosen with the buttons at the top: **✎ Manual** (the default) and 
 
 ### Customer and venue
 
-**Customer**, **Contact** and **Venue** are all required. **On-site Contact** is optional and defaults to the booking contact if you leave it blank. Each has a **+ Add** link if what you need is not in the list yet.
+**Customer**, **Contact** and **Venue** are all required. **On-site Contact** is optional and defaults to the Gig Power office if you leave it blank. Each has a **+ Add** link if what you need is not in the list yet.
 
 ### Calls
 
@@ -59,13 +59,15 @@ Anything it objects to appears in the **Validation errors** box on the left.
 
 > **⚠ One thing to watch.** The Booking Date shown here is read from the file once and **is not updated when you edit a call's date**. The booking is actually created on the earliest date across your edited calls. If you re-date the earliest call, the booking will land on your new date, not the one still displayed. Check the dates in the Calls table, not this field.
 
-**🔗 SmartStaff Matching** gives you four dropdowns — Customer, Contact, Onsite Contact, Venue — each marked **✓ matched** or **⚠ select manually**, with the name from the file underneath so you can see what it was trying to match. Only **Customer** and **Venue** have to be set for the button to enable.
+**🔗 SmartStaff Matching** gives you four dropdowns — Customer, Contact, Onsite Contact, Venue — each marked **✓ matched** or **⚠ select manually**, with the name from the file underneath so you can see what it was trying to match. **Customer**, **Contact** and **Venue** all have to be set for the button to enable.
+
+**On-site Contact** defaults to the Gig Power office. When the estimate names nobody on-site the dropdown is left blank and marked *defaults to Gig Power office* rather than **⚠ select manually** — it is optional, so that is not a problem to fix. Pick someone if you want a named person on site instead.
 
 **📞 Calls** is fully editable. Call name, date, start time, duration, crew required and notes can all be changed, rows can be deleted with **✕**, and **+ Add call** adds one the estimate missed. Only the crew type is fixed — rows you add yourself are tagged "added" instead.
 
 **📦 Non-labour Items** is read-only. Each becomes an **Other** call with no time, no length and zero crew required, carrying the item description and a computed `Qty × price` line in its notes.
 
-**⬆ Create in SmartStaff** tells you what is still missing while it is disabled: *Select customer and venue to continue*, *Select a call name for all lines (2 remaining)*, *3 calls missing a date*, *1 call with an invalid start time*.
+**⬆ Create in SmartStaff** tells you what is still missing while it is disabled: *Select customer, contact and venue to continue*, *Select a call name for all lines (2 remaining)*, *3 calls missing a date*, *1 call with an invalid start time*.
 
 ### What you get
 
