@@ -279,7 +279,7 @@ if not os.environ.get("ANTHROPIC_API_KEY"):
 
 # ─── SMARTSTAFF SESSION ───────────────────────────────────────────────────────
 
-APP_VERSION    = "5.137.3"
+APP_VERSION    = "5.138.0"
 VERSION_URL    = "https://raw.githubusercontent.com/Mike-GigPower/crewfinder/main/version.json"
 
 # ─── CREW HUB PUSH (offer notifications) ──────────────────────────────────────
@@ -1602,6 +1602,15 @@ def travel_minutes_error(minutes):
     if minutes <= 0 or minutes % 15:
         return "Travel time is set in 15-minute steps, more than zero."
     return None
+
+# ─── GIG POWER OFFICE CONTACT ─────────────────────────────────────────────────
+# SmartStaff contact 8051 ("Gig Power", username PowerG). A booking saved with
+# no on-site contact points crew at the office, not the customer's booking
+# contact. create-booking.php / update-booking.php apply this default
+# themselves, so this constant is only for the legacy scrape path below, which
+# posts to SmartStaff's own /bookings/add form. Not a config toggle.
+# Mike, 9 Dec 2026.
+GP_OFFICE_CONTACT_ID = "8051"
 
 # ─── BULK ENDPOINTS (SmartStaff /ajax/crew/*) ─────────────────────────────────
 # When True, the app will try the new bulk SmartStaff endpoints first and fall
@@ -5304,6 +5313,11 @@ def ss_create_booking(ss, booking_data):
 
     Field names confirmed from /bookings/add form inspection:
       name, creation_date, reference, status, customer, contact, onsiteUserID, venue
+
+    A blank onsite_contact_id is posted as the Gig Power office
+    (GP_OFFICE_CONTACT_ID) so this path agrees with create-booking.php, which
+    applies the same default server-side. SmartStaff's own form handler has no
+    such default and its behaviour on a blank value is unverified.
     """
     resp = ss.get(f"{BASE_URL}/bookings/add")
     soup = BeautifulSoup(resp.text, "html.parser")
@@ -5323,7 +5337,7 @@ def ss_create_booking(ss, booking_data):
         "notes":         booking_data.get("notes", ""),
         "customer":      booking_data.get("customer_id", ""),
         "contact":       booking_data.get("contact_id", ""),
-        "onsiteUserID":  booking_data.get("onsite_contact_id", ""),
+        "onsiteUserID":  booking_data.get("onsite_contact_id", "") or GP_OFFICE_CONTACT_ID,
         "venue":         booking_data.get("venue_id", ""),
         "action":        "add",
     })
@@ -20007,15 +20021,17 @@ def api_import_validate():
         customer.get("contact_name", ""), contacts,
         scoped_contacts, default_contact, use_default=True)
 
-    # Onsite contact: if the export didn't supply one, fall back to the booking
-    # contact name so the onsite field matches/displays the same person. Scope
-    # to the same customer but don't auto-default — onsite may be a different
-    # person than the customer's default contact.
-    onsite_contact_name   = (event.get("onsite_contact") or "").strip() \
-        or (customer.get("contact_name") or "").strip()
-    onsite_contact_match  = _scoped_contact_match(
-        onsite_contact_name, contacts,
-        scoped_contacts, default_contact, use_default=False)
+    # Onsite contact: only ever the on-site contact the file itself names. A
+    # blank stays blank — create/update-booking.php then store the Gig Power
+    # office — so there is nothing to pre-fill and no empty name to run over
+    # every contact. Scope to the same customer but don't auto-default — onsite
+    # may be a different person than the customer's default contact.
+    onsite_contact_name   = (event.get("onsite_contact") or "").strip()
+    onsite_contact_match  = None
+    if onsite_contact_name:
+        onsite_contact_match = _scoped_contact_match(
+            onsite_contact_name, contacts,
+            scoped_contacts, default_contact, use_default=False)
 
     # Earliest date for booking date field
     dates = [ll["date"] for ll in lines if ll.get("date")]
@@ -20135,8 +20151,8 @@ def api_import_start():
     call_names        = body.get("call_names", {})  # {line_id: call_name} — operator-selected (may be partial)
     call_edits        = body.get("call_edits")     # 5.39.0+ full per-call edits; None from an older client
 
-    if not payload or not customer_id or not venue_id:
-        return jsonify({"error": "Missing payload, customer_id, or venue_id"}), 400
+    if not payload or not customer_id or not contact_id or not venue_id:
+        return jsonify({"error": "Missing payload, customer_id, contact_id, or venue_id"}), 400
 
     original_lines = payload.get("labour_lines", [])
 

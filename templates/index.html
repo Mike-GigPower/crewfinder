@@ -750,6 +750,7 @@ th.crew-sort:hover,th.crew-sort.on{color:var(--accent)}
 .mb-call-rm:hover{border-color:var(--conflict);color:var(--conflict)}
 .import-match-ok{font-size:10px;color:var(--available);display:flex;align-items:center;gap:4px}
 .import-match-warn{font-size:10px;color:var(--warn);display:flex;align-items:center;gap:4px}
+.import-match-note{font-size:10px;color:var(--muted);display:flex;align-items:center;gap:4px}
 .import-field-shadow{font-size:10px;color:var(--muted);margin-top:3px;padding-left:2px;font-style:italic;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .import-calls-table{width:100%;border-collapse:collapse;font-size:11px}
 .import-calls-table th{font-size:9px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);padding:6px 10px;text-align:left;border-bottom:1px solid var(--border);background:var(--surface2)}
@@ -14132,15 +14133,21 @@ function renderImportPreview(data){
       '<span class="import-match-warn">⚠ select manually</span>';
   }
 
-  // Onsite Contact dropdown (from event.onsite_contact — same contacts list)
+  // Onsite Contact dropdown (from event.onsite_contact — same contacts list,
+  // but its own empty first option: blank here means the Gig Power office, not
+  // "pick someone"). Optional, so a blank in the file is a neutral note.
   const onsiteContactSel = document.getElementById('match-onsite-contact');
-  onsiteContactSel.innerHTML = contactOptions;
+  onsiteContactSel.innerHTML = '<option value="">-- defaults to Gig Power office --</option>' +
+    m.contacts.map(c => `<option value="${c.id}">${escapeHtml(decodeEntities(c.name))}</option>`).join('');
   document.getElementById('onsite-contact-shadow').textContent =
     m.onsite_contact_name ? `From file: ${m.onsite_contact_name}` : '';
   if(m.onsite_contact_matched && m.onsite_contact_id){
     onsiteContactSel.value = m.onsite_contact_id;
     document.getElementById('onsite-contact-match-status').innerHTML =
       '<span class="import-match-ok">✓ matched</span>';
+  } else if(!(m.onsite_contact_name || '').trim()){
+    document.getElementById('onsite-contact-match-status').innerHTML =
+      '<span class="import-match-note">defaults to Gig Power office</span>';
   } else {
     document.getElementById('onsite-contact-match-status').innerHTML =
       '<span class="import-match-warn">⚠ select manually</span>';
@@ -14353,8 +14360,9 @@ function icCollectEdits(){
 }
 
 function updateImportReadiness(){
-  const custOk  = !!document.getElementById('match-customer')?.value;
-  const venueOk = !!document.getElementById('match-venue')?.value;
+  const custOk    = !!document.getElementById('match-customer')?.value;
+  const contactOk = !!document.getElementById('match-contact')?.value;
+  const venueOk   = !!document.getElementById('match-venue')?.value;
   const rows    = icRows();
   // A booking may legitimately have zero labour calls (non-labour only), so an
   // empty table is only an error when there are no non-labour items either.
@@ -14367,9 +14375,10 @@ function updateImportReadiness(){
   const btn  = document.getElementById('btn-start-import');
   const note = document.getElementById('import-action-note');
   if(!btn) return;
-  btn.disabled = !(custOk && venueOk && rowsOk && _importPayload);
+  btn.disabled = !(custOk && contactOk && venueOk && rowsOk && _importPayload);
   if(note){
-    if(!custOk || !venueOk)  note.textContent = 'Select customer and venue to continue';
+    if(!custOk || !contactOk || !venueOk)
+                             note.textContent = 'Select customer, contact and venue to continue';
     else if(!rows.length && !hasNonLabour)
                              note.textContent = 'No calls left — add a call or re-drop the estimate';
     else if(unnamed)         note.textContent = `Name every call (${unnamed} remaining)`;
@@ -14387,7 +14396,7 @@ async function startImport(){
   const contactId        = document.getElementById('match-contact').value;
   const onsiteContactId  = document.getElementById('match-onsite-contact').value;
   const venueId          = document.getElementById('match-venue').value;
-  if(!customerId || !venueId){ alert('Select customer and venue first'); return; }
+  if(!customerId || !contactId || !venueId){ alert('Select customer, contact and venue first'); return; }
 
   // The edited call sheet, in display order. The server merges this back onto
   // the file's labour lines — see apply_call_edits.
@@ -14665,7 +14674,7 @@ async function initManualBooking(){
     _mbLookups = data;
     fillMbSelect('mb-customer', data.customers, '-- Select customer --');
     fillMbSelect('mb-contact',  data.contacts,  '-- Select contact --');
-    fillMbSelect('mb-onsite',   data.contacts,  '-- defaults to contact --');
+    fillMbSelect('mb-onsite',   data.contacts,  '-- defaults to Gig Power office --');
     fillMbSelect('mb-venue',    data.venues,    '-- Select venue --');
     status.textContent = `${data.customers.length} customers · ${data.venues.length} venues · ${data.contacts.length} contacts`;
     const d = document.getElementById('mb-date');
@@ -23040,7 +23049,7 @@ async function submitAddEntity(kind){
     customer: {url:'/api/booking/customer', listKey:'customers',
                selects:[['mb-customer','-- Select customer --']],    primary:'mb-customer', ok:'Create customer'},
     contact:  {url:'/api/booking/contact',  listKey:'contacts',
-               selects:[['mb-contact','-- Select contact --'],['mb-onsite','-- defaults to contact --']],
+               selects:[['mb-contact','-- Select contact --'],['mb-onsite','-- defaults to Gig Power office --']],
                primary:'mb-contact', ok:'Create contact'}
   };
   const cfg = CFG[kind];
@@ -34717,7 +34726,7 @@ async function openBookingEditForm(bookingId){
     + efRow('Date',      efInput('be-date', unixToYmd(d.creation_date), 'date'))
     + efRow('Customer',  efSelect('be-customer', lk.customers, d.customer && d.customer.id, '-- Select customer --'))
     + efRow('Contact',   efSelect('be-contact',  lk.contacts,  d.contact  && d.contact.id,  '-- Select contact --'))
-    + efRow('On-site',   efSelect('be-onsite',   lk.contacts,  d.onsite   && d.onsite.id,   '-- defaults to contact --'))
+    + efRow('On-site',   efSelect('be-onsite',   lk.contacts,  d.onsite   && d.onsite.id,   '-- defaults to Gig Power office --'))
     + efRow('Venue',     efSelect('be-venue',    lk.venues,    d.venue    && d.venue.id,    '-- Select venue --'))
     + efRow('Reference', efInput('be-reference', d.reference||'', 'text'))
     + efRow('Notes',     efTextarea('be-notes', d.notes||''))
