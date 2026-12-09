@@ -87,6 +87,100 @@
 
 		include_once('resolve-call-contact.php');
 
+		include_once(dirname(__FILE__) . '/goat-db.php');
+
+		/*
+		/* goat_sg_mysqli() — the link NEW queries in this file (and
+		/* my-event-calls.php) use. goat-release: new and edited PHP is not
+		/* written with mysql_*; the older helpers here keep theirs until that
+		/* backlog is done.
+		/*
+		/* mysqli, not goat_pdo(), and NO CHARSET SET — the same choice as
+		/* leave-standby.php and reoffer-declined.php: the database default is
+		/* latin1 and the legacy connection sets none, so names come back as the
+		/* same bytes every other endpoint emits. goat_pdo() sets utf8mb4, which
+		/* would decode stored names differently.
+		/*
+		/* One link per request, cached; null when it cannot connect (callers
+		/* treat null as a failed lookup). Credentials from goat-db.php's
+		/* resolver, as goat_pdo() uses.
+		*/
+
+		function goat_sg_mysqli()
+		{
+			static $link = false;
+
+			if ($link !== false)
+			{
+				return $link;
+			}
+
+			$host = goat_db_find_setting(array(
+				'GOAT_EMERGENCY_DB_HOST','GOAT_DB_HOST','DB_HOST','DBHOST','MYSQL_HOST','SQL_HOST','HOST'));
+			$user = goat_db_find_setting(array(
+				'GOAT_EMERGENCY_DB_USER','GOAT_DB_USER','DB_USER','DBUSER','DB_USERNAME','MYSQL_USER','SQL_USER','USER'));
+			$pass = goat_db_find_setting(array(
+				'GOAT_EMERGENCY_DB_PASS','GOAT_DB_PASS','DB_PASS','DBPASS','DB_PASSWORD','DBPASSWORD','MYSQL_PASS','SQL_PASS','PASS','PASSWORD'));
+			$name = goat_db_find_setting(array(
+				'GOAT_EMERGENCY_DB_NAME','GOAT_DB_NAME','DB_NAME','DBNAME','MYSQL_DB','SQL_DB','DB_DATABASE','DATABASE'));
+
+			if ($host === null) { $host = 'localhost'; }
+
+			if ($user === null || $pass === null || $name === null)
+			{
+				error_log('supervision-graph: could not resolve DB credentials');
+				$link = null;
+				return $link;
+			}
+
+			mysqli_report(MYSQLI_REPORT_OFF);
+			$l = @mysqli_connect($host, $user, $pass, $name);
+
+			if (!$l)
+			{
+				error_log('supervision-graph: connect failed: ' . mysqli_connect_error());
+				$link = null;
+				return $link;
+			}
+
+			$link = $l;
+			return $link;
+		}
+
+		/* All rows of a SELECT as assoc arrays, or false on failure (the error
+		   in $err). Only ever handed SQL whose values are (int)-cast. */
+
+		function goat_sg_rows($sql, &$err)
+		{
+			$err  = '';
+			$link = goat_sg_mysqli();
+
+			if ($link === null)
+			{
+				$err = 'no database link';
+				return false;
+			}
+
+			$r = mysqli_query($link, $sql);
+
+			if ($r === false)
+			{
+				$err = mysqli_error($link);
+				return false;
+			}
+
+			$out = array();
+
+			while ($row = mysqli_fetch_assoc($r))
+			{
+				$out[] = $row;
+			}
+
+			mysqli_free_result($r);
+
+			return $out;
+		}
+
 		/*
 		/* The boss call supervising $childCall, or 0.
 		/*
@@ -1317,23 +1411,23 @@
 
 			$own = array();
 
-			$ores = mysql_query("SELECT ccm.callID AS n, c.call_name AS call_name
-			                     FROM call_crew_map ccm
-			                     INNER JOIN calls c ON c.id = ccm.callID
-			                     WHERE ccm.userID = " . $userID . "
-			                       AND ccm.status = 5");
+			$ownRows = goat_sg_rows("SELECT ccm.callID AS n, c.call_name AS call_name
+			                         FROM call_crew_map ccm
+			                         INNER JOIN calls c ON c.id = ccm.callID
+			                         WHERE ccm.userID = " . (int) $userID . "
+			                           AND ccm.status = 5", $err);
 
-			if ($ores === false)
+			if ($ownRows === false)
 			{
-				$fail['error'] = 'own boss call lookup failed: ' . mysql_error();
+				$fail['error'] = 'own boss call lookup failed: ' . $err;
 				return $fail;
 			}
 
-			while ($orow = mysql_fetch_object($ores))
+			foreach ($ownRows as $orow)
 			{
-				if ((int) $orow->n > 0 && goat_is_boss_call_name((string) $orow->call_name))
+				if ((int) $orow['n'] > 0 && goat_is_boss_call_name((string) $orow['call_name']))
 				{
-					$own[(int) $orow->n] = true;
+					$own[(int) $orow['n']] = true;
 				}
 			}
 
@@ -1446,32 +1540,34 @@
 				return $ok;
 			}
 
-			$res = mysql_query("SELECT c.id AS n, c.call_name AS call_name,
-			                           " . goat_sg_cancelled_sql('c') . " AS cancelled_at
-			                    FROM call_crew_map ccm
-			                    INNER JOIN calls c ON c.id = ccm.callID
-			                    LEFT JOIN call_promo_ack cpa
-			                           ON cpa.callID = ccm.callID
-			                          AND cpa.userID = ccm.userID
-			                          AND cpa.acked_at IS NULL
-			                    WHERE ccm.userID = " . $userID . "
-			                      AND ccm.status = 5
-			                      AND cpa.id IS NULL
-			                      AND ccm.callID IN (" . implode(',', $ids) . ")");
+			/* $ids are ints from goat_sg_clean_ids() */
 
-			if ($res === false)
+			$candRows = goat_sg_rows("SELECT c.id AS n, c.call_name AS call_name,
+			                                 " . goat_sg_cancelled_sql('c') . " AS cancelled_at
+			                          FROM call_crew_map ccm
+			                          INNER JOIN calls c ON c.id = ccm.callID
+			                          LEFT JOIN call_promo_ack cpa
+			                                 ON cpa.callID = ccm.callID
+			                                AND cpa.userID = ccm.userID
+			                                AND cpa.acked_at IS NULL
+			                          WHERE ccm.userID = " . (int) $userID . "
+			                            AND ccm.status = 5
+			                            AND cpa.id IS NULL
+			                            AND ccm.callID IN (" . implode(',', array_map('intval', $ids)) . ")", $err);
+
+			if ($candRows === false)
 			{
-				$fail['error'] = 'own row lookup failed: ' . mysql_error();
+				$fail['error'] = 'own row lookup failed: ' . $err;
 				return $fail;
 			}
 
 			$cand = array();
 
-			while ($row = mysql_fetch_object($res))
+			foreach ($candRows as $row)
 			{
-				if ((int) $row->n > 0 && goat_boss_call_is_live($row->call_name, $row->cancelled_at))
+				if ((int) $row['n'] > 0 && goat_boss_call_is_live($row['call_name'], $row['cancelled_at']))
 				{
-					$cand[(int) $row->n] = true;
+					$cand[(int) $row['n']] = true;
 				}
 			}
 

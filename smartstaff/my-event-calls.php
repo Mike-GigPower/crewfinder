@@ -49,7 +49,7 @@
 	/* Cancelled calls are left out. A failed query is a 500, never an empty
 	/* list: "nothing else on this event" must only ever mean exactly that.
 	/*
-	/* PHP 5.x — mysql_*, no ??, no short array syntax.
+	/* PHP 5.x — mysqli for new queries, no ??, no short array syntax.
 	*/
 
 	/* ---- trust: the Crew Hub backend, and only it ---- */
@@ -121,11 +121,17 @@
 
 	$start_i = (int) $start_ts;
 	$end_i   = (int) $end_ts;
-	$bList   = implode(',', array_map('intval', $bookingIDs));
 
-	/* ---- QUERY 1 — every call on those bookings in the window ---- */
+	/*
+	/* ---- QUERY 1 — every call on those bookings in the window ----
+	/*
+	/* Through goat_sg_rows() (mysqli, supervision-graph.php), not mysql_*:
+	/* new PHP is written to survive the PHP 8 move (goat-release). Every
+	/* value in the SQL is (int)-cast. The shared helpers this file calls
+	/* (goat_sg_confirmed_roster etc.) keep their own mysql_* for now.
+	*/
 
-	$res = mysql_query("
+	$callRows = goat_sg_rows("
 		SELECT
 			c.id          AS call_id,
 			c.call_name   AS call_name,
@@ -139,15 +145,15 @@
 		FROM calls c
 		LEFT JOIN bookings b ON b.id = c.bookingID
 		LEFT JOIN venues   v ON v.id = b.venueID
-		WHERE c.bookingID IN ($bList)
-		  AND c.start_date >= $start_i
-		  AND c.start_date <  $end_i
+		WHERE c.bookingID IN (" . implode(',', array_map('intval', $bookingIDs)) . ")
+		  AND c.start_date >= " . (int) $start_i . "
+		  AND c.start_date <  " . (int) $end_i . "
 		ORDER BY c.start_date ASC, c.start_time ASC, c.id ASC
-	");
+	", $err);
 
-	if ($res === false)
+	if ($callRows === false)
 	{
-		goat_json_error(500, 'call query failed: ' . mysql_error());
+		goat_json_error(500, 'call query failed: ' . $err);
 	}
 
 	$bookings = array();   /* bookingID -> assembled booking */
@@ -155,8 +161,9 @@
 	$bossLive = array();   /* callID -> true for live Crew Boss calls */
 	$callBkg  = array();   /* callID -> bookingID */
 
-	while ($row = mysql_fetch_object($res))
+	foreach ($callRows as $r)
 	{
+		$row = (object) $r;   /* goat_call_window() reads ->start_date etc. */
 		$cid = (int) $row->call_id;
 		$bid = (int) $row->booking_id;
 
@@ -278,16 +285,16 @@
 
 	if (count($uids) > 0)
 	{
-		$ures = mysql_query("SELECT id, firstname, lastname, mobile FROM users
-		                     WHERE id IN (" . implode(',', $uids) . ")");
+		$userRows = goat_sg_rows("SELECT id, firstname, lastname, mobile FROM users
+		                          WHERE id IN (" . implode(',', $uids) . ")", $err);
 
-		if ($ures !== false)
+		if ($userRows !== false)
 		{
-			while ($u = mysql_fetch_object($ures))
+			foreach ($userRows as $u)
 			{
-				$names[(int) $u->id]   = trim(trim(html_entity_decode((string) $u->firstname, ENT_QUOTES))
-				                         . ' ' . trim(html_entity_decode((string) $u->lastname, ENT_QUOTES)));
-				$mobiles[(int) $u->id] = trim((string) $u->mobile);
+				$names[(int) $u['id']]   = trim(trim(html_entity_decode((string) $u['firstname'], ENT_QUOTES))
+				                           . ' ' . trim(html_entity_decode((string) $u['lastname'], ENT_QUOTES)));
+				$mobiles[(int) $u['id']] = trim((string) $u['mobile']);
 			}
 		}
 	}
