@@ -38,10 +38,11 @@
 	/* the other crew bosses"):
 	/*
 	/*   per booking: name, venue, its calls (name, start, end), and the
-	/*   names of its crew bosses (everyone confirmed on a live Crew Boss
-	/*   call, plus Crew Boss pill holders).
+	/*   names and mobiles of its crew bosses (everyone confirmed on a live
+	/*   Crew Boss call, plus Crew Boss pill holders) — mobiles added at
+	/*   Mike's request, 9 Dec 2026, so bosses can ring each other.
 	/*
-	/*   NO crew lists, NO mobiles, NO EINs, NO rates. If you add a column,
+	/*   NO crew lists, NO other mobiles, NO EINs, NO rates. If you add a column,
 	/*   it has to be something every crew boss on the event may see about
 	/*   every booking in it.
 	/*
@@ -263,7 +264,33 @@
 		}
 	}
 
-	$names = goat_sg_user_names(array_keys($allIDs));
+	/*
+	/* Names AND MOBILES of the crew bosses (Mike, 9 Dec 2026: "the Crew Boss
+	/* names should also include their phone number as a clickable link",
+	/* because bosses read this on their phones). Mobiles of crew bosses only,
+	/* never anyone else on the event. Display data, so a failed lookup
+	/* degrades to no names rather than failing the page.
+	*/
+
+	$names   = array();
+	$mobiles = array();
+	$uids    = array_map('intval', array_keys($allIDs));
+
+	if (count($uids) > 0)
+	{
+		$ures = mysql_query("SELECT id, firstname, lastname, mobile FROM users
+		                     WHERE id IN (" . implode(',', $uids) . ")");
+
+		if ($ures !== false)
+		{
+			while ($u = mysql_fetch_object($ures))
+			{
+				$names[(int) $u->id]   = trim(trim(html_entity_decode((string) $u->firstname, ENT_QUOTES))
+				                         . ' ' . trim(html_entity_decode((string) $u->lastname, ENT_QUOTES)));
+				$mobiles[(int) $u->id] = trim((string) $u->mobile);
+			}
+		}
+	}
 
 	$out = array();
 
@@ -278,6 +305,7 @@
 				$list[] = array(
 					'user_id' => (int) $uid,
 					'name'    => isset($names[$uid]) ? $names[$uid] : '',
+					'mobile'  => isset($mobiles[$uid]) ? $mobiles[$uid] : '',
 					'is_me'   => ((int) $uid === $actor) ? 1 : 0
 				);
 			}
