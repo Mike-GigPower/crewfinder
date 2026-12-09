@@ -1,6 +1,6 @@
 {
-  "version": "5.137.2",
-  "release_date": "2026-12-08",
-  "dmg_url": "https://github.com/Mike-GigPower/crewfinder/releases/download/v5.137.2/TheGOAT.dmg",
-  "release_notes": "THE GOAT now changes shared Crew Hub and recruitment data only when connected to production SmartStaff, so testing can no longer change live data. Nothing changes in everyday use."
+  "version": "5.137.3",
+  "release_date": "2026-12-09",
+  "dmg_url": "https://github.com/Mike-GigPower/crewfinder/releases/download/v5.137.3/TheGOAT.dmg",
+  "release_notes": "Crew bosses can now enter their own times in more cases, including Crew Boss calls where nobody is ticked, and can see every booking in their event in Crew Hub. Times sent by crew bosses still need Ops approval."
 }
