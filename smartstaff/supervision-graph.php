@@ -899,7 +899,9 @@
 		/*
 		/*   1  The call IS a Crew Boss call (D21). Entry = its Crew Boss pill
 		/*      holders, else its Team Lead tick. Tier crew_boss. Nobody ticked:
-		/*      tier `ops`, nobody enters, flagged. Never `self`.
+		/*      everyone confirmed on it enters, tier crew_boss, flagged (Dec
+		/*      2026 — was `ops`, which locked the boss out of their own time).
+		/*      Nobody confirmed at all: tier `ops`, flagged. Never `self`.
 		/*   2  A Crew Boss pill on the call, or a link from a LIVE Crew Boss call
 		/*      with ≥1 confirmed person: tier crew_boss. Entry = the pill holders
 		/*      plus the supervising call's ticked person — or, when nobody there
@@ -1079,6 +1081,27 @@
 							goat_sg_entry_claim($entry, $uid, 'direct');
 						}
 					}
+					else if (count($members) > 0)
+					{
+						/*
+						/* NOBODY TICKED, SOMEONE CONFIRMED — Mike, 9 Dec 2026:
+						/* anyone confirmed on a Crew Boss call is a crew boss,
+						/* and must be able to enter their own time. Same answer
+						/* as rule 2's nobody-ticked case (Q4): everyone confirmed
+						/* on the call enters. Still flagged, so THE GOAT keeps
+						/* asking Ops to tick one of them. Was tier `ops` (nobody
+						/* enters), which locked the boss out of their own row —
+						/* call 40256, Jesse Svendsen, booking 12374.
+						*/
+
+						$tier    = 'crew_boss';
+						$flags[] = 'crew_boss_call_nobody_ticked';
+
+						foreach ($members as $uid => $ignored)
+						{
+							goat_sg_entry_claim($entry, $uid, 'container');
+						}
+					}
 					else
 					{
 						$tier    = 'ops';
@@ -1245,10 +1268,11 @@
 		/* "you are not the person entering times for this call", which is
 		/* false, alarming, and indistinguishable from the real refusal.
 		/*
-		/* Candidates are the user's scope detail — every route into entry (a
-		/* pill, a tick, or confirmed on a supervising call) is already a route
-		/* into scope — narrowed to those whose entry_user_ids contain the
-		/* user, minus calls where the user is promo-pending.
+		/* Candidates are the user's scope detail PLUS the Crew Boss calls they
+		/* are confirmed on (Dec 2026: the nobody-ticked boss call, rule 1,
+		/* is entered by everyone on it but is not in their scope detail) —
+		/* narrowed to those whose entry_user_ids contain the user, minus
+		/* calls where the user is promo-pending.
 		/*
 		/* THREE ENTRY POINTS over one implementation (review R2):
 		/*
@@ -1271,9 +1295,46 @@
 
 			$userID = (int) $userID;
 
-			if ($userID <= 0 || !is_array($detail) || count($detail) === 0)
+			if ($userID <= 0)
 			{
 				return $ok;
+			}
+
+			if (!is_array($detail))
+			{
+				$detail = array();
+			}
+
+			/*
+			/* THE USER'S OWN CREW BOSS CALLS ARE CANDIDATES TOO (Dec 2026).
+			/* Scope detail holds a boss call only when the user carries a
+			/* marker on it, but since rule 1 lets everyone confirmed on a
+			/* nobody-ticked Crew Boss call enter, the call itself must be
+			/* asked about. goat_call_tiers() still decides: being a candidate
+			/* grants nothing on its own. A failed lookup is a failure here,
+			/* not an empty list (review R1).
+			*/
+
+			$own = array();
+
+			$ores = mysql_query("SELECT ccm.callID AS n, c.call_name AS call_name
+			                     FROM call_crew_map ccm
+			                     INNER JOIN calls c ON c.id = ccm.callID
+			                     WHERE ccm.userID = " . $userID . "
+			                       AND ccm.status = 5");
+
+			if ($ores === false)
+			{
+				$fail['error'] = 'own boss call lookup failed: ' . mysql_error();
+				return $fail;
+			}
+
+			while ($orow = mysql_fetch_object($ores))
+			{
+				if ((int) $orow->n > 0 && goat_is_boss_call_name((string) $orow->call_name))
+				{
+					$own[(int) $orow->n] = true;
+				}
 			}
 
 			$cand = array();
@@ -1284,12 +1345,17 @@
 				{
 					$cand[(int) $cid] = true;
 				}
+
+				foreach ($own as $cid => $ignored)
+				{
+					$cand[(int) $cid] = true;
+				}
 			}
 			else
 			{
 				foreach (goat_sg_clean_ids($onlyCallIDs) as $cid)
 				{
-					if (isset($detail[$cid]))
+					if (isset($detail[$cid]) || isset($own[$cid]))
 					{
 						$cand[$cid] = true;
 					}

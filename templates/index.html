@@ -26364,13 +26364,15 @@ function callRenderTier(bookingId, callId, ovr){
   var line = '';
   if(t.tier === 'crew_boss'){
     var cb = callTierNames(names, t.crew_boss_user_ids);
+    var everyone = callTierNames(names, t.entry_user_ids).join(', ');
     line = cb.length ? ('Crew Boss: ' + cb.join(', '))
-                     : ('Crew Boss call #' + t.supervised_by + ' — everyone on it enters ('
-                        + callTierNames(names, t.entry_user_ids).join(', ') + ')');
+                     : (t.is_boss_call
+                        ? ('Crew Boss call — everyone on it enters (' + everyone + ')')
+                        : ('Crew Boss call #' + t.supervised_by + ' — everyone on it enters (' + everyone + ')'));
   } else if(t.tier === 'team_lead'){
     line = 'Team Lead: ' + callTierNames(names, t.team_lead_user_ids).join(', ');
   } else if(t.tier === 'ops'){
-    line = 'Crew Boss call — nobody ticked';
+    line = 'Crew Boss call — nobody confirmed';
   } else {
     // undefined (unreadable) adds nothing: the switch says it is unavailable.
     line = 'Crew send own times' + ((ovr !== undefined && !(ovr && ovr.enabled === true)) ? ' — off' : '');
@@ -26381,9 +26383,11 @@ function callRenderTier(bookingId, callId, ovr){
       'Without a Crew Boss a call should have one Team Lead (D17). Every Team Lead can enter the times until it is fixed.');
   }
   if(t.tier === 'ops'){
-    chips += ' ' + pcAmber('Ops enter these times', 'Nobody on this Crew Boss call holds the Crew Boss pill or the Team Lead tick, so nobody else can enter its times.');
+    chips += ' ' + pcAmber('Ops enter these times', 'Nobody is confirmed on this Crew Boss call, so nobody else can enter its times.');
   } else if(flags.indexOf('crew_boss_call_nobody_ticked') >= 0){
-    chips += ' ' + pcAmber('Crew Boss call — nobody ticked', 'Nobody on the linked Crew Boss call is ticked, so everyone confirmed on it can enter this call\'s times. Tick one of them.');
+    chips += ' ' + pcAmber('Crew Boss call — nobody ticked', t.is_boss_call
+      ? 'Nobody on this Crew Boss call is ticked, so everyone confirmed on it can enter its times. Tick one of them.'
+      : 'Nobody on the linked Crew Boss call is ticked, so everyone confirmed on it can enter this call\'s times. Tick one of them.');
   }
   var sw = '';
   if(t.tier === 'self'){
@@ -38880,7 +38884,7 @@ function opsTimesLabels(o){
   const flags = o.flags || [];
   if(o.status === 'no_boss' && !o.cancelled){
     if(o.tier === 'self')      L.push('<span class="ops-lbl lbl-nm">Crew send own times</span>');
-    else if(o.tier === 'ops')  L.push('<span class="ops-lbl lbl-nm">Crew Boss call — nobody ticked</span>');
+    else if(o.tier === 'ops')  L.push('<span class="ops-lbl lbl-nm">Crew Boss call — nobody confirmed</span>');
     else                       L.push('<span class="ops-lbl lbl-nm">Nobody to chase</span>');
   }
   if(flags.indexOf('multi_team_lead') >= 0)
