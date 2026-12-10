@@ -126,6 +126,7 @@ import name_match
 import drive_contracts
 import accred_names
 import checkin_import
+import derivation
 # When running inside a PyInstaller bundle, use the executable's directory
 # When running as a script, use the script's directory
 if getattr(_sys, 'frozen', False):
@@ -22185,7 +22186,18 @@ def api_call_times(booking_id, call_id):
 def api_call_times_save(booking_id, call_id):
     """Write per-crew actual times from the call-dialog times grid. Proxies
     update-call-times.php (admin-only). Body {rows:[...]}. booking_id is for URL
-    symmetry; the endpoint derives bookingID from the call."""
+    symmetry; the endpoint derives bookingID from the call.
+
+    BREAKS ARE SPLIT HERE, NEVER IN THE BROWSER (BRIEF-goat-break-starts B5).
+    A row that carries `breaks` ([{start: 'HH:MM', mins: N}], even []) gets
+    `break` and `break_night` from derivation.break_lengths_hhmm, overwriting
+    whatever the browser sent. A row without `breaks` (saved before this, no
+    start recorded: B7) passes its two lengths through unchanged. The endpoint
+    keeps receiving the two lengths it always has.
+
+    One bad break refuses the whole save with a 400 naming the person, and
+    nothing is written. The answer adds `breaks_written` {user_id: {break,
+    break_night}}, so the grid shows the split without computing it (B6)."""
     ss = get_ss_session()
     if not ss:
         return jsonify({"error": "Not logged in"}), 401
@@ -22193,10 +22205,43 @@ def api_call_times_save(booking_id, call_id):
     rows = body.get("rows")
     if not isinstance(rows, list):
         return jsonify({"error": "Body must be {rows:[...]}"}), 400
+    rows, written, refused = _ct_split_breaks(rows)
+    if refused:
+        return jsonify({"error": refused}), 400
     result, err = ss_update_call_times(ss, call_id, rows)
     if err:
         return jsonify({"error": err}), 502
+    if isinstance(result, dict):
+        result["breaks_written"] = written
     return jsonify(result)
+
+
+def _ct_split_breaks(rows):
+    """(rows for update-call-times.php, {user_id: {break, break_night}}, error).
+
+    `breaks` and the display-only `name` are taken off every row: the endpoint
+    gets exactly the keys it took before. error is None, or one line naming the
+    person and the break; on an error nothing is to be written."""
+    out, written = [], {}
+    for raw in rows:
+        if not isinstance(raw, dict):
+            return None, None, "Each row must be an object"
+        row = dict(raw)
+        name = row.pop("name", None)
+        if "breaks" in row:
+            breaks = row.pop("breaks")
+            who = (str(name).strip() if name else "") or ("crew %s" % row.get("user_id"))
+            if not isinstance(breaks, list):
+                return None, None, "%s: breaks must be a list" % who
+            try:
+                row["break"], row["break_night"] = derivation.break_lengths_hhmm(
+                    row.get("on") or "", row.get("off") or "", breaks)
+            except derivation.DerivationError as e:
+                return None, None, "%s: %s" % (who, e)
+        written[str(row.get("user_id"))] = {"break": row.get("break"),
+                                            "break_night": row.get("break_night")}
+        out.append(row)
+    return out, written, None
 
 
 def ss_get_call_submissions(ss, call_id):

@@ -48,7 +48,7 @@ giving the reason. The rule is still minimum_top_up(paid_as_worked=True).
 
 from datetime import datetime, timedelta
 
-from derivation import DerivationError, _split_totals, minimum_top_up
+from derivation import SPLIT_CFG, DerivationError, _split_totals, minimum_top_up
 
 try:
     from zoneinfo import ZoneInfo
@@ -57,14 +57,20 @@ except ImportError:                      # pragma: no cover - py<3.9
 
 MELB = ZoneInfo("Australia/Melbourne")
 
-# Same day/night bands as worked hours (estimator_calc defaults, derivation cfg).
-SPLIT_CFG = {"dayStart": "08:00", "nightStart": "20:00"}
+# SPLIT_CFG: the day/night bands, from derivation, so the times grid
+# (derivation.break_lengths_hhmm) and this import split against one dict.
 
 # A person NOT marked late whose tap is this long after the call's scheduled
 # start (or on another day) is paid from the start under Q51 — correctly — but a
 # gap that big is usually a mistake or a swap-in, so a person should look.
 # Found on prod 19 Nov: a 6 Nov test tap paid from a 1 Nov call start.
 LATE_TAP_GAP_MINS = 60
+
+# A paid span of this many hours or more can't be written as it was worked:
+# SmartStaff stores on and off as clock times with no date, so a 25-hour shift
+# (call 39621, 14 Nov 2026) was recorded as 1 hour. Rare, so it is flagged and
+# keyed by hand, not handled (Mike, 10 Dec 2026; BRIEF-goat-break-starts B11).
+SHIFT_24H_HOURS = 24
 
 
 # ── time helpers ────────────────────────────────────────────────────────────
@@ -339,6 +345,12 @@ def _info(code, text):
     return {"level": "info", "code": code, "text": text}
 
 
+def _span_text(mins):
+    """625 -> '10 h 25 m', 1500 -> '25 h'."""
+    h, m = divmod(int(mins), 60)
+    return ("%d h %d m" % (h, m)) if m else ("%d h" % h)
+
+
 def row_flags(row, scheduled_start, now):
     """Flags for one feed row. 'warn' rows start unticked in the review; 'info'
     rows stay ticked. scheduled_start / now are aware datetimes (or None)."""
@@ -363,6 +375,14 @@ def row_flags(row, scheduled_start, now):
         out.append(_warn("off_roster", "tapped, but no longer on the confirmed roster"))
     if row.get("ein") is None:
         out.append(_warn("no_ein", "no Crew Hub record — can't be matched"))
+    if paid_on is not None and paid_off is not None:
+        span_mins = int((paid_off - paid_on).total_seconds() // 60)
+        if span_mins >= SHIFT_24H_HOURS * 60:
+            kept = span_mins % (24 * 60)
+            out.append(_warn("shift_24h",
+                             "shift of %s. SmartStaff stores times without dates and would "
+                             "record %s. Key it by hand and adjust the invoice."
+                             % (_span_text(span_mins), _span_text(kept))))
 
     for b in row.get("breaks") or []:
         bs = parse_iso(b.get("start"))

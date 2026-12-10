@@ -562,6 +562,126 @@ def _break_totals(breaks, call, on, off, cfg):
     return (day_total, night_total)
 
 
+# ──────────────────────────────────────────────────────────────────────────────
+# The times grid's breaks (BRIEF-goat-break-starts, 10 Dec 2026)
+# ──────────────────────────────────────────────────────────────────────────────
+
+# The day / night bands, as estimator_calc reads them. checkin_import imports
+# this, so the times grid and Import from check-in split against one dict.
+SPLIT_CFG = {"dayStart": "08:00", "nightStart": "20:00"}
+
+# The minute rule check-in enforces (Crew Hub migrations 0018, 0025): more than
+# zero, a multiple of BREAK_STEP_MINS, at most BREAK_MAX_MINS. One format
+# everywhere (Mike, 10 Dec 2026); Q2 is open, so change it here if Ops need
+# other lengths.
+BREAK_STEP_MINS = 15
+BREAK_MAX_MINS = 240
+
+# Breaks per person per call in the times grid (Q3, Mike 10 Dec 2026).
+MAX_GRID_BREAKS = 4
+
+# The grid has no call date (get-call-times.php sends none), and the day/night
+# split does not depend on one. A date with no DST change is used, so a break is
+# always its typed length.
+_GRID_REF_DATE = date(2000, 1, 3)
+
+
+def _hhmm_of_mins(mins):
+    return "%02d:%02d" % (mins // 60, mins % 60)
+
+
+def break_lengths_hhmm(on_hhmm, off_hhmm, breaks, call_date=None):
+    """
+    The times grid's breaks -> ('HH:MM' day, 'HH:MM' night), the two lengths
+    update-call-times.php takes.
+
+        on_hhmm, off_hhmm  the row's sign-on and sign-off, 'HH:MM'
+        breaks             [{"start": "HH:MM", "mins": int}], in any order
+        call_date          optional; see _GRID_REF_DATE
+
+    Each break is split by _break_totals, the same splitter as the boss form and
+    check-in: no boundary logic lives here. The bands are rounded to whole
+    minutes the way checkin_import.split_breaks does, so day + night is always
+    the minutes typed.
+
+    The shift is `on` to `off`, with `off` on the next day when it is earlier
+    than `on` (generateCallData's rule). A break starting earlier than `on` is
+    on the next day, but only on a shift that crosses midnight; otherwise it is
+    outside the shift.
+
+    Raises DerivationError, naming the break, when a break has a bad start, a
+    length that breaks the minute rule, or does not sit inside the shift.
+    """
+    breaks = list(breaks or [])
+    if not breaks:
+        return ("00:00", "00:00")
+
+    if len(breaks) > MAX_GRID_BREAKS:
+        raise DerivationError("at most %d breaks" % MAX_GRID_BREAKS)
+
+    if not on_hhmm or not off_hhmm:
+        raise DerivationError("a break needs a sign-on and a sign-off")
+
+    day = _as_date(call_date) if call_date is not None else _GRID_REF_DATE
+    on = _dt(day, on_hhmm)
+    overnight = _parse_hhmm(off_hhmm)[:2] < _parse_hhmm(on_hhmm)[:2]
+    off = _dt(day, off_hhmm, overnight)
+
+    shaped = []
+    placed = []      # (start, end, label, mins) of the breaks already checked
+    total = 0
+    for brk in breaks:
+        if not isinstance(brk, dict):
+            raise DerivationError("each break must be a start and minutes")
+        start = brk.get("start")
+        try:
+            sh, sm, _ss = _parse_hhmm(start)
+        except DerivationError:
+            raise DerivationError("break start %r is not a time" % (start,))
+        label = "%02d:%02d" % (sh, sm)
+
+        mins_raw = brk.get("mins")
+        try:
+            mins = int(mins_raw)
+            if isinstance(mins_raw, float) and mins_raw != mins:
+                raise ValueError
+        except (TypeError, ValueError):
+            raise DerivationError("break %s: minutes %r is not a whole number"
+                                  % (label, mins_raw))
+
+        if mins <= 0 or mins % BREAK_STEP_MINS or mins > BREAK_MAX_MINS:
+            raise DerivationError(
+                "break %s +%dm: minutes must be in %d-minute steps, at most %d"
+                % (label, mins, BREAK_STEP_MINS, BREAK_MAX_MINS))
+
+        next_day = overnight and (sh, sm) < _parse_hhmm(on_hhmm)[:2]
+        b_start = _dt(day, label, next_day)
+        if b_start < on or b_start + timedelta(minutes=mins) > off:
+            raise DerivationError(
+                "break %s +%dm is outside the shift %s to %s"
+                % (label, mins, on.strftime("%H:%M"), off.strftime("%H:%M")))
+
+        # Two breaks on one row may touch (12:00 +30 then 12:30 +30) but not
+        # overlap: an overlap deducts the same minutes twice.
+        b_end = b_start + timedelta(minutes=mins)
+        for o_start, o_end, o_label, o_mins in placed:
+            if b_start < o_end and o_start < b_end:
+                raise DerivationError("break %s +%dm overlaps break %s +%dm"
+                                      % (label, mins, o_label, o_mins))
+        placed.append((b_start, b_end, label, mins))
+
+        shaped.append({"start_time": label, "start_next_day": next_day,
+                       "duration_mins": mins})
+        total += mins
+
+    # One break at a time, so each is rounded on its own, as split_breaks does.
+    day_m = 0
+    for one in shaped:
+        d_h, _n_h = _break_totals([one], {"start_date": day}, on, off, SPLIT_CFG)
+        day_m += max(0, min(one["duration_mins"], int(round(d_h * 60))))
+    return (_hhmm_of_mins(day_m), _hhmm_of_mins(total - day_m))
+
+
 def derive_times(submission, breaks, call, sibling_calls, feed_edges, cfg):
     """
     Derive actual and billable hours for one crew member on one call.

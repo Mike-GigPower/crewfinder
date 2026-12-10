@@ -27984,6 +27984,14 @@ async function _ctLoadSubmissions(){
     if(!_ctUnkeyed(c)) return;     // an accepted value is NEVER overwritten
     c.on  = sub.on_time  || c.on;
     c.off = sub.off_time || c.off;
+    // The breaks too, as a start and minutes each (B8). Which band they fall
+    // in is decided by Flask when the row is saved, never here.
+    if(Array.isArray(sub.breaks) && sub.breaks.length){
+      c._brk = sub.breaks.slice(0, CT_MAX_BREAKS).map(function(b){
+        return {start: hms2hm(b.start_time), mins: String(b.duration_mins == null ? '' : b.duration_mins)};
+      });
+      c._legacyCleared = true;     // the boss's breaks replace any stored lengths
+    }
     c._prefilled = true;
   });
 }
@@ -27991,12 +27999,13 @@ async function _ctLoadSubmissions(){
 // What the boss said, under the name, on any row that has a submission — the
 // times, the breaks and the note.
 //
-// THE BREAKS ARE SHOWN, NOT FILLED IN. The grid's two break fields are DAY and
-// NIGHT, and deciding which band a 30-minute break at 19:00 falls in is the
-// arithmetic derivation.py owns (it is the same day/night boundary
-// get-performance.php ports). Splitting them here would be a second
-// implementation of that rule living in a text field, and getting it wrong
-// writes a payroll number. The reviewer sees what was taken and keys it.
+// THE BREAKS ARE FILLED IN AS WELL AS SHOWN (BRIEF-goat-break-starts B8). The
+// grid takes a start and minutes per break, the shape the boss typed, so
+// _ctLoadSubmissions copies them across like on and off. Deciding which band a
+// 30-minute break at 19:00 falls in is still NOT done here: Flask splits each
+// break with derivation.break_lengths_hhmm when the row is saved, the same
+// splitter as the boss form and check-in. A copy of that rule in the browser
+// would write payroll numbers from a text field.
 //
 // The note is the reason a short shift is short — "Left early, back gave out"
 // is exactly the context that stops Ops querying it.
@@ -28108,8 +28117,18 @@ async function _ctReload(changedUid){
   if(!s) return;
   const kept = {};
   const tail = (changedUid != null) ? ('-' + changedUid) : null;
+  // Break lists are kept per row, not per input: a row's inputs only exist
+  // for as many breaks as it has, so they go back before the redraw.
+  const keptBrk = {};
+  s.crew.forEach(function(c){
+    if(changedUid != null && String(c.user_id) === String(changedUid)) return;
+    _ctReadBreaks(c);
+    if(c._brk !== null) keptBrk[c.user_id] = {brk: c._brk.map(function(b){ return {start:b.start, mins:b.mins}; }),
+                                              cleared: !!c._legacyCleared};
+  });
   document.querySelectorAll('#entity-modal-body input[id^="ct-"], #entity-modal-body select[id^="ct-"]').forEach(function(el){
     if(tail && el.id.slice(-tail.length) === tail) return;
+    if(changedUid != null && el.id.indexOf('-' + changedUid + '-') > 0) return;   // ct-bs-<uid>-<i>
     kept[el.id] = (el.type === 'checkbox') ? {checked: el.checked} : {value: el.value};
   });
   try{
@@ -28120,6 +28139,10 @@ async function _ctReload(changedUid){
     _ctState.restoredFor = s.restoredFor || {};
     await _ctLoadSubmissions();
     await _ctLoadPhotos();
+    _ctState.crew.forEach(function(c){
+      const k = keptBrk[c.user_id];
+      if(k){ c._brk = k.brk; c._legacyCleared = k.cleared; }
+    });
     renderCallTimesGrid();
   }catch(e){
     goatTell('Times', 'The change was saved, but the times could not be reloaded: ' + (e.message || e) + '\n\nClose and reopen View / Enter Times.');
@@ -28310,6 +28333,7 @@ function _ctUnbookedNote(){
 }
 
 function _ctNewState(bookingId, callId, data){
+  (data.crew || []).forEach(_ctInitBreaks);
   return {bookingId:bookingId, callId:callId, crew:data.crew||[],
           paygrades:data.paygrades||[], locked:!!data.call_locked, unbookedSubs:[],
           cancelled:!!data.cancelled, cancelPay:Number(data.cancel_pay)||0,
@@ -28515,11 +28539,10 @@ function renderCallTimesGrid(){
     return '<tr style="border-bottom:1px solid var(--border);'+mark+rmark+rowSt+'"'+rowTt+'>'
       + '<td style="padding:6px 8px;font-size:12px;color:var(--text);white-space:nowrap">'+name+' '+badge+_ctPromoChip(c)+chip+_ctSubHint(c)+_ctReportLine(c)+'</td>'
       + '<td style="padding:6px 4px;text-align:center">'+inp('ct-on-'+uid,   hms2hm(c.on),  'HH:MM', 'clock', dis)+'</td>'
-      // Breaks through hms2hm too: pre-filled and reinstated rows come back as
-      // the raw TIME column ("00:00:00"), and every box shows HH:MM. Save
-      // parses either form, so this is display only.
-      + '<td style="padding:6px 4px;text-align:center">'+inp('ct-brk-'+uid,  hms2hm(c.break),       '00:00', 'dur',   dis)+'</td>'
-      + '<td style="padding:6px 4px;text-align:center">'+inp('ct-brkn-'+uid, hms2hm(c.break_night), '00:00', 'dur',   dis)+'</td>'
+      // One Breaks cell: a start and minutes per break (BRIEF-goat-break-starts
+      // B1). _ctBreaksHtml draws it; ct-brks-<uid> is redrawn on + and ✕.
+      + '<td style="padding:6px 4px;vertical-align:top"><div id="ct-brks-'+uid+'">'+_ctBreaksHtml(c, dis)+'</div>'
+      +   '<div id="ct-brkout-'+uid+'" style="font-size:10px;color:var(--muted);padding-top:2px;white-space:nowrap"></div></td>'
       + '<td style="padding:6px 4px;text-align:center">'+inp('ct-off-'+uid,  hms2hm(c.off), 'HH:MM', 'clock', dis)+'</td>'
       + '<td style="padding:6px 4px;text-align:center"><select id="ct-pg-'+uid+'"'+dis+' style="background:var(--surface2);border:1px solid var(--border);border-radius:4px;color:var(--text);font-family:\'Share Tech Mono\',monospace;font-size:11px;padding:4px 5px">'+pgOpts(pgSel)+'</select></td>'
       + '<td style="padding:6px 4px;text-align:center"><input type="checkbox" id="ct-late-'+uid+'"'+(c.late?' checked':'')+dis+'></td>'
@@ -28585,6 +28608,8 @@ function renderCallTimesGrid(){
 
   // No footer on a cancelled call with nothing to save: there is no Save
   // button to explain, and cancelNote already says why.
+  const brkNote = (s.cancelled && !paidRows.length) ? ''
+    : '<div style="font-size:10px;color:var(--muted);padding:6px 0 0">Breaks: start time and minutes, in 15-minute steps. THE GOAT splits each break into day and night by its time.</div>';
   const footNote = (s.cancelled && !paidRows.length)
     ? ''
     : s.cancelled
@@ -28613,8 +28638,9 @@ function renderCallTimesGrid(){
     + '<div id="ct-result" style="font-size:11px;padding:0 0 6px"></div>'
     + '<div style="overflow-x:auto"><table style="border-collapse:collapse;width:100%">'
     + '<thead><tr style="border-bottom:1px solid var(--border)">'
-    + th('Crew')+thFill('On','on')+thFill('Day Break','break')+thFill('Night Break','break_night')+thFill('Off','off')+thFill('Rate','rate')+th('Late')+th('Note')
+    + th('Crew')+thFill('On','on')+thFill('Breaks','breaks')+thFill('Off','off')+thFill('Rate','rate')+th('Late')+th('Note')
     + '</tr></thead><tbody>'+rows+'</tbody></table></div>'
+    + brkNote
     + footNote
     + promoNote
     + stoodNote
@@ -28676,9 +28702,15 @@ function _ctGridState(){
     let v = el.value;
     // Compare what the save would send, not the spelling: ctNormalize rewrites
     // a pre-filled "7:00" as "07:00" on blur, and that is not an edit.
-    if(/^ct-(on|off)-/.test(el.id))    { const p = _ctParseClock(v);    if(p) v = p; }
-    else if(/^ct-brkn?-/.test(el.id))  { const q = _ctParseDuration(v); if(q) v = q; }
+    if(/^ct-(on|off|bs)-/.test(el.id)) { const p = _ctParseClock(v);    if(p) v = p; }
+    else if(/^ct-bm-/.test(el.id))     { v = String(v).trim(); }
     parts.push(el.id + '=' + ((el.type === 'checkbox' || el.type === 'radio') ? (el.checked ? '1' : '0') : v));
+  });
+  // The break lists (B10): how many each row has, and whether it still holds
+  // lengths with no start. A break added or removed changes the inputs; going
+  // from stored lengths to a list changes no input at all, so it is said here.
+  ((_ctState && _ctState.crew) || []).forEach(function(c){
+    parts.push('brk-' + c.user_id + '=' + (c._brk === null ? 'L' : ('B' + c._brk.length)));
   });
   return parts.join('\u0001');
 }
@@ -28733,31 +28765,182 @@ function _ctParseClock(raw){
   return _ctPad(h) + ':' + _ctPad(mm);
 }
 
-// Parse a loose DURATION entry (Day/Night Break) into "HH:MM". Accepts 01:30,
-// 1:30, 1.5 (=01:30), 1 (=01:00), 0.5/.5 (=00:30). Returns '' for blank, null if
-// unparseable (incl. a bare number resolving to >23h, e.g. "30").
-function _ctParseDuration(raw){
-  let s = String(raw == null ? '' : raw).trim().toLowerCase().replace(/\s+/g, '');
-  if(s === '') return '';
-  let h, mm;
-  if(s.indexOf(':') >= 0){
-    const p = s.split(':');
-    h = parseInt(p[0] || '0', 10); mm = parseInt(p[1] || '0', 10);
-    if(isNaN(h) || isNaN(mm)) return null;
-  } else if(/^\d+(\.\d+)?$/.test(s) || /^\.\d+$/.test(s)){
-    const hours = parseFloat(s);
-    if(isNaN(hours)) return null;
-    const total = Math.round(hours * 60);
-    h = Math.floor(total / 60); mm = total % 60;
-  } else return null;
-  if(h < 0 || h > 23 || mm < 0 || mm > 59) return null;
-  return _ctPad(h) + ':' + _ctPad(mm);
+// ── BREAKS: A START AND MINUTES EACH (BRIEF-goat-break-starts, 10 Dec 2026) ─
+// One Breaks cell per row holds 0 to CT_MAX_BREAKS breaks, each a start box
+// (ct-bs-<uid>-<i>, read by _ctParseClock) and a minutes box (ct-bm-<uid>-<i>).
+// The same shape as check-in and the boss form.
+//
+// THE BROWSER NEVER SPLITS A BREAK INTO DAY AND NIGHT. It sends the list, and
+// api_call_times_save splits it with derivation.break_lengths_hhmm, then sends
+// update-call-times.php the two lengths it has always taken. The minute rule
+// (15-minute steps, at most 240) and "inside the shift" are refused there too,
+// so neither is copied here. The save's answer says what was written, and
+// _ctShowWritten draws it under the cell (B6).
+//
+// c._brk is the row's list of {start, mins} as typed, or null for a row saved
+// before this: SmartStaff keeps lengths, not starts, so such a row shows its
+// two lengths "(no start recorded)" and sends them back unchanged (B7) until
+// someone adds a break, which replaces them. {start, mins} objects, so a date
+// can be added later as a field, not a new shape.
+const CT_MAX_BREAKS = 4;
+
+function _ctHasLengths(c){
+  const d = hms2hm(c.break), n = hms2hm(c.break_night);
+  return (d !== '' && d !== '00:00') || (n !== '' && n !== '00:00');
+}
+
+function _ctInitBreaks(c){
+  c._legacy = _ctHasLengths(c) ? {break: hms2hm(c.break) || '00:00', break_night: hms2hm(c.break_night) || '00:00'} : null;
+  c._legacyCleared = false;
+  c._brk = c._legacy ? null : [];
+}
+
+// "00:30" -> "0:30", for the lines a person reads.
+function _ctHm(v){ const m = /^(\d+):(\d{2})/.exec(String(v || '')); return m ? (Number(m[1]) + ':' + m[2]) : String(v || ''); }
+
+function _ctBreaksHtml(c, dis){
+  const uid = c.user_id;
+  const btn = function(label, fn, title){
+    return '<button type="button" onclick="'+fn+'" title="'+escapeHtml(title)+'"'
+      + ' style="background:none;border:1px solid var(--border);border-radius:4px;padding:2px 6px;cursor:pointer;'
+      + 'color:var(--accent);font-family:\'Share Tech Mono\',monospace;font-size:10px">'+label+'</button>';
+  };
+  const add = (!dis && (c._brk === null || c._brk.length < CT_MAX_BREAKS))
+    ? btn('+ break', 'ctBreakAdd('+Number(uid)+')', 'Add a break: its start time and minutes') : '';
+  if(c._brk === null){
+    const leg = c._legacy || {break:'00:00', break_night:'00:00'};
+    return '<div style="font-size:10px;color:var(--muted);white-space:nowrap;padding:2px 0">Day '+escapeHtml(_ctHm(leg.break))
+      + ' · Night '+escapeHtml(_ctHm(leg.break_night))+' (no start recorded)'
+      + (dis ? '' : ' '+btn('✕', 'ctBreakClearLengths('+Number(uid)+')', 'Clear these breaks'))+'</div>' + add;
+  }
+  const box = function(id, val, ph, w, type){
+    const ob = (type && !dis) ? (' onblur="ctNormalize(this,\''+type+'\')"') : '';
+    return '<input id="'+id+'" value="'+escapeHtml(val||'')+'" placeholder="'+ph+'"'+dis+ob
+      + ' style="width:'+w+'px;background:var(--surface2);border:1px solid var(--border);border-radius:4px;'
+      + 'color:var(--text);font-family:\'Share Tech Mono\',monospace;font-size:11px;padding:4px 5px;text-align:center">';
+  };
+  const lines = c._brk.map(function(b, i){
+    return '<div style="display:flex;gap:4px;align-items:center;padding:1px 0;white-space:nowrap">'
+      + box('ct-bs-'+uid+'-'+i, b.start, 'HH:MM', 50, 'clock')
+      + box('ct-bm-'+uid+'-'+i, b.mins, 'min', 36, '')
+      + '<span style="font-size:10px;color:var(--muted)">m</span>'
+      + (dis ? '' : btn('✕', 'ctBreakDel('+Number(uid)+','+i+')', 'Remove this break'))
+      + '</div>';
+  }).join('');
+  if(!lines && dis) return '<span style="font-size:10px;color:var(--muted)">—</span>';
+  return lines + add;
+}
+
+function _ctFindCrew(uid){
+  const s = _ctState;
+  return s ? (s.crew.find(function(c){ return String(c.user_id) === String(uid); }) || null) : null;
+}
+
+// What is typed in the row's break boxes, back into c._brk.
+function _ctReadBreaks(c){
+  if(!c || c._brk === null || !Array.isArray(c._brk)) return;
+  c._brk.forEach(function(b, i){
+    const st = document.getElementById('ct-bs-'+c.user_id+'-'+i);
+    const mn = document.getElementById('ct-bm-'+c.user_id+'-'+i);
+    if(st) b.start = st.value;
+    if(mn) b.mins  = mn.value;
+  });
+}
+
+function _ctRedrawBreaks(c){
+  const el = document.getElementById('ct-brks-'+c.user_id);
+  if(el) el.innerHTML = _ctBreaksHtml(c, '');
+  const out = document.getElementById('ct-brkout-'+c.user_id);
+  if(out) out.textContent = '';    // what was written no longer matches the list
+}
+
+function ctBreakAdd(uid){
+  const c = _ctFindCrew(uid);
+  if(!c || !_ctTakesTimes(c) || (_ctState && _ctState.locked)) return;
+  _ctReadBreaks(c);
+  if(c._brk === null) c._brk = [];   // a break replaces stored lengths (✕ on the last one puts them back)
+  if(c._brk.length >= CT_MAX_BREAKS) return;
+  c._brk.push({start:'', mins:''});
+  _ctRedrawBreaks(c);
+  const el = document.getElementById('ct-bs-'+uid+'-'+(c._brk.length - 1));
+  if(el && el.focus) el.focus();
+}
+
+function ctBreakDel(uid, i){
+  const c = _ctFindCrew(uid);
+  if(!c || c._brk === null || (_ctState && _ctState.locked)) return;
+  _ctReadBreaks(c);
+  c._brk.splice(i, 1);
+  // Removing the only break on a row that held stored lengths puts them
+  // back: an added-then-removed break is not a decision to clear them. The ✕
+  // on the lengths line is.
+  if(!c._brk.length && c._legacy && !c._legacyCleared) c._brk = null;
+  _ctRedrawBreaks(c);
+}
+
+function ctBreakClearLengths(uid){
+  const c = _ctFindCrew(uid);
+  if(!c || c._brk !== null || (_ctState && _ctState.locked)) return;
+  c._brk = [];
+  c._legacyCleared = true;
+  _ctRedrawBreaks(c);
+}
+
+// Fill-down (B9): the top row's whole list, copied to every other row that
+// takes times. A top row with stored lengths and no starts has no list to copy.
+function _ctFillDownBreaks(rows){
+  const top = rows[0];
+  _ctReadBreaks(top);
+  if(top._brk === null){
+    const r = document.getElementById('ct-result');
+    if(r){ r.style.color = 'var(--conflict)'; r.textContent = 'The top row has no break start times to copy. Add its breaks first.'; }
+    return;
+  }
+  top._brk.forEach(function(b){ const p = _ctParseClock(b.start); if(p) b.start = p; b.mins = String(b.mins).trim(); });
+  _ctRedrawBreaks(top);
+  for(let i = 1; i < rows.length; i++){
+    rows[i]._brk = top._brk.map(function(b){ return {start:b.start, mins:b.mins}; });
+    rows[i]._legacyCleared = true;
+    _ctRedrawBreaks(rows[i]);
+  }
+}
+
+// What the save sends for a row's breaks: {breaks:[{start,mins}], bad:[]}, or
+// {breaks:null, legacy:{break,break_night}} for stored lengths (B7). A wholly
+// blank break (a "+ break" never filled in) is left out. Only the shape is
+// checked here; the minute rule and the shift are Flask's.
+function _ctRowBreaks(c){
+  _ctReadBreaks(c);
+  if(c._brk === null) return {breaks:null, legacy:c._legacy || {break:'00:00', break_night:'00:00'}, bad:[]};
+  const out = [], bad = [];
+  c._brk.forEach(function(b, i){
+    const st = String(b.start == null ? '' : b.start).trim();
+    const mn = String(b.mins == null ? '' : b.mins).trim();
+    if(st === '' && mn === '') return;
+    const p = _ctParseClock(st);
+    if(!p) bad.push('break '+(i + 1)+' start "'+st+'"');
+    if(!/^\d+$/.test(mn)) bad.push('break '+(i + 1)+' minutes "'+mn+'"');
+    if(p && /^\d+$/.test(mn)) out.push({start:p, mins:parseInt(mn, 10)});
+  });
+  return {breaks:out, bad:bad};
+}
+
+// B6: what Flask wrote, under each row's Breaks cell — "→ day 0:10 · night 0:20".
+function _ctShowWritten(data){
+  const w = (data && data.breaks_written) || {};
+  const ok = {};
+  (data && data.rows || []).forEach(function(r){ if(r && r.ok) ok[String(r.user_id)] = true; });
+  Object.keys(w).forEach(function(uid){
+    const el = document.getElementById('ct-brkout-'+uid);
+    if(!el || !ok[uid]) return;
+    el.textContent = '→ day ' + _ctHm(w[uid].break || '00:00') + ' · night ' + _ctHm(w[uid].break_night || '00:00');
+  });
 }
 
 // onblur live-normalise: rewrite the field to canonical form if it parses; leave
 // blank blank and leave unparseable text for save-time validation to flag.
 function ctNormalize(el, type){
-  const out = (type === 'clock') ? _ctParseClock(el.value) : _ctParseDuration(el.value);
+  const out = (type === 'clock') ? _ctParseClock(el.value) : null;   // clock is the only type: break minutes are a plain number
   if(out) el.value = out;
 }
 
@@ -28768,13 +28951,13 @@ function ctFillDown(col){
   // less any row waiting on a No-show decision (its boxes are locked).
   const confirmed = s.crew.filter(_ctTakesTimes);
   if(confirmed.length < 2) return;
-  const prefix = {on:'ct-on-', break:'ct-brk-', break_night:'ct-brkn-', off:'ct-off-', rate:'ct-pg-'}[col];
+  if(col === 'breaks'){ _ctFillDownBreaks(confirmed); return; }
+  const prefix = {on:'ct-on-', off:'ct-off-', rate:'ct-pg-'}[col];
   if(!prefix) return;
   const first = document.getElementById(prefix + confirmed[0].user_id);
   if(!first) return;
   let val = first.value;
   if(col === 'on' || col === 'off'){ const p = _ctParseClock(val); if(p) val = p; }
-  else if(col === 'break' || col === 'break_night'){ const p = _ctParseDuration(val); if(p) val = p; }
   if(col !== 'rate') first.value = val;   // normalise the source too, so the column reads consistently
   for(let i=1;i<confirmed.length;i++){
     const el = document.getElementById(prefix + confirmed[i].user_id);
@@ -28806,27 +28989,31 @@ async function _ctSave(accept){
   s.crew.filter(_ctTakesTimes).forEach(function(c){
     const uid  = c.user_id;
     const on   = (document.getElementById('ct-on-'+uid)   || {}).value   || '';
-    const brk  = (document.getElementById('ct-brk-'+uid)  || {}).value   || '';
-    const brkn = (document.getElementById('ct-brkn-'+uid) || {}).value   || '';
     const off  = (document.getElementById('ct-off-'+uid)  || {}).value   || '';
     const pg   = +(((document.getElementById('ct-pg-'+uid) || {}).value) || 0);
     const late = (document.getElementById('ct-late-'+uid) || {}).checked ? 1 : 0;
     const note = (document.getElementById('ct-note-'+uid) || {}).value   || '';
     const onP   = _ctParseClock(on);
     const offP  = _ctParseClock(off);
-    const brkP  = _ctParseDuration(brk);
-    const brknP = _ctParseDuration(brkn);
-    [['On',on,onP],['Off',off,offP],['Day Break',brk,brkP],['Night Break',brkn,brknP]].forEach(function(f){
+    [['On',on,onP],['Off',off,offP]].forEach(function(f){
       if(f[2] === null) bad.push((c.lastname||'')+' — '+f[0]+' "'+f[1]+'"');
     });
-    const row = {user_id:uid, on:(onP||''), break:(brkP||''), break_night:(brknP||''), off:(offP||''), late:late, note:note};
+    const row = {user_id:uid, on:(onP||''), off:(offP||''), late:late, note:note,
+                 name:decodeEntities(((c.lastname||'')+', '+(c.firstname||'')).replace(/^, |, $/g, '').trim())};
+    // Breaks: a list of {start, mins} that Flask splits into day and night
+    // (B5), or, on a row saved before break starts existed, its two stored
+    // lengths sent back unchanged (B7).
+    const br = _ctRowBreaks(c);
+    br.bad.forEach(function(m){ bad.push((c.lastname||'')+' — '+m); });
+    if(br.breaks === null){ row.break = br.legacy.break; row.break_night = br.legacy.break_night; }
+    else row.breaks = br.breaks;
     if(pg > 0) row.callpaygradeID = pg;   // omit if no grade, so we never write 0
     rows.push(row);
   });
 
   if(bad.length){
     result.style.color = 'var(--conflict)';
-    result.innerHTML   = 'Couldn\'t read these — On/Off take 24-hour times like 15:00 or 1500, breaks take 1:30 · 1.5: '+escapeHtml(bad.join('; '));
+    result.innerHTML   = 'Couldn\'t read these — On/Off and break starts take 24-hour times like 15:00 or 1500, break minutes a whole number: '+escapeHtml(bad.join('; '));
     return false;
   }
 
@@ -28885,6 +29072,7 @@ async function _ctSave(accept){
     // which is what makes a row lavender the moment the user presses Back
     // instead of the next time they reopen the dialog.
     goatTimesInvalidate(s.bookingId);
+    _ctShowWritten(data);
     if(!accept && s.cancelled){
       // cancel_times_confirmed is update-call-times.php saying it set the
       // done-tick on this save: Times to check clears and the call leaves the
