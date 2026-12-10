@@ -301,8 +301,12 @@ class Routing(Base):
         self.answers["get-pay-run.php"] = FakeResp(200, json.dumps(NEXT_BODY).encode())
         r, _ = self.call("/api/accounting/payruns/next")
         self.assertEqual(r.status_code, 200)
-        self.assertEqual(len(self.calls), 1)
-        url, params, _timeout = self.calls[0]
+        # The paid-elsewhere list is a second call since 10 Dec 2026; the pay
+        # run itself is still exactly one, and it comes first.
+        runs = [c for c in self.calls if "get-pay-run.php" in c[0]]
+        self.assertEqual(len(runs), 1)
+        self.assertIn("get-pay-run.php", self.calls[0][0])
+        url, params, _timeout = runs[0]
         self.assertIn("/ajax/crew/get-pay-run.php", url)
         self.assertEqual(params, {"next": "1"})
 

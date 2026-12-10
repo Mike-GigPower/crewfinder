@@ -247,12 +247,13 @@ class RouteGates(Base):
         bare = [i + 1 for i, l in enumerate(lines)
                 if l.strip() == "@require_accounting"]
         self.assertEqual(bare, [], "bare @require_accounting at lines %s" % bare)
-        # And the twelve real ones are all still spelled with an area: five
-        # invoicing, five payroll, and the two Performance routes on
-        # "dashboard" (3 Dec 2026). The count is here so that a route added
+        # And the fourteen real ones are all still spelled with an area: five
+        # invoicing, seven payroll (the five pay run routes and, from 10 Dec
+        # 2026, the two paid-elsewhere routes), and the two Performance routes
+        # on "dashboard" (3 Dec 2026). The count is here so that a route added
         # without an area, or an area quietly dropped from one, fails the build.
         witharea = [l for l in lines if l.startswith('@require_accounting("')]
-        self.assertEqual(len(witharea), 12, witharea)
+        self.assertEqual(len(witharea), 14, witharea)
         self.assertEqual(
             sum(1 for l in witharea if l == '@require_accounting("dashboard")'),
             2, witharea)
