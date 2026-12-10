@@ -1,6 +1,6 @@
 {
-  "version": "5.139.1",
+  "version": "5.139.2",
   "release_date": "2026-12-10",
-  "dmg_url": "https://github.com/Mike-GigPower/crewfinder/releases/download/v5.139.1/TheGOAT.dmg",
-  "release_notes": "The times grid now labels each break's boxes Start and Minutes, and opens wider so the Note column fits."
+  "dmg_url": "https://github.com/Mike-GigPower/crewfinder/releases/download/v5.139.2/TheGOAT.dmg",
+  "release_notes": "Travel calls are recognised by any name containing travel, such as Travel to venue or Second day crew travel, and handled the same as a call named Travel."
 }
