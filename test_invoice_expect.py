@@ -317,6 +317,17 @@ class TravelWorker(unittest.TestCase):
         self.assertEqual(self.charge(mon, "19:00:00", "21:00:00", True), (120, 142.90))
 
 
+class TravelCallByName(LiveRules):
+    """A call named "Second day crew travel" is priced on the travel rule:
+    no overtime floor, so 12 h on a weekday is 12 x the day rate."""
+
+    def test_a_renamed_travel_call_has_no_overtime(self):
+        res = self.price(_one_call([{"on": "08:00:00", "off": "20:00:00"}],
+                                   start_date=MONDAY, call_name="Second day crew travel"))
+        self.assertEqual(res["calls"][1]["hours"], 12.0)
+        self.assertLess(abs(res["calls"][1]["expected"] - 12 * self.crew_rate("day_rate")), 0.01)
+
+
 class WindowMatchesEstimator(TravelWorker):
     """The D31 window is the Estimator's rule: every minute inside it is at
     least multiplier x the role's PH rate, a floor and never the minute's own

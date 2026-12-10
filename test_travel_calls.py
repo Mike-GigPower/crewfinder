@@ -51,13 +51,19 @@ class Rule2SkipsTravel(unittest.TestCase):
         hit, _, rule = A.check_conflict([self.WORK], self.T0, self.T1, "Forum")
         self.assertEqual((hit, rule), (True, 2))
 
-    def test_the_name_is_trimmed_and_exact(self):
-        hit, _, _ = A.check_conflict([self.WORK], self.T0, self.T1, "Forum",
-                                     target_call_name="  Travel ")
-        self.assertFalse(hit)
-        hit, _, _ = A.check_conflict([self.WORK], self.T0, self.T1, "Forum",
-                                     target_call_name="Travel Day")
-        self.assertTrue(hit)
+    def test_any_name_containing_travel_skips_rule_2(self):
+        """SmartStaff names are free text (interim rule, 10 Dec 2026)."""
+        for name in ("Travel", "  Travel ", "Travel to venue", "Travel from venue",
+                     "Second day crew travel", "TRAVEL", "Load Out &amp; Travel"):
+            hit, _, _ = A.check_conflict([self.WORK], self.T0, self.T1, "Forum",
+                                         target_call_name=name)
+            self.assertFalse(hit, name)
+
+    def test_a_name_without_travel_still_fires_rule_2(self):
+        for name in ("Load Out", "Trav", "Bump Out - Truck"):
+            hit, _, rule = A.check_conflict([self.WORK], self.T0, self.T1, "Forum",
+                                            target_call_name=name)
+            self.assertEqual((hit, rule), (True, 2), name)
 
     def test_rule_1_still_blocks_an_overlapping_travel_call(self):
         hit, _, rule = A.check_conflict([self.WORK], datetime(2026, 10, 14, 15, 0),
@@ -87,6 +93,7 @@ class TravelIsNeverUnfilled(unittest.TestCase):
     def test_bulk_shape(self):
         self.assertTrue(A._bulk_call_to_scrape_shape(self.row("Load In"))["unfilled"])
         self.assertFalse(A._bulk_call_to_scrape_shape(self.row("Travel"))["unfilled"])
+        self.assertFalse(A._bulk_call_to_scrape_shape(self.row("Second day crew travel"))["unfilled"])
 
     def test_day_totals_count_work_but_not_travel(self):
         days = A.ops_day_totals([self.row("Load In"), self.row("Travel")])
@@ -98,3 +105,21 @@ class TravelIsNeverUnfilled(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TravelNameRule(unittest.TestCase):
+    """The one predicate every THE GOAT caller uses for a SmartStaff name,
+    and the Estimator-parity one calc_line keeps."""
+
+    def test_contains_travel_any_case(self):
+        import estimator_calc as ec
+        for name in ("Travel", "Travel to venue", "Travel from venue",
+                     "Second day crew travel", "travelling", "TRAVEL"):
+            self.assertTrue(ec.is_travel_call_name(name), name)
+        for name in ("", None, "Load In", "Trav", "Show Call"):
+            self.assertFalse(ec.is_travel_call_name(name), name)
+
+    def test_calc_line_keeps_the_estimators_exact_rule(self):
+        import estimator_calc as ec
+        self.assertTrue(ec.is_travel_line({"callName": " Travel "}))
+        self.assertFalse(ec.is_travel_line({"callName": "Travel to venue"}))
