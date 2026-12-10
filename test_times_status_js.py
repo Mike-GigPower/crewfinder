@@ -208,9 +208,9 @@ class TheGridOpensItsOwnHost(unittest.TestCase):
 
     def run_open(self, from_arg):
         js = H.DOM_PRELUDE + H.extract(
-            "openCallTimes", "openEntityModal", "entityModalWidth") + """
+            "openCallTimes", "openEntityModal", "entityModalWidth", "_ctRestoreWidth") + """
 var CT_TITLE = 'View / Enter Times';
-var ENTITY_MODAL_W = 560, ENTITY_MODAL_W_CALL = 680;
+var ENTITY_MODAL_W = 560, ENTITY_MODAL_W_CALL = 680, ENTITY_MODAL_W_TIMES = 824;
 // The harness creates elements on first _el(); prime the ones the grid touches
 // so getElementById finds them, as it would in the page.
 ['entity-modal','entity-modal-panel','entity-modal-title','entity-modal-sub',
@@ -253,9 +253,10 @@ async function fetch(){ throw new Error('no network in this test'); }
 
     def test_one_width_whatever_the_door(self):
         # It used to inherit the opener's width: 680 from the call dialog, 760
-        # from the booking dialog, 560 from openEntityModal().
+        # from the booking dialog, 560 from openEntityModal(). Since the break
+        # headings (10 Dec 2026) the one width is the grid's own, 824.
         for arg in ("'call'", "'booking'", "'none'", "undefined"):
-            self.assertEqual(self.run_open(arg)["width"], "680px", arg)
+            self.assertEqual(self.run_open(arg)["width"], "824px", arg)
 
     def test_back_goes_where_it_came_from(self):
         self.assertEqual(self.run_open("'booking'")["pushed"], ["booking:11763"])

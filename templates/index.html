@@ -23907,11 +23907,21 @@ var ENTITY_MODAL_W = 560;
 var ENTITY_MODAL_W_BOOKING = 760;
 var ENTITY_MODAL_W_CALL = 680;
 var ENTITY_MODAL_W_INVOICE = 1000;   // nine line columns, as the PDF prints them
+// The times grid's own width (BRIEF break headings, 10 Dec 2026): the smallest
+// at which Note fits with no sideways scroll, measured with 0 and with 4
+// breaks on a row (the Breaks column is a fixed CT_BRK_COL_W, so both are the
+// same). Only the grid uses it: openCallTimes sets it and _ctRestoreWidth puts
+// the shell back when the grid goes. The panel's max-width:92vw caps it on a
+// small screen, where the table scrolls sideways as it always has. The Crew
+// column follows the longest name and badges, so a very long name can still
+// push Note past the edge.
+var ENTITY_MODAL_W_TIMES = 824;
 function entityModalWidth(px){
   var p = document.getElementById('entity-modal-panel');
   if(p) p.style.width = (px || ENTITY_MODAL_W) + 'px';
 }
 function openEntityModal(){
+  _ctRestoreWidth();
   entityModalWidth(ENTITY_MODAL_W);
   document.getElementById('entity-modal').style.display = 'flex';
 }
@@ -23919,6 +23929,7 @@ function closeEntityModal(){
   // Never dismiss while a KeyPay payroll write is in flight (§8) — closing mid-write
   // would drop the outcome screen. Applies to the ✕, backdrop click and global Esc.
   if(window._keypay && window._keypay.writing) return;
+  _ctRestoreWidth();
   _entityStack = [];
   window._entityTrailOpen = false;
   window._ceSnapshot = null;
@@ -28373,9 +28384,13 @@ async function openCallTimes(bookingId, callId, from){
   // whatever its opener had left on the panel -- 680 from the call dialog, 760
   // from the booking dialog, 560 from openEntityModal() -- so one grid came in
   // three widths depending on the door. 680 is what it has always been through
-  // the call dialog, which is the door it was designed for.
+  // the call dialog, which is the door it was designed for. Since the break
+  // headings (10 Dec 2026) it is ENTITY_MODAL_W_TIMES, wide enough for Note,
+  // and the grid hands the shell back at its default when it goes
+  // (_ctRestoreWidth: Back to call, Close, ✕/Esc, Prev/Next to a call view).
   openEntityModal();
-  entityModalWidth(ENTITY_MODAL_W_CALL);
+  entityModalWidth(ENTITY_MODAL_W_TIMES);
+  window._ctWide = true;
   document.getElementById('entity-modal-title').textContent = CT_TITLE;
   document.getElementById('entity-modal-sub').textContent   = 'Call #'+callId+' · Booking #'+bookingId;
   document.getElementById('entity-modal-body').innerHTML     = '<div style="color:var(--muted);font-size:12px;padding:8px 0">Loading times…</div>';
@@ -28541,8 +28556,9 @@ function renderCallTimesGrid(){
       + '<td style="padding:6px 4px;text-align:center">'+inp('ct-on-'+uid,   hms2hm(c.on),  'HH:MM', 'clock', dis)+'</td>'
       // One Breaks cell: a start and minutes per break (BRIEF-goat-break-starts
       // B1). _ctBreaksHtml draws it; ct-brks-<uid> is redrawn on + and ✕.
-      + '<td style="padding:6px 4px;vertical-align:top"><div id="ct-brks-'+uid+'">'+_ctBreaksHtml(c, dis)+'</div>'
-      +   '<div id="ct-brkout-'+uid+'" style="font-size:10px;color:var(--muted);padding-top:2px;white-space:nowrap"></div></td>'
+      + '<td style="padding:6px 4px;vertical-align:top"><div style="width:'+CT_BRK_COL_W+'px">'
+      +   '<div id="ct-brks-'+uid+'">'+_ctBreaksHtml(c, dis)+'</div>'
+      +   '<div id="ct-brkout-'+uid+'" style="font-size:10px;color:var(--muted);padding-top:2px"></div></div></td>'
       + '<td style="padding:6px 4px;text-align:center">'+inp('ct-off-'+uid,  hms2hm(c.off), 'HH:MM', 'clock', dis)+'</td>'
       + '<td style="padding:6px 4px;text-align:center"><select id="ct-pg-'+uid+'"'+dis+' style="background:var(--surface2);border:1px solid var(--border);border-radius:4px;color:var(--text);font-family:\'Share Tech Mono\',monospace;font-size:11px;padding:4px 5px">'+pgOpts(pgSel)+'</select></td>'
       + '<td style="padding:6px 4px;text-align:center"><input type="checkbox" id="ct-late-'+uid+'"'+(c.late?' checked':'')+dis+'></td>'
@@ -28555,11 +28571,13 @@ function renderCallTimesGrid(){
   // to every other editable row (confirmed, or paid for a cancellation) — for
   // large calls where everyone shares the same times. Shown only when editable
   // and there are >1 such rows to fill.
-  const thFill = function(t, col){
-    const arrow = (!s.locked && fillable.length > 1)
+  const fillArrow = function(col){
+    return (!s.locked && fillable.length > 1)
       ? ' <span onclick="ctFillDown(\''+col+'\')" title="Copy the top row down to all confirmed and paid-cancellation crew (skips anyone whose promotion is not accepted, and anyone stood down and not paid)" style="cursor:pointer;color:var(--accent);font-weight:700">&#8595;</span>'
       : '';
-    return '<th style="padding:6px 8px;text-align:left;font-size:9px;letter-spacing:.5px;color:var(--muted);text-transform:uppercase;white-space:nowrap">'+t+arrow+'</th>';
+  };
+  const thFill = function(t, col){
+    return '<th style="padding:6px 8px;text-align:left;font-size:9px;letter-spacing:.5px;color:var(--muted);text-transform:uppercase;white-space:nowrap">'+t+fillArrow(col)+'</th>';
   };
 
   const promoRows = s.crew.filter(_ctPromoPending);
@@ -28638,7 +28656,7 @@ function renderCallTimesGrid(){
     + '<div id="ct-result" style="font-size:11px;padding:0 0 6px"></div>'
     + '<div style="overflow-x:auto"><table style="border-collapse:collapse;width:100%">'
     + '<thead><tr style="border-bottom:1px solid var(--border)">'
-    + th('Crew')+thFill('On','on')+thFill('Breaks','breaks')+thFill('Off','off')+thFill('Rate','rate')+th('Late')+th('Note')
+    + th('Crew')+thFill('On','on')+_ctBreaksHeader(fillArrow('breaks'))+thFill('Off','off')+thFill('Rate','rate')+th('Late')+th('Note')
     + '</tr></thead><tbody>'+rows+'</tbody></table></div>'
     + brkNote
     + footNote
@@ -28686,9 +28704,20 @@ function renderCallTimesGrid(){
 function ctBackToCall(){
   const s = _ctState;
   if(!s) return;
-  entityLeave(function(){ openCallDialog(s.bookingId, s.callId); }, 'nav');
+  entityLeave(function(){ _ctRestoreWidth(); openCallDialog(s.bookingId, s.callId); }, 'nav');
 }
-function ctClose(){ entityLeave(closeEntityModal, 'close'); }
+function ctClose(){ entityLeave(function(){ _ctRestoreWidth(); closeEntityModal(); }, 'close'); }
+
+// The grid widens the shared shell (ENTITY_MODAL_W_TIMES); this puts it back
+// at the shell's default when the grid goes, so no other view inherits it.
+// Only acts if the grid set it. openEntityModal and closeEntityModal call it
+// too, which covers ✕, Esc, the backdrop, the trail and Prev/Next to a call
+// view, all of which leave through one of those two.
+function _ctRestoreWidth(){
+  if(!window._ctWide) return;
+  window._ctWide = false;
+  entityModalWidth(ENTITY_MODAL_W);
+}
 
 // ── Unsaved times (5.96.0) ──────────────────────────────────────────────────
 // The grid as typed: every ct- input, select and textarea in the body. null
@@ -28783,6 +28812,29 @@ function _ctParseClock(raw){
 // someone adds a break, which replaces them. {start, mins} objects, so a date
 // can be added later as a field, not a new shape.
 const CT_MAX_BREAKS = 4;
+// One width set for the boxes, the m, the ✕ and the Start / Minutes labels
+// over them, so the header lines up with every row. The cell is a fixed
+// CT_BRK_COL_W wide: adding a break makes the row taller, never the column
+// (or the dialog) wider. The lines that are not boxes (stored lengths, the
+// "→ day · night" answer) wrap inside it.
+const CT_BRK_START_W = 50, CT_BRK_MINS_W = 44, CT_BRK_M_W = 8, CT_BRK_X_W = 24, CT_BRK_GAP = 4;
+const CT_BRK_COL_W = CT_BRK_START_W + CT_BRK_MINS_W + CT_BRK_M_W + CT_BRK_X_W + 3 * CT_BRK_GAP;
+
+// The Breaks header: the title with its fill-down arrow (arrowHtml, '' when
+// there is nothing to fill), and a second line labelling the two boxes, each
+// label centred over its box. Same padding as the cells (4px) and the same
+// CT_BRK_ widths, so the labels sit over the boxes whatever the row count or
+// dialog width; the title keeps the 8px the other headers have.
+function _ctBreaksHeader(arrowHtml){
+  const lab = function(t, w){ return '<span style="flex:none;width:'+w+'px;text-align:center">'+t+'</span>'; };
+  return '<th style="padding:6px 4px;text-align:left;font-size:9px;letter-spacing:.5px;color:var(--muted);text-transform:uppercase;white-space:nowrap">'
+    + '<div style="width:'+CT_BRK_COL_W+'px">'
+    +   '<div style="padding-left:4px">Breaks'+(arrowHtml || '')+'</div>'
+    +   '<div class="ct-brk-labels" style="display:flex;gap:'+CT_BRK_GAP+'px;padding-top:2px">'
+    +     lab('Start', CT_BRK_START_W)+lab('Minutes', CT_BRK_MINS_W)
+    +   '</div>'
+    + '</div></th>';
+}
 
 function _ctHasLengths(c){
   const d = hms2hm(c.break), n = hms2hm(c.break_night);
@@ -28800,31 +28852,31 @@ function _ctHm(v){ const m = /^(\d+):(\d{2})/.exec(String(v || '')); return m ? 
 
 function _ctBreaksHtml(c, dis){
   const uid = c.user_id;
-  const btn = function(label, fn, title){
+  const btn = function(label, fn, title, w){
     return '<button type="button" onclick="'+fn+'" title="'+escapeHtml(title)+'"'
-      + ' style="background:none;border:1px solid var(--border);border-radius:4px;padding:2px 6px;cursor:pointer;'
+      + ' style="'+(w ? 'flex:none;width:'+w+'px;' : '')+'background:none;border:1px solid var(--border);border-radius:4px;padding:2px 6px;cursor:pointer;'
       + 'color:var(--accent);font-family:\'Share Tech Mono\',monospace;font-size:10px">'+label+'</button>';
   };
   const add = (!dis && (c._brk === null || c._brk.length < CT_MAX_BREAKS))
     ? btn('+ break', 'ctBreakAdd('+Number(uid)+')', 'Add a break: its start time and minutes') : '';
   if(c._brk === null){
     const leg = c._legacy || {break:'00:00', break_night:'00:00'};
-    return '<div style="font-size:10px;color:var(--muted);white-space:nowrap;padding:2px 0">Day '+escapeHtml(_ctHm(leg.break))
+    return '<div style="font-size:10px;color:var(--muted);padding:2px 0">Day '+escapeHtml(_ctHm(leg.break))
       + ' · Night '+escapeHtml(_ctHm(leg.break_night))+' (no start recorded)'
       + (dis ? '' : ' '+btn('✕', 'ctBreakClearLengths('+Number(uid)+')', 'Clear these breaks'))+'</div>' + add;
   }
   const box = function(id, val, ph, w, type){
     const ob = (type && !dis) ? (' onblur="ctNormalize(this,\''+type+'\')"') : '';
     return '<input id="'+id+'" value="'+escapeHtml(val||'')+'" placeholder="'+ph+'"'+dis+ob
-      + ' style="width:'+w+'px;background:var(--surface2);border:1px solid var(--border);border-radius:4px;'
+      + ' style="flex:none;width:'+w+'px;background:var(--surface2);border:1px solid var(--border);border-radius:4px;'
       + 'color:var(--text);font-family:\'Share Tech Mono\',monospace;font-size:11px;padding:4px 5px;text-align:center">';
   };
   const lines = c._brk.map(function(b, i){
-    return '<div style="display:flex;gap:4px;align-items:center;padding:1px 0;white-space:nowrap">'
-      + box('ct-bs-'+uid+'-'+i, b.start, 'HH:MM', 50, 'clock')
-      + box('ct-bm-'+uid+'-'+i, b.mins, 'min', 36, '')
-      + '<span style="font-size:10px;color:var(--muted)">m</span>'
-      + (dis ? '' : btn('✕', 'ctBreakDel('+Number(uid)+','+i+')', 'Remove this break'))
+    return '<div style="display:flex;gap:'+CT_BRK_GAP+'px;align-items:center;padding:1px 0;white-space:nowrap">'
+      + box('ct-bs-'+uid+'-'+i, b.start, 'HH:MM', CT_BRK_START_W, 'clock')
+      + box('ct-bm-'+uid+'-'+i, b.mins, 'min', CT_BRK_MINS_W, '')
+      + '<span style="flex:none;width:'+CT_BRK_M_W+'px;font-size:10px;color:var(--muted)">m</span>'
+      + (dis ? '' : btn('✕', 'ctBreakDel('+Number(uid)+','+i+')', 'Remove this break', CT_BRK_X_W))
       + '</div>';
   }).join('');
   if(!lines && dis) return '<span style="font-size:10px;color:var(--muted)">—</span>';

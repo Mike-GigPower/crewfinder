@@ -240,7 +240,10 @@ GRID_FUNCS = ("hms2hm", "_ctPad", "_ctParseClock", "_ctIsConfirmed", "_ctPromoPe
               "_ctHasLengths", "_ctInitBreaks", "_ctHm", "_ctBreaksHtml", "_ctFindCrew",
               "_ctReadBreaks", "_ctRedrawBreaks", "_ctFillDownBreaks", "ctFillDown",
               "ctBreakAdd", "ctBreakDel", "ctBreakClearLengths", "_ctRowBreaks",
-              "_ctGridState", "_ctLoadSubmissions", "_ctShowWritten")
+              "_ctGridState", "_ctLoadSubmissions", "_ctShowWritten", "_ctBreaksHeader")
+
+# The page's own CT_BRK_ width constants, so the tests measure what ships.
+BRK_CONSTS = "\n".join(l for l in H.page().splitlines() if l.startswith("const CT_BRK_"))
 
 PRELUDE = r"""
 var CT_MAX_BREAKS = 4;
@@ -268,7 +271,7 @@ function drawBoxes(c){
 
 
 def grid(js):
-    src = H.DOM_PRELUDE + H.extract(*GRID_FUNCS) + PRELUDE + js
+    src = H.DOM_PRELUDE + BRK_CONSTS + "\n" + H.extract(*GRID_FUNCS) + PRELUDE + js
     return H.run(src)
 
 
@@ -294,8 +297,58 @@ class Grid(unittest.TestCase):
 
     def test_header_has_one_breaks_column(self):
         page = H.page()
-        self.assertIn("thFill('Breaks','breaks')", page)
+        self.assertIn("+_ctBreaksHeader(fillArrow('breaks'))+", page)
         self.assertNotIn("thFill('Day Break'", page)
+        self.assertNotIn("thFill('Breaks'", page)
+
+    def test_breaks_header_labels_start_and_minutes_under_the_title(self):
+        v = grid("""
+console.log(JSON.stringify({arrow: _ctBreaksHeader(' <span>ARROW</span>'), bare: _ctBreaksHeader('')}));
+""")
+        h = v["arrow"]
+        # Title, then the arrow where it was, then the second line's labels.
+        self.assertLess(h.index("Breaks"), h.index("ARROW"))
+        self.assertLess(h.index("ARROW"), h.index(">Start<"))
+        self.assertLess(h.index(">Start<"), h.index(">Minutes<"))
+        self.assertIn("text-transform:uppercase", h)
+        self.assertIn("font-size:9px", h)
+        self.assertNotIn("ARROW", v["bare"])
+        self.assertIn(">Minutes<", v["bare"])
+
+    def test_labels_and_boxes_share_widths_for_0_1_and_4_breaks(self):
+        v = grid("""
+var out = {head: _ctBreaksHeader(''), col: CT_BRK_COL_W, cells: {}};
+[0, 1, 4].forEach(function(n){
+  var c = crew(n + 10);
+  for(var i = 0; i < n; i++) c._brk.push({start:'12:00', mins:'30'});
+  out.cells[n] = _ctBreaksHtml(c, '');
+});
+console.log(JSON.stringify(out));
+""")
+        import re
+        widths = lambda html: re.findall(r"width:(\d+)px", html)
+        head = widths(v["head"])
+        # The header box is the column width; Start and Minutes labels follow.
+        self.assertEqual(head, [str(v["col"]), "50", "44"])
+        self.assertEqual(v["col"], 50 + 44 + 8 + 24 + 3 * 4)
+        for n in (1, 4):
+            w = widths(v["cells"][str(n)])
+            # Each break line: start box, minutes box, the m, the ✕.
+            self.assertEqual(w, ["50", "44", "8", "24"] * n, n)
+            self.assertEqual(v["cells"][str(n)].count("gap:4px"), n)
+        self.assertNotIn("ct-bs-", v["cells"]["0"])
+        self.assertIn("+ break", v["cells"]["0"])
+
+    def test_the_breaks_cell_is_a_fixed_width_and_its_text_lines_wrap(self):
+        g = H.extract("renderCallTimesGrid")
+        self.assertIn("<div style=\"width:'+CT_BRK_COL_W+'px\">", g)
+        self.assertNotIn("ct-brkout-'+uid+'\" style=\"font-size:10px;color:var(--muted);padding-top:2px;white-space:nowrap", g)
+        v = grid("""
+var c = crew(1, {break:'00:30:00', break_night:'00:30:00'});
+console.log(JSON.stringify({html: _ctBreaksHtml(c, '')}));
+""")
+        line = v["html"][:v["html"].index("Day ")]
+        self.assertNotIn("nowrap", line)
 
     def test_a_row_with_stored_lengths_shows_them_with_no_start(self):
         v = grid("""
@@ -412,6 +465,67 @@ _ctShowWritten({rows:[{user_id:1, ok:true}, {user_id:2, ok:false}],
 console.log(JSON.stringify([_els['ct-brkout-1'].textContent, _els['ct-brkout-2'].textContent]));
 """)
         self.assertEqual(v, ["→ day 0:40 · night 0:20", ""])
+
+
+# ── the grid's dialog width ─────────────────────────────────────────────────
+
+WIDTH_PRELUDE = "\n".join(l for l in H.page().splitlines() if l.startswith("var ENTITY_MODAL_W")) + r"""
+var CT_TITLE = 'View / Enter Times';
+_el('entity-modal'); _el('entity-modal-panel'); _el('entity-modal-title'); _el('entity-modal-sub');
+_el('entity-modal-body'); _el('entity-modal-actions');
+var _entityStack = [], _ctState = null;
+function W(){ return _els['entity-modal-panel'].style.width; }
+function entityStackPush(){}
+function entityLeave(fn){ fn(); }
+function callNavRender(){} function callNavHide(){} function entityRenderTrail(){} function goatHarryStop(){}
+function entityBtn(){ return ''; }
+// A load that fails takes the short path: the width is set before the fetch.
+async function fetch(){ return { json: async function(){ return {error: 'test'}; } }; }
+// The call dialog as it is: a fresh shell, then its own width.
+function openCallDialog(){ openEntityModal(); entityModalWidth(ENTITY_MODAL_W_CALL); }
+"""
+
+
+def width_js(js):
+    src = (H.DOM_PRELUDE + WIDTH_PRELUDE
+           + H.extract("entityModalWidth", "openEntityModal", "closeEntityModal",
+                       "_ctRestoreWidth", "ctClose", "ctBackToCall", "openCallTimes")
+           + "\n(async function(){\n" + js + "\n})();")
+    return H.run(src)
+
+
+@unittest.skipUnless(H.NODE, "node not installed")
+class GridWidth(unittest.TestCase):
+
+    def test_the_grid_is_wider_than_the_call_dialog(self):
+        self.assertIn("var ENTITY_MODAL_W_TIMES = 824;", H.page())
+        self.assertIn("entityModalWidth(ENTITY_MODAL_W_TIMES);", H.extract("openCallTimes"))
+
+    def test_the_width_is_restored_however_the_grid_goes(self):
+        v = width_js("""
+var out = {};
+openCallDialog(); out.call = W();
+await openCallTimes(1, 2); out.grid = W();
+ctClose(); out.close = W();
+await openCallTimes(1, 2);
+_ctState = {bookingId: 1, callId: 2}; ctBackToCall(); out.back = W();
+await openCallTimes(1, 2);
+closeEntityModal(); out.esc = W();                      // ✕, Esc, backdrop
+await openCallTimes(1, 2);
+openCallDialog(); out.nav = W();                        // Prev/Next or the trail to a call view
+await openCallTimes(1, 2);
+openEntityModal(); entityModalWidth(ENTITY_MODAL_W_INVOICE); out.other = W();
+closeEntityModal(); out.otherClosed = W();              // the grid's restore never touches another view
+console.log(JSON.stringify(out));
+""")
+        self.assertEqual(v["call"], "680px")
+        self.assertEqual(v["grid"], "824px")
+        self.assertEqual(v["close"], "560px")
+        self.assertEqual(v["back"], "680px")
+        self.assertEqual(v["esc"], "560px")
+        self.assertEqual(v["nav"], "680px")
+        self.assertEqual(v["other"], "1000px")
+        self.assertEqual(v["otherClosed"], "1000px")
 
 
 if __name__ == "__main__":
