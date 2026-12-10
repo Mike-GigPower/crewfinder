@@ -1,6 +1,6 @@
 {
-  "version": "5.139.0",
+  "version": "5.139.1",
   "release_date": "2026-12-10",
-  "dmg_url": "https://github.com/Mike-GigPower/crewfinder/releases/download/v5.139.0/TheGOAT.dmg",
-  "release_notes": "Breaks in the View / Enter Times grid are now entered as a start time and minutes, and THE GOAT splits them into day and night hours for you. Import from check-in now flags shifts of 24 hours or more."
+  "dmg_url": "https://github.com/Mike-GigPower/crewfinder/releases/download/v5.139.1/TheGOAT.dmg",
+  "release_notes": "The times grid now labels each break's boxes Start and Minutes, and opens wider so the Note column fits."
 }
