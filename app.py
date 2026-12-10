@@ -22233,11 +22233,17 @@ def _ct_split_breaks(rows):
             who = (str(name).strip() if name else "") or ("crew %s" % row.get("user_id"))
             if not isinstance(breaks, list):
                 return None, None, "%s: breaks must be a list" % who
-            try:
-                row["break"], row["break_night"] = derivation.break_lengths_hhmm(
-                    row.get("on") or "", row.get("off") or "", breaks)
-            except derivation.DerivationError as e:
-                return None, None, "%s: %s" % (who, e)
+            if not breaks:
+                # No breaks: blank, as the grid sent an empty break box before
+                # break starts existed, so an unkeyed row can be put back as it
+                # was. derivation still answers ("00:00", "00:00") for this.
+                row["break"], row["break_night"] = "", ""
+            else:
+                try:
+                    row["break"], row["break_night"] = derivation.break_lengths_hhmm(
+                        row.get("on") or "", row.get("off") or "", breaks)
+                except derivation.DerivationError as e:
+                    return None, None, "%s: %s" % (who, e)
         written[str(row.get("user_id"))] = {"break": row.get("break"),
                                             "break_night": row.get("break_night")}
         out.append(row)

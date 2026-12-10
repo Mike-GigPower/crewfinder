@@ -151,10 +151,17 @@ class Route(unittest.TestCase):
         self.assertNotIn("name", row)
         self.assertEqual(d["breaks_written"], {"80001": {"break": "00:40", "break_night": "00:20"}})
 
-    def test_an_empty_list_writes_zero(self):
-        r, d = self.save([{"user_id": 80001, "on": "08:00", "off": "17:00", "break": "00:30", "breaks": []}])
+    def test_an_empty_list_sends_both_breaks_blank(self):
+        # As the grid sent an empty break box before this branch, so an
+        # unkeyed row can be put back exactly. Overwrites what the browser sent.
+        r, d = self.save([{"user_id": 80001, "on": "", "off": "", "break": "00:30",
+                           "break_night": "00:15", "breaks": []}])
         self.assertEqual(r.status_code, 200)
-        self.assertEqual((self.sent[0][0]["break"], self.sent[0][0]["break_night"]), ("00:00", "00:00"))
+        self.assertEqual((self.sent[0][0]["break"], self.sent[0][0]["break_night"]), ("", ""))
+        self.assertEqual(d["breaks_written"]["80001"], {"break": "", "break_night": ""})
+
+    def test_derivation_still_answers_zero_for_no_breaks(self):
+        self.assertEqual(D.break_lengths_hhmm("08:00", "17:00", []), ("00:00", "00:00"))
 
     def test_a_row_without_breaks_passes_through_unchanged(self):
         r, d = self.save([{"user_id": 80002, "on": "08:00", "off": "17:00",
@@ -269,7 +276,7 @@ def grid(js):
 class Grid(unittest.TestCase):
 
     def test_no_ct_brkn_left_anywhere_tracked(self):
-        out = subprocess.run(["git", "grep", "-n", "ct-brkn-"], capture_output=True, text=True, cwd=H.HERE)
+        out = subprocess.run(["git", "grep", "-n", "ct-brkn-", "--", ".", ":!test_break_starts.py"], capture_output=True, text=True, cwd=H.HERE)
         self.assertEqual(out.stdout.strip(), "")
 
     def test_no_band_boundary_literal_in_the_grid_script(self):
