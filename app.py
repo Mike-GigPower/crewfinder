@@ -30895,6 +30895,64 @@ def _accounting_doc(ss, path, label, params=None, timeout=60):
     return (resp.content or b""), None, 200, ctype
 
 
+def _paid_elsewhere_map(ss):
+    """{user_id: company} for everyone ACTIVE on the paid-elsewhere list, or
+    None if the list could not be read (BRIEF-accounting-paid-elsewhere.md §5).
+
+    None is not the same as {}: {} is a list that was read and is empty, and the
+    pay run then carries the D4 fields with nobody marked; None means nobody
+    knows, and the pay run is returned without them.
+    """
+    try:
+        data, err, _status = _accounting_call(
+            ss, "get-paid-elsewhere.php", "The paid-elsewhere list")
+    except Exception as e:                       # never fails the pay run
+        app.logger.warning(f"[paid-elsewhere] read failed: {e}")
+        return None
+    if err or not isinstance(data, dict):
+        if err:
+            app.logger.warning(f"[paid-elsewhere] read failed: {err}")
+        return None
+    entries = data.get("entries")
+    if not isinstance(entries, list):
+        return None
+    out = {}
+    for e in entries:
+        if not isinstance(e, dict) or e.get("active") is False:
+            continue
+        try:
+            uid = int(e.get("user_id") or 0)
+        except (TypeError, ValueError):
+            continue
+        company = str(e.get("paid_by") or "").strip()
+        if uid > 0 and company:
+            out[uid] = company
+    return out
+
+
+# The info flag for a pay run whose paid-elsewhere list could not be read.
+PAID_ELSEWHERE_UNREAD_FLAG = {
+    "kind": "paid_elsewhere_unread",
+    "count": 0,
+    "text": "Couldn't read the paid-elsewhere list.",
+}
+
+
+def _payrun_summary_with_paid_elsewhere(ss, rows, mode):
+    """pay_run_summary() with the paid-elsewhere list, fetched here.
+
+    THE PAY RUN NEVER FAILS BECAUSE OF THIS LIST (§5). If the list cannot be
+    read, the pay run comes back exactly as it did before this slice, plus one
+    info flag, last, saying so. The list is fetched only AFTER the pay run
+    itself came back, so a pay run that fails costs one SmartStaff call, not two.
+    """
+    listed = _paid_elsewhere_map(ss)
+    out = accounting_payroll.pay_run_summary(rows, mode=mode, paid_elsewhere=listed)
+    if listed is None:
+        out["flags"].append(dict(PAID_ELSEWHERE_UNREAD_FLAG))
+    return out
+
+
 def _payrun_bad_number(week_ending):
     """A 400 for a week_ending that cannot name a run, or None.
 
@@ -30982,7 +31040,7 @@ def api_accounting_payrun_next():
     if not isinstance(rows, list):
         return _no_store({"error": "The next pay run came back in an unexpected shape"}, 502)
 
-    out = accounting_payroll.pay_run_summary(rows, mode="next")
+    out = _payrun_summary_with_paid_elsewhere(ss, rows, "next")
     out["mode"] = "next"
     out["week_ending"] = None
     out["label"] = None
@@ -31019,7 +31077,7 @@ def api_accounting_payrun(week_ending):
     if not isinstance(rows, list):
         return _no_store({"error": "The pay run came back in an unexpected shape"}, 502)
 
-    out = accounting_payroll.pay_run_summary(rows, mode="run")
+    out = _payrun_summary_with_paid_elsewhere(ss, rows, "run")
     out["mode"] = "run"
     out["week_ending"] = week_ending
     out["label"] = accounting_payroll.pay_run_label(week_ending)
@@ -31154,6 +31212,125 @@ def api_accounting_payrun_print(week_ending):
         "X-Content-Type-Options": "nosniff",
         "Cache-Control": "no-store",
     })
+
+
+# ─── ACCOUNTING › PAYROLL › PAID ELSEWHERE ───────────────────────────────────
+# BRIEF-accounting-paid-elsewhere.md §5. Crew who work Gig Power calls but are
+# paid by another company (Jesse, 7337, by Pro Stage). The pay run screens label
+# them; NOTHING ELSE CHANGES: the wages file stays byte-identical to SmartStaff's
+# (D2) and invoices are untouched (D3).
+#
+#   GET  /api/accounting/paid-elsewhere[?all=1]   the list (all=1: removed too)
+#   POST /api/accounting/paid-elsewhere           {"action":"add", user_id,
+#                                                  paid_by, note} or
+#                                                 {"action":"remove", id}
+#
+# ANYONE WITH PAYROLL (D6, Mike 10 Dec): owners and Payroll grants, not owners
+# only. get-paid-elsewhere.php and set-paid-elsewhere.php check the same gate.
+#
+# THE PHP DECIDES what is refused (unknown user, blank company, a second active
+# entry) and words it; Flask re-checks only the shapes so a malformed body is a
+# 400 here rather than a round trip. AUDIT AFTER THE READ-BACK (D9), as for
+# grants: an audit row for a change that did not happen is worse than none.
+
+PAID_BY_MAX = 40          # goat_paid_elsewhere.paid_by is VARCHAR(40)
+PAID_NOTE_MAX = 200       # goat_paid_elsewhere.note is VARCHAR(200)
+
+
+@app.route("/api/accounting/paid-elsewhere", methods=["GET"])
+@require_accounting("payroll")
+def api_accounting_paid_elsewhere():
+    """The paid-elsewhere list. DECODES NOTHING: names come out of SmartStaff
+    HTML-encoded and the page runs decodeEntities() then escapeHtml()."""
+    ss, bad = _accounting_ss()
+    if bad:
+        return bad
+
+    params = {"all": "1"} if request.args.get("all") == "1" else None
+    data, err, status = _accounting_call(
+        ss, "get-paid-elsewhere.php", "The paid-elsewhere list", params=params)
+    if err:
+        return _no_store({"error": err}, status)
+    if not isinstance(data.get("entries"), list):
+        return _no_store(
+            {"error": "The paid-elsewhere list came back in an unexpected shape"}, 502)
+
+    return _no_store(data)
+
+
+@app.route("/api/accounting/paid-elsewhere", methods=["POST"])
+@require_accounting("payroll")
+def api_accounting_paid_elsewhere_set():
+    """Add someone to the list, or remove an entry (soft: the row stays)."""
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        return _no_store({"error": "Expected a JSON body"}, 400)
+
+    action = body.get("action")
+
+    if action == "add":
+        try:
+            user_id = int(body.get("user_id"))
+        except (TypeError, ValueError):
+            return _no_store({"error": "No crew member was named"}, 400)
+        if user_id <= 0:
+            return _no_store({"error": "No crew member was named"}, 400)
+
+        paid_by = body.get("paid_by")
+        if not isinstance(paid_by, str) or not paid_by.strip():
+            return _no_store({"error": "Say which company pays them"}, 400)
+        paid_by = paid_by.strip()
+        if len(paid_by) > PAID_BY_MAX:
+            return _no_store({"error": "The company name is longer than 40 characters"}, 400)
+
+        note = body.get("note")
+        if note in ("", None):
+            note = None
+        else:
+            if not isinstance(note, str):
+                return _no_store({"error": "The note has to be text"}, 400)
+            note = note.strip() or None
+            if note and len(note) > PAID_NOTE_MAX:
+                return _no_store({"error": "The note is longer than 200 characters"}, 400)
+
+        php_body = {"action": "add", "user_id": user_id, "paid_by": paid_by, "note": note}
+        label = "Adding to the paid-elsewhere list"
+
+    elif action == "remove":
+        try:
+            entry_id = int(body.get("id"))
+        except (TypeError, ValueError):
+            return _no_store({"error": "No entry was named"}, 400)
+        if entry_id <= 0:
+            return _no_store({"error": "No entry was named"}, 400)
+        php_body = {"action": "remove", "id": entry_id}
+        label = "Removing from the paid-elsewhere list"
+
+    else:
+        return _no_store({"error": "Unknown action"}, 400)
+
+    ss, bad = _accounting_ss()
+    if bad:
+        return bad
+
+    data, err, status = _accounting_call(
+        ss, "set-paid-elsewhere.php", label, body=php_body)
+    if err:
+        return _no_store({"error": err}, status)
+
+    entry = data.get("entry") if isinstance(data, dict) else None
+    if not isinstance(entry, dict) or not entry.get("id"):
+        return _no_store({"error": "SmartStaff did not confirm the change"}, 502)
+    if action == "remove" and not entry.get("removed_at"):
+        return _no_store({"error": "SmartStaff did not confirm the removal"}, 502)
+
+    # D9. The subject is the crew member on the list; the actor is resolved
+    # from the session by _write_audit itself, never from this body.
+    _write_audit("accounting.paid_elsewhere." + action, "user", entry.get("user_id"),
+                 {"user_id": entry.get("user_id"), "paid_by": entry.get("paid_by"),
+                  "entry_id": entry.get("id")})
+
+    return _no_store(data)
 
 
 # ─── ACCOUNTING › ACCESS (who may use Invoicing and Payroll) ──────────────

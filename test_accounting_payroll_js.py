@@ -39,7 +39,7 @@ from test_accounting_payroll import WAGES_FIXTURE, buckets, row
 FUNCS = H.extract(
     "paySafe", "payMoney", "payHours", "payInt", "payLineDate", "payTotals",
     "payStripHtml", "payCallText", "payPersonMatches", "payPeopleHtml",
-    "payLinesHtml", "payCatsHtml", "payDocLinks",
+    "payLinesHtml", "payCatsHtml", "payDocLinks", "payPaidElsewhereChip",
 ) if H.NODE else ""
 
 # _payState is module-level page state, not a function, so the harness cannot

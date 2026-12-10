@@ -1182,6 +1182,25 @@ body.cohort-readonly #unavail-add-section{display:none}
 /* F1 is money a crew member may not have been paid — louder than the rest. */
 .pay-flag.pay-flag-hard{border-color:var(--conflict);background:rgba(227,30,36,0.08);
   color:var(--conflict)}
+/* Paid elsewhere (BRIEF-accounting-paid-elsewhere.md D5): expected, not
+   wrong, so grey rather than amber. */
+.pay-flag.pay-flag-info{border-color:var(--border);background:var(--surface2);color:var(--muted)}
+.pay-chip-pe{display:inline-block;margin-left:7px;padding:1px 6px;border:1px solid var(--border);
+  border-radius:3px;background:var(--surface2);color:var(--muted);
+  font-family:'Share Tech Mono',monospace;font-size:10px;white-space:nowrap;vertical-align:middle}
+.pay-here{margin:-4px 0 10px;padding:6px 13px;font-family:'Rajdhani',sans-serif;font-size:13px;color:var(--muted)}
+.pay-here b{color:var(--text);font-family:'Share Tech Mono',monospace;font-weight:normal}
+.pe-form{margin:12px 0;padding:12px 13px;background:var(--surface2);border:1px solid var(--border);
+  border-radius:5px;display:flex;flex-direction:column;gap:8px}
+.pe-form-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.pe-form .inv-search{flex:0 0 260px}
+.pe-hits{display:flex;flex-direction:column;gap:2px;max-height:220px;overflow-y:auto}
+.pe-hit{text-align:left;background:none;border:1px solid transparent;border-radius:3px;color:var(--text);
+  padding:4px 7px;cursor:pointer;font-family:'Rajdhani',sans-serif;font-size:13px}
+.pe-hit:hover{border-color:var(--accent);color:var(--accent)}
+.pe-picked{font-family:'Rajdhani',sans-serif;font-size:13px;color:var(--text)}
+.pe-err{color:var(--conflict);font-family:'Rajdhani',sans-serif;font-size:12.5px}
+.pe-removed td{color:var(--muted)}
 .pay-people tbody tr.pay-prow{cursor:pointer}
 .pay-lines-row>td{padding:0 0 0 0;border-bottom:1px solid var(--border)}
 .pay-lines{width:100%;border-collapse:collapse;font-size:12px;background:#0a0a0a}
@@ -3436,6 +3455,7 @@ body.goat-shaking{animation:goatShake .6s cubic-bezier(.36,.07,.19,.97) both}
       <div class="inv-views">
         <button type="button" class="inv-vtab on" id="pay-tab-runs" data-view="runs">Pay runs</button>
         <button type="button" class="inv-vtab" id="pay-tab-next" data-view="next">Next pay run</button>
+        <button type="button" class="inv-vtab" id="pay-tab-pe" data-view="pe">Paid elsewhere</button>
       </div>
 
       <div class="inv-view on" id="pay-view-runs">
@@ -3454,6 +3474,14 @@ body.goat-shaking{animation:goatShake .6s cubic-bezier(.36,.07,.19,.97) both}
 
       <div class="inv-view" id="pay-view-next">
         <div id="pay-next"></div>
+      </div>
+
+      <!-- Paid elsewhere (BRIEF-accounting-paid-elsewhere.md §6): crew who
+           work Gig Power calls but are paid by another company. Labels them on
+           the pay run screens only; the wages file and invoices are unchanged. -->
+      <div class="inv-view" id="pay-view-pe">
+        <div class="inv-note">People paid by another company. They stay in SmartStaff's pay run and wages file; THE GOAT labels them and shows a Paid by Gig Power total beside SmartStaff's.</div>
+        <div id="pay-pe"></div>
       </div>
     </div>
   </div>
@@ -47039,7 +47067,9 @@ function payFlagsHtml(flags){
     // F1 is possibly-unpaid work, so it is drawn in the conflict colour rather
     // than amber. Everything else is amber.
     var hard = (f.kind === 'workslip_not_in_wages_file' || f.kind === 'negative_hours');
-    h += '<div class="pay-flag' + (hard ? ' pay-flag-hard' : '') + '">'
+    // Paid elsewhere is expected, not wrong (D5), so it is grey, not amber.
+    var info = (f.kind === 'paid_elsewhere' || f.kind === 'paid_elsewhere_unread');
+    h += '<div class="pay-flag' + (hard ? ' pay-flag-hard' : (info ? ' pay-flag-info' : '')) + '">'
        + escapeHtml(String(f.text == null ? '' : f.text)) + '</div>';
   });
   return h + '</div>';
@@ -47064,6 +47094,25 @@ function payStripHtml(d, we){
           + '</div>'
         : '')
     + '</div>';
+}
+
+// "Paid by Gig Power: n crew · h hours · $gross" — SmartStaff's totals with
+// the people on the paid-elsewhere list left out (D4). Drawn only when the
+// server sent totals_paid_here, which it does not when the list could not be
+// read. The figures are the server's, formatted like the strip's.
+function payPaidHereHtml(d){
+  var t = d && d.totals_paid_here;
+  if(!t) return '';
+  return '<div class="pay-here">Paid by Gig Power: <b>' + payInt(t.crew) + '</b> crew · <b>'
+       + payHours(t.hours) + '</b> hours · <b>' + payMoney(t.gross) + '</b></div>';
+}
+
+// The grey "Paid by Pro Stage" chip beside a person on the paid-elsewhere list.
+function payPaidElsewhereChip(p){
+  var c = p && p.paid_elsewhere;
+  if(c == null || String(c).trim() === '') return '';
+  return '<span class="pay-chip-pe" title="On the paid-elsewhere list: their wages-file lines are expected to be refused by Employment Hero">Paid by '
+       + paySafe(c) + '</span>';
 }
 
 // "<booking> - <call>", as the PDF prints it.
@@ -47120,6 +47169,7 @@ function payPeopleHtml(d, we, mode){
                 + ' style="padding-left:0;font-family:\'Rajdhani\',sans-serif;font-size:13px;color:var(--text)">'
                 + name + '</button>'
               : '<span style="color:var(--muted)">no crew record</span>')
+       + payPaidElsewhereChip(p)
        + '</td>'
        + '<td>' + (p.ein == null || String(p.ein).trim() === ''
                     ? '<span style="color:var(--accent)">none</span>' : paySafe(p.ein)) + '</td>'
@@ -47276,6 +47326,7 @@ function payRenderDialog(we, d){
 
   var h = '<div class="inv-dlg">'
         + payStripHtml(d, we)
+        + payPaidHereHtml(d)
         // Always shown, not only when something is odd: SmartStaff's hours are
         // what was CALCULATED, and Employment Hero's payslip is what was PAID.
         // Those are different documents and this is the one place to say so.
@@ -47370,6 +47421,7 @@ function payNextRender(d){
   }
 
   var h = head
+        + (people.length ? payPaidHereHtml(d) : '')
         + payFlagsHtml(d.flags)
         + (people.length ? paySearchHtml('next') : '')
         + '<div id="pay-table-next">' + payPeopleHtml(d, 0, 'next') + '</div>'
@@ -47473,17 +47525,19 @@ function payPushRun(mode){
 // ── The two views ───────────────────────────────────────────────────────────
 
 function paySetView(view){
-  var isNext = (view === 'next');
-  var ids = [['pay-tab-next', 'pay-view-next', isNext],
-             ['pay-tab-runs', 'pay-view-runs', !isNext]];
+  if(view !== 'next' && view !== 'pe') view = 'runs';
+  var ids = [['pay-tab-next', 'pay-view-next', view === 'next'],
+             ['pay-tab-runs', 'pay-view-runs', view === 'runs'],
+             ['pay-tab-pe',   'pay-view-pe',   view === 'pe']];
   ids.forEach(function(x){
     var tab = document.getElementById(x[0]);
     var pan = document.getElementById(x[1]);
     if(tab) tab.classList.toggle('on', x[2]);
     if(pan) pan.classList.toggle('on', x[2]);
   });
-  if(isNext){ if(!_payState.nextLoaded) payNextLoad(); }
-  else      { if(!_payState.loaded)     payRunsLoad(); }
+  if(view === 'next')    { if(!_payState.nextLoaded) payNextLoad(); }
+  else if(view === 'pe') { peLoad(); }
+  else                   { if(!_payState.loaded)     payRunsLoad(); }
 }
 
 // Entering the tab. Pay runs first (§5.1) — but only on the FIRST entry: once
@@ -47498,12 +47552,14 @@ function payViewEnter(){
     return;
   }
   var nextOn = document.getElementById('pay-view-next');
-  paySetView(nextOn && nextOn.classList.contains('on') ? 'next' : 'runs');
+  var peOn   = document.getElementById('pay-view-pe');
+  paySetView(nextOn && nextOn.classList.contains('on') ? 'next'
+           : (peOn && peOn.classList.contains('on') ? 'pe' : 'runs'));
 }
 
 function payViewBind(){
   if(window._payViewBound) return;
-  ['pay-tab-runs', 'pay-tab-next'].forEach(function(id){
+  ['pay-tab-runs', 'pay-tab-next', 'pay-tab-pe'].forEach(function(id){
     var b = document.getElementById(id);
     if(!b) return;
     b.addEventListener('click', function(){
@@ -47511,6 +47567,316 @@ function payViewBind(){
     });
   });
   window._payViewBound = true;
+}
+
+// ─── ACCOUNTING › PAYROLL › PAID ELSEWHERE ──────────────────────────────────
+// BRIEF-accounting-paid-elsewhere.md §6. Crew who work Gig Power calls but are
+// paid by another company (Jesse, 7337, by Pro Stage). The list only LABELS
+// them on the pay run screens; the wages file and invoices do not change.
+//
+// ANYONE WHO CAN OPEN PAYROLL SEES ADD AND REMOVE (D6): owners and Payroll
+// grants alike. The routes check the same thing, so nothing here is hidden
+// from a Payroll user on purpose.
+//
+// The person picker reuses /api/crew-roster ({id, name, ein}, the Crew Finder
+// spot-check list) and crewMatchesQuery(), the Crew search rule: name or EIN.
+// The id it gives is users.id, which is what the list is keyed on (D7).
+//
+// HANDLERS ARE DELEGATED on #pay-pe, bound once (slice A's rule).
+
+var _peState = { entries:null, all:false, adding:false, roster:null, rosterErr:'',
+                 q:'', picked:null, busy:false, err:'' };
+
+// "Last, First", still encoded; paySafe() decodes once and escapes.
+function peName(last, first){
+  var l = String(last == null ? '' : last).trim();
+  var f = String(first == null ? '' : first).trim();
+  if(l && f) return l + ', ' + f;
+  return l || f;
+}
+
+// '2026-12-10 14:02:11' (Melbourne local, as stored) -> '10 Dec 2026, 14:02'.
+function peWhen(s){
+  var m = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})/.exec(String(s || ''));
+  if(!m) return '';
+  var mon = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][Number(m[2]) - 1] || '';
+  return Number(m[3]) + ' ' + mon + ' ' + m[1] + ', ' + m[4] + ':' + m[5];
+}
+
+async function peLoad(){
+  var el = document.getElementById('pay-pe');
+  if(!el) return;
+  peBind();
+  if(_peState.entries === null)
+    el.innerHTML = '<div class="inv-loading">Loading the paid-elsewhere list…</div>';
+  try{
+    var r = await fetch('/api/accounting/paid-elsewhere' + (_peState.all ? '?all=1' : ''),
+                        {cache:'no-store'});
+    var d = {};
+    try{ d = await r.json(); }catch(e){ d = {}; }
+    // An error is an error, NEVER an empty list: "nobody is paid elsewhere"
+    // and "the list could not be read" mean opposite things.
+    if(!r.ok || d.error || !Array.isArray(d.entries)){
+      el.innerHTML = '<div class="inv-error"><div>Couldn\'t load the paid-elsewhere list: <b></b></div>'
+                   + '<button type="button" class="inv-retry" id="pe-retry">Retry</button></div>';
+      var b = el.querySelector('.inv-error b');
+      if(b) b.textContent = String(d.error || ('the server answered HTTP ' + r.status));
+      return;
+    }
+    _peState.entries = d.entries;
+    peRender();
+  }catch(e){
+    el.innerHTML = '<div class="inv-error"><div>Couldn\'t load the paid-elsewhere list.</div>'
+                 + '<button type="button" class="inv-retry" id="pe-retry">Retry</button></div>';
+  }
+}
+
+function peRender(){
+  var el = document.getElementById('pay-pe');
+  if(!el) return;
+  el.innerHTML = peHtml(_peState);
+}
+
+// The whole view, from state. Separate from peRender() so a test can draw it.
+function peHtml(st){
+  var entries = (st && st.entries) || [];
+  var h = '<div class="pay-bar">'
+        + (st.adding ? '' : '<button type="button" class="inv-pdf-btn" id="pe-add">Add…</button>')
+        + '<label class="inv-count" style="display:flex;gap:5px;align-items:center;cursor:pointer">'
+        + '<input type="checkbox" id="pe-all"' + (st.all ? ' checked' : '') + '> Show removed</label>'
+        + '</div>';
+  if(st.adding) h += peFormHtml(st);
+
+  if(!entries.length){
+    return h + '<div class="inv-empty">Nobody is on the paid-elsewhere list.</div>';
+  }
+
+  h += '<table class="inv-table"><thead><tr>'
+     + '<th>Name</th><th>EIN</th><th>Paid by</th><th>Note</th><th>Added</th><th></th>'
+     + '</tr></thead><tbody>';
+  entries.forEach(function(e){
+    var active = (e.active !== false && !e.removed_at);
+    var who = peName(e.lastname, e.firstname);
+    var by  = peName(e.added_by_lastname, e.added_by_firstname);
+    var rby = peName(e.removed_by_lastname, e.removed_by_firstname);
+    h += '<tr' + (active ? '' : ' class="pe-removed"') + '>'
+       + '<td>' + (who ? paySafe(who) : '<span style="color:var(--muted)">#' + Number(e.user_id || 0) + '</span>') + '</td>'
+       + '<td>' + (e.ein == null || String(e.ein).trim() === ''
+                    ? '<span style="color:var(--muted)">none</span>' : paySafe(e.ein)) + '</td>'
+       + '<td>' + paySafe(e.paid_by) + '</td>'
+       + '<td>' + paySafe(e.note) + '</td>'
+       + '<td>' + (by ? paySafe(by) : '#' + Number(e.added_by || 0))
+       +   ' <span style="color:var(--muted)">' + escapeHtml(peWhen(e.added_at)) + '</span></td>'
+       + '<td>' + (active
+            ? '<button type="button" class="inv-link pe-remove" data-id="' + Number(e.id || 0) + '"'
+              + ' data-name="' + escapeHtml(decodeEntities(who || '')) + '">Remove</button>'
+            : '<span style="color:var(--muted)">Removed'
+              + (rby ? ' by ' + paySafe(rby) : '') + ' ' + escapeHtml(peWhen(e.removed_at)) + '</span>')
+       + '</td></tr>';
+  });
+  return h + '</tbody></table>';
+}
+
+function peFormHtml(st){
+  var companies = {};
+  ((st && st.entries) || []).forEach(function(e){
+    var c = decodeEntities(String(e.paid_by == null ? '' : e.paid_by)).trim();
+    if(c) companies[c] = true;
+  });
+  var picked = st.picked;
+  var h = '<div class="pe-form">'
+        + '<div class="pe-form-row">'
+        +   '<input type="search" class="inv-search" id="pe-q" placeholder="Find a person by name or EIN"'
+        +   ' value="' + escapeHtml(st.q || '') + '">'
+        +   '<span class="pe-picked" id="pe-picked">' + pePickedHtml(picked) + '</span>'
+        + '</div>'
+        + '<div class="pe-hits" id="pe-hits">' + peHitsHtml(st) + '</div>'
+        + '<div class="pe-form-row">'
+        +   '<input type="text" class="inv-search" id="pe-paid-by" maxlength="40" list="pe-companies"'
+        +   ' placeholder="Paid by (e.g. Pro Stage)">'
+        +   '<datalist id="pe-companies">'
+        +     Object.keys(companies).sort().map(function(c){
+                return '<option value="' + escapeHtml(c) + '">';
+              }).join('')
+        +   '</datalist>'
+        +   '<input type="text" class="inv-search" id="pe-note" maxlength="200" placeholder="Note (optional)">'
+        + '</div>'
+        + '<div class="pe-form-row">'
+        +   '<button type="button" class="inv-pdf-btn" id="pe-save"' + (st.busy ? ' disabled' : '') + '>Add to list</button>'
+        +   '<button type="button" class="inv-clear" id="pe-cancel">Cancel</button>'
+        +   '<span class="pe-err" id="pe-err">' + escapeHtml(st.err || '') + '</span>'
+        + '</div>'
+        + '</div>';
+  return h;
+}
+
+function pePickedHtml(p){
+  if(!p) return '<span style="color:var(--muted)">Nobody picked yet</span>';
+  return 'Picked: <b>' + paySafe(p.name) + '</b>'
+       + (p.ein ? ' <span style="color:var(--muted)">· EIN ' + paySafe(p.ein) + '</span>' : '');
+}
+
+// Up to ten matches. Nothing until two characters are typed: the roster is
+// every crew member, and one letter matches most of them.
+function peHitsHtml(st){
+  if(st.rosterErr) return '<div class="pe-err">' + escapeHtml(st.rosterErr) + '</div>';
+  var q = String(st.q || '').trim().toLowerCase();
+  if(q.length < 2) return '';
+  if(st.roster === null) return '<div class="inv-loading">Loading crew…</div>';
+  var hits = st.roster.filter(function(c){ return crewMatchesQuery(c, q); }).slice(0, 10);
+  if(!hits.length) return '<div class="inv-empty">Nobody matches that.</div>';
+  return hits.map(function(c){
+    return '<button type="button" class="pe-hit" data-uid="' + Number(c.id || 0) + '">'
+         + paySafe(c.name)
+         + (c.ein ? ' <span style="color:var(--muted)">· EIN ' + paySafe(c.ein) + '</span>' : '')
+         + '</button>';
+  }).join('');
+}
+
+async function peRosterLoad(){
+  if(_peState.roster !== null) return;
+  try{
+    var r = await fetch('/api/crew-roster');
+    var d = {};
+    try{ d = await r.json(); }catch(e){ d = {}; }
+    if(!r.ok || d.error || !Array.isArray(d.crew)){
+      _peState.rosterErr = 'Couldn\'t load the crew list: ' + String(d.error || ('HTTP ' + r.status));
+    }else{
+      _peState.roster = d.crew;
+      _peState.rosterErr = '';
+    }
+  }catch(e){
+    _peState.rosterErr = 'Couldn\'t load the crew list.';
+  }
+  pePaintHits();
+}
+
+// ONLY the hits are repainted while typing, so the search box keeps focus.
+function pePaintHits(){
+  var el = document.getElementById('pe-hits');
+  if(el) el.innerHTML = peHitsHtml(_peState);
+}
+
+function peSetErr(msg){
+  _peState.err = String(msg || '');
+  var el = document.getElementById('pe-err');
+  if(el) el.textContent = _peState.err;
+}
+
+// A change to the list changes what the pay run screens draw, so the next-run
+// preview is fetched again the next time it is opened, and an open run dialog
+// is not trusted either.
+function peListChanged(){
+  _payState.nextLoaded = false;
+}
+
+async function pePost(body){
+  var r = await fetch('/api/accounting/paid-elsewhere', {
+    method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify(body), cache:'no-store'
+  });
+  var d = {};
+  try{ d = await r.json(); }catch(e){ d = {}; }
+  if(!r.ok || d.error) throw new Error(d.error || ('the server answered HTTP ' + r.status));
+  return d;
+}
+
+async function peSave(){
+  if(_peState.busy) return;
+  var p = _peState.picked;
+  var pb = document.getElementById('pe-paid-by');
+  var nt = document.getElementById('pe-note');
+  var paidBy = pb ? String(pb.value || '').trim() : '';
+  var note = nt ? String(nt.value || '').trim() : '';
+  if(!p){ peSetErr('Pick a person first.'); return; }
+  if(!paidBy){ peSetErr('Say which company pays them.'); return; }
+  _peState.busy = true;
+  peSetErr('');
+  try{
+    await pePost({action:'add', user_id:Number(p.id), paid_by:paidBy, note:note || null});
+    _peState.adding = false;
+    _peState.picked = null;
+    _peState.q = '';
+    peListChanged();
+    _peState.busy = false;
+    peLoad();
+  }catch(e){
+    _peState.busy = false;
+    peSetErr(e && e.message ? e.message : 'Adding failed.');
+  }
+}
+
+async function peRemove(id, name){
+  if(!(Number(id) > 0)) return;
+  if(!confirm('Remove ' + (name || 'this person') + ' from the paid-elsewhere list?'
+              + ' They will count as paid by Gig Power on pay run screens again.')) return;
+  try{
+    await pePost({action:'remove', id:Number(id)});
+    peListChanged();
+    peLoad();
+  }catch(e){
+    alert('Couldn\'t remove that entry: ' + (e && e.message ? e.message : 'the request failed'));
+  }
+}
+
+function peClick(ev){
+  var t = ev.target;
+  if(!t || !t.closest) return;
+  if(t.closest('#pe-retry')){ peLoad(); return; }
+  if(t.closest('#pe-add')){
+    _peState.adding = true; _peState.err = ''; _peState.picked = null; _peState.q = '';
+    peRender();
+    var q = document.getElementById('pe-q');
+    if(q) q.focus();
+    peRosterLoad();
+    return;
+  }
+  if(t.closest('#pe-cancel')){
+    _peState.adding = false; _peState.err = ''; _peState.picked = null; _peState.q = '';
+    peRender();
+    return;
+  }
+  if(t.closest('#pe-save')){ peSave(); return; }
+  var hit = t.closest('button.pe-hit');
+  if(hit){
+    var uid = Number(hit.getAttribute('data-uid'));
+    var c = (_peState.roster || []).filter(function(x){ return Number(x.id) === uid; })[0];
+    if(c){
+      _peState.picked = {id: uid, name: c.name, ein: c.ein};
+      var pk = document.getElementById('pe-picked');
+      if(pk) pk.innerHTML = pePickedHtml(_peState.picked);
+    }
+    return;
+  }
+  var rm = t.closest('button.pe-remove');
+  if(rm){ peRemove(Number(rm.getAttribute('data-id')), rm.getAttribute('data-name') || ''); }
+}
+
+function peInput(ev){
+  var t = ev.target;
+  if(!t) return;
+  if(t.id === 'pe-q'){
+    _peState.q = String(t.value || '');
+    pePaintHits();
+  }
+}
+
+function peChange(ev){
+  var t = ev.target;
+  if(t && t.id === 'pe-all'){
+    _peState.all = !!t.checked;
+    peLoad();
+  }
+}
+
+function peBind(){
+  if(window._peBound) return;
+  var el = document.getElementById('pay-pe');
+  if(!el) return;
+  el.addEventListener('click', peClick);
+  el.addEventListener('input', peInput);
+  el.addEventListener('change', peChange);
+  window._peBound = true;
 }
 
 // ─── ACCOUNTING › ACCESS (slice C0) ─────────────────────────────

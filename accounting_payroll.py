@@ -595,8 +595,55 @@ def pay_run_flags(rows, mode="run"):
     return flags
 
 
-def pay_run_summary(rows, mode="run"):
+def _paid_elsewhere_map(paid_elsewhere):
+    """{user_id(int): company(str)} from whatever the route was given, or None.
+
+    None means "the list could not be read" (or nobody asked), and the summary
+    then carries none of the paid-elsewhere fields at all. An EMPTY dict is a
+    list that was read and has nobody on it: the fields are there, and every
+    paid_elsewhere is null.
+    """
+    if paid_elsewhere is None:
+        return None
+    out = {}
+    for k, v in (paid_elsewhere or {}).items():
+        try:
+            uid = int(k)
+        except (TypeError, ValueError):
+            continue
+        name = _text(v).strip()
+        if uid > 0 and name:
+            out[uid] = name
+    return out
+
+
+def paid_elsewhere_flag(people_listed):
+    """D5: the neutral flag for people on the run who are paid by another
+    company, or None. `people_listed` is {user_id: company} for the people
+    actually IN this run. Listed LAST by pay_run_summary, after every real
+    problem: it is expected, not wrong."""
+    n = len(people_listed)
+    if not n:
+        return None
+    companies = ", ".join(sorted(set(people_listed.values()), key=str.lower))
+    return {
+        "kind": "paid_elsewhere",
+        "count": n,
+        "text": ("%d paid by another company (%s): their wages-file lines are "
+                 "expected to be refused by Employment Hero" % (n, companies)),
+    }
+
+
+def pay_run_summary(rows, mode="run", paid_elsewhere=None):
     """One pay run, or the next one: people, pay categories, totals and flags.
+
+    PAID ELSEWHERE (BRIEF-accounting-paid-elsewhere.md D4, D5). `paid_elsewhere`
+    is {user_id: "Pro Stage"} from goat_paid_elsewhere, or None. EVERY EXISTING
+    FIGURE IS UNCHANGED BY IT: `totals`, `categories` and each person's hours and
+    gross still include everyone, so they keep matching SmartStaff's PDF. When
+    it is not None the summary ADDS `totals_paid_here` (crew, hours, gross with
+    the listed people left out), `paid_elsewhere` on each person (the company,
+    or null), and the D5 flag, last. When it is None none of those are added.
 
     `rows` are get-pay-run.php's rows in its order, which is already
     surname-first; the people list keeps that order rather than re-sorting, so
@@ -693,7 +740,7 @@ def pay_run_summary(rows, mode="run"):
         "gross": _f(cats[k]["gross"]),
     } for k in sorted(cats)]
 
-    return {
+    out = {
         "people": out_people,
         "categories": out_cats,
         "totals": {
@@ -706,3 +753,35 @@ def pay_run_summary(rows, mode="run"):
         },
         "flags": pay_run_flags(rows, mode=mode),
     }
+
+    listed = _paid_elsewhere_map(paid_elsewhere)
+    if listed is None:
+        return out
+
+    # Added from the same Decimal figures as `totals`, so the two can only
+    # differ by exactly the listed people's lines.
+    here_crew = 0
+    here_hours = Decimal("0")
+    here_gross = Decimal("0")
+    in_run = {}
+    for p, op in zip(people, out_people):
+        company = listed.get(p["user_id"])
+        op["paid_elsewhere"] = company
+        if company is not None:
+            in_run[p["user_id"]] = company
+            continue
+        here_crew += 1
+        here_hours += p["hours"]
+        here_gross += p["gross"]
+
+    out["totals_paid_here"] = {
+        "crew": here_crew,
+        "hours": _f(here_hours),
+        "gross": _f(here_gross),
+    }
+
+    flag = paid_elsewhere_flag(in_run)
+    if flag:
+        out["flags"].append(flag)          # LAST, after every real problem (D5)
+
+    return out
