@@ -88,7 +88,7 @@ http = _HttpShim()
 # perfectly from source. That is the 3.4.x distance-search failure shape exactly.
 # 'estimator_calc' is also listed in The GOAT.spec's hiddenimports as a belt to
 # this brace.
-from estimator_calc import calc_line, resolve_role, call_name_index, MODE_DURATION, is_travel_line
+from estimator_calc import calc_line, resolve_role, call_name_index, MODE_DURATION, is_travel_call_name
 
 app = Flask(__name__)
 app.secret_key = "crewfinder-gigpower-2026-internal"
@@ -280,7 +280,7 @@ if not os.environ.get("ANTHROPIC_API_KEY"):
 
 # ─── SMARTSTAFF SESSION ───────────────────────────────────────────────────────
 
-APP_VERSION    = "5.139.1"
+APP_VERSION    = "5.139.2"
 VERSION_URL    = "https://raw.githubusercontent.com/Mike-GigPower/crewfinder/main/version.json"
 
 # ─── CREW HUB PUSH (offer notifications) ──────────────────────────────────────
@@ -4917,8 +4917,9 @@ def _clash_fingerprint(user_id, call_a, start_a, end_a, call_b, start_b, end_b, 
 
 
 def _is_travel_call_name(name):
-    """D35: a SmartStaff call named "Travel" (names are stored entity-encoded)."""
-    return is_travel_line({"callName": _html_unescape(str(name or ""))})
+    """D35: a SmartStaff travel call: its name contains "travel", any case
+    (estimator_calc.is_travel_call_name). Names are stored entity-encoded."""
+    return is_travel_call_name(_html_unescape(str(name or "")))
 
 
 def check_conflict(shifts, target_start, target_end, target_venue,
@@ -15875,7 +15876,7 @@ def price_forward_book(fwd, priced_ids=None, call_revenue=None):
 
         # D35: a "Travel" call is filled by Add Crew from the job, never by
         # offers, so it is never short, hard to fill or not started.
-        travel_call = is_travel_line({"callName": _html_unescape(str(c.get("call_name") or ""))})
+        travel_call = _is_travel_call_name(c.get("call_name"))
 
         # The shortfall, and which KIND of shortfall it is. Floored per call:
         # a call with more confirmed than required is over-filled, not negatively

@@ -515,8 +515,8 @@ def expected_for_booking(figures, rules, set_code):
             continue
 
         iso = day.isoformat()
-        # D35: a call named "Travel" is priced on the travel rule.
-        travel = ec.is_travel_line({"callName": html.unescape(str(call.get("call_name") or ""))})
+        # D35: a travel call (name contains "travel") is priced on the travel rule.
+        travel = ec.is_travel_call_name(html.unescape(str(call.get("call_name") or "")))
 
         # A row is charged when it is confirmed, or when it was cancelled and
         # the CUSTOMER was still charged (A7: cancel_charge, not cancel_pay —

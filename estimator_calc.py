@@ -656,6 +656,16 @@ def is_travel_line(line):
     return str((line or {}).get("callName") or "").strip() == TRAVEL_CALL_NAME
 
 
+def is_travel_call_name(name):
+    """A SmartStaff call name is travel when it CONTAINS "travel", any case.
+    NO calc.ts equivalent, deliberately: the Estimator's call name comes from
+    a dropdown and is exactly "Travel", but SmartStaff names are free text and
+    ops write "Travel to venue", "Travel from venue", "Second day crew travel".
+    An interim rule (Mike, 10 Dec 2026) until both systems read travel from a
+    shared venue list. Callers html-unescape the name first."""
+    return "travel" in str(name or "").casefold()
+
+
 _ZERO_BREAKDOWN = {
     "baseDayHrs": 0.0, "baseNightHrs": 0.0,
     "ot8DayHrs": 0.0, "ot8NightHrs": 0.0,
