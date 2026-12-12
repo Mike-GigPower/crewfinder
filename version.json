@@ -1,6 +1,6 @@
 {
-  "version": "5.139.2",
-  "release_date": "2026-12-10",
-  "dmg_url": "https://github.com/Mike-GigPower/crewfinder/releases/download/v5.139.2/TheGOAT.dmg",
-  "release_notes": "Travel calls are recognised by any name containing travel, such as Travel to venue or Second day crew travel, and handled the same as a call named Travel."
+  "version": "5.139.3",
+  "release_date": "2026-12-12",
+  "dmg_url": "https://github.com/Mike-GigPower/crewfinder/releases/download/v5.139.3/TheGOAT.dmg",
+  "release_notes": "After Import Times writes, the button now shows Times written and the result appears next to it. Import Times also has Select all and Deselect all for the calls."
 }
