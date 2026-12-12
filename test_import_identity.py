@@ -17,6 +17,22 @@ import unittest
 import app as A
 import pricing_rules
 
+# Pretend to be on production SmartStaff so the G27-99 / G27-100 guards
+# (_is_prod_target) don't answer before the code under test runs, whatever
+# config.json's base_url says on this machine. Safe only because every
+# SmartStaff, Supabase and Crew Hub call these tests reach is stubbed.
+# test_prod_guard_still_refuses.py keeps the guard itself covered.
+_SAVED_BASE_URL = A.BASE_URL
+
+
+def setUpModule():
+    A.BASE_URL = A.PROD_BASE_URL
+
+
+def tearDownModule():
+    A.BASE_URL = _SAVED_BASE_URL
+
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 FIXTURE = os.path.join(HERE, "fixtures", "estimate-1.2-standard.json")
 
@@ -74,7 +90,8 @@ class ImportIdentity(unittest.TestCase):
         with client.session_transaction() as s:
             s["sid"] = "test-sid"
         r = client.post("/api/import/start",
-                        json={"payload": payload, "customer_id": 1, "venue_id": 1})
+                        json={"payload": payload, "customer_id": 1, "contact_id": 1,
+                              "venue_id": 1})   # contact required since 5.138.0
         self.assertEqual(r.status_code, 200, r.get_json())
         for _ in range(100):
             if not A._import_progress.get("running"):

@@ -12,6 +12,22 @@ from unittest import mock
 
 import app as A
 
+# Pretend to be on production SmartStaff so the G27-99 / G27-100 guards
+# (_is_prod_target) don't answer before the code under test runs, whatever
+# config.json's base_url says on this machine. Safe only because every
+# SmartStaff, Supabase and Crew Hub call these tests reach is stubbed.
+# test_prod_guard_still_refuses.py keeps the guard itself covered.
+_SAVED_BASE_URL = A.BASE_URL
+
+
+def setUpModule():
+    A.BASE_URL = A.PROD_BASE_URL
+
+
+def tearDownModule():
+    A.BASE_URL = _SAVED_BASE_URL
+
+
 UID = 9734
 EH_PREVIEW = {"ok": True, "ein": "5925", "employee_id": 14267720, "verdict": "ready",
               "before_hash": "abc", "write_enabled": True, "write_allowlisted": True,
