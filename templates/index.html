@@ -31263,7 +31263,8 @@ function _clHdrRow(label, value){
 // each call, then write the matched rows through the proven /api/call/<b>/<c>/times
 // endpoint. Reuses escapeHtml / entityBtn / openBookingDialog / closeEntityModal.
 
-let _tiState = null;  // {bookingId, data, include:{call_id:bool}, manual:{tab_name:call_id}, file}
+let _tiState = null;  // {bookingId, data, include:{call_id:bool}, manual:{tab_name:call_id}, file,
+                      //  written: null | {ok:bool, text:html} — the last write's result (5.139.3)}
 
 // Progress/error line. On the chooser screen that element is #ti-status; once the
 // review screen has replaced the modal body it is #ti-result. Reloading the preview
@@ -31421,7 +31422,7 @@ async function tiLoadCheckin(bookingId, keep){
     _tiState = {bookingId: bookingId, data: data, include: _tiSeedInclude(data, keep, 'checkin'),
                 rowOff: (keep && keep.rowOff) || {}, rowOnHeld: (keep && keep.rowOnHeld) || {},
                 rowOnAdded: (keep && keep.rowOnAdded) || {}, nsPick: (keep && keep.nsPick) || {},
-                source: 'checkin', manual: {}, file: null};
+                source: 'checkin', manual: {}, file: null, written: null};
     renderTimesheetImportPreview();
   }catch(e){
     _tiSay('Couldn\'t read the check-in sheet: ' + e.message, 'var(--conflict)');
@@ -31506,7 +31507,7 @@ async function tiLoadLive(bookingId, manual, keep){
     if(data.error){ _tiSay(data.error, 'var(--conflict)'); return; }
     _tiState = {bookingId: bookingId, data: data, include: _tiSeedInclude(data, keep),
                 rowOff: (keep && keep.rowOff) || {}, nsPick: (keep && keep.nsPick) || {}, source: 'gsheet',
-                manual: manual || {}, file: null};
+                manual: manual || {}, file: null, written: null};
     renderTimesheetImportPreview();
   }catch(e){
     _tiSay('Couldn\'t read the sheet: ' + e.message, 'var(--conflict)');
@@ -31534,7 +31535,7 @@ async function tiLoadFile(bookingId, file, manual, keep){
     if(data.error){ _tiSay(data.error, 'var(--conflict)'); return; }
     _tiState = {bookingId: bookingId, data: data, include: _tiSeedInclude(data, keep),
                 rowOff: (keep && keep.rowOff) || {}, nsPick: (keep && keep.nsPick) || {}, source: 'file',
-                manual: manual || {}, file: file};
+                manual: manual || {}, file: file, written: null};
     renderTimesheetImportPreview();
   }catch(e){
     _tiSay('Upload failed: ' + e.message, 'var(--conflict)');
@@ -31623,6 +31624,7 @@ function tiToggleNs(callId, userId, el){
   _tiState.nsPick = _tiState.nsPick || {};
   _tiState.nsPick[callId + ':' + userId] = !!el.checked;
   if(el.checked) _tiState.include[callId] = true;
+  _tiState.written = null;   // new selection: offer to write it
   renderTimesheetImportPreview();
 }
 
@@ -31777,7 +31779,34 @@ function tiToggleAdded(callId, userId, el){
   const key = callId + ':' + userId;
   if(el.checked){ _tiState.rowOnAdded[key] = true; _tiState.include[callId] = true; }
   else delete _tiState.rowOnAdded[key];
+  _tiState.written = null;
   renderTimesheetImportPreview();
+}
+
+// A call's tick box is live only when the call has something that could be
+// written: matched rows, added-on-the-day rows or a markable No-show. Shared by
+// the card's `disabled` and by Select all, so the two can't drift (5.139.3).
+function _tiCallTickable(c){
+  return !!((c.matched||[]).length || (c.checkin_added||[]).length
+            || (c.no_show||[]).some(function(n){ return n.markable; }));
+}
+
+// "Select all · Deselect all" above the cards, with "N of M calls selected"
+// where M counts only calls whose box is live. A link that would change nothing
+// is drawn as plain muted text.
+function _tiSelectAllLine(s, calls){
+  const live = calls.filter(_tiCallTickable);
+  const on = live.filter(function(c){ return !!s.include[c.call_id]; }).length;
+  const link = function(label, fn, active){
+    return active
+      ? '<a href="#" onclick="'+fn+'();return false" style="color:var(--accent);text-decoration:none">'+label+'</a>'
+      : '<span style="color:var(--muted)">'+label+'</span>';
+  };
+  return '<div id="ti-select-all" style="font-size:11px;padding:0 0 8px">'
+    + link('Select all', 'tiSelectAllCalls', on < live.length)
+    + ' <span style="color:var(--muted)">·</span> '
+    + link('Deselect all', 'tiDeselectAllCalls', on > 0)
+    + ' <span style="color:var(--muted)">&nbsp; '+on+' of '+live.length+' call'+(live.length===1?'':'s')+' selected</span></div>';
 }
 
 function renderTimesheetImportPreview(){
@@ -31826,7 +31855,7 @@ function renderTimesheetImportPreview(){
 
     return '<div style="border:1px solid var(--border);border-radius:6px;margin-bottom:10px;background:var(--surface2);padding:10px 12px">'
       + '<div style="display:flex;align-items:center;gap:10px">'
-      + '<input type="checkbox" '+(inc?'checked':'')+((c.matched.length || (c.checkin_added||[]).length || (c.no_show||[]).some(function(n){ return n.markable; }))?'':' disabled')+' onchange="tiToggleCall('+c.call_id+',this)">'
+      + '<input type="checkbox" '+(inc?'checked':'')+(_tiCallTickable(c)?'':' disabled')+' onchange="tiToggleCall('+c.call_id+',this)">'
       + '<div style="flex:1;min-width:0">'
       + '<div style="font-size:13px;color:var(--text)">'+escapeHtml(c.tab_name)+' <span style="color:var(--muted)">→</span> '+escapeHtml(tiCallLabel(c.call_name, c.call_time, c.call_id))+'</div>'
       + '<div style="font-size:10px;color:var(--muted)">'+escapeHtml(mappedBy)+' · '+(_tiCallRows(s,c).length + _tiAddedRows(s,c).length)+' to write'+(_tiNsRows(s,c).length ? ' · '+_tiNsRows(s,c).length+' to mark No-show' : '')+'</div>'
@@ -31846,9 +31875,15 @@ function renderTimesheetImportPreview(){
     ? '<div style="font-size:11px;color:#f59e0b;padding:0 0 8px">'+totalPromo+' crew on this sheet '+(totalPromo===1?'was':'were')+' promoted off backup and '+(totalPromo===1?'has':'have')+' not accepted. Their times will NOT be written. If they did work, confirm it from the call (the amber pill, or “they worked — unlock” in View / Enter Times), then import again.</div>'
     : '');
 
+  // The last write's result (s.written, set by writeTimesImport) is drawn twice from
+  // the one string: in full at the top, and its first line next to the Write button,
+  // which is a screen away from the top on a long review (5.139.3).
+  const w = s.written;
+  const wColor = w ? (w.ok ? 'var(--ok,#10b981)' : 'var(--conflict)') : '';
+
   document.getElementById('entity-modal-title').textContent = 'Import Times — review';
   document.getElementById('entity-modal-body').innerHTML =
-      '<div id="ti-result" style="font-size:12px;padding:0 0 8px"></div>'
+      '<div id="ti-result" style="font-size:12px;padding:0 0 8px'+(w ? ';color:'+wColor : '')+'">'+(w ? w.text : '')+'</div>'
     + (d.source && d.source.url
         ? '<div style="font-size:11px;padding:0 0 8px"><a href="'+escapeHtml(d.source.url)+'" target="_blank" style="color:var(--accent);text-decoration:none">📊 Source Google Sheet ↗</a></div>'
         : '')
@@ -31867,17 +31902,39 @@ function renderTimesheetImportPreview(){
     + (totalNs
     ? '<div style="font-size:11px;color:var(--conflict);padding:0 0 8px">'+totalNs+' crew will be marked No-show.</div>'
     : '')
-    + (cards || '<div style="color:var(--muted);font-size:12px">No call tabs found.</div>')
+    + (cards ? _tiSelectAllLine(s, calls) + cards : '<div style="color:var(--muted);font-size:12px">No call tabs found.</div>')
     + '<div style="font-size:11px;color:var(--muted);padding-top:4px">'+(s.source === 'checkin' ? 'Calls with nobody on them: ' : 'Ignored support tabs: ')+escapeHtml((d.skipped_tabs||[]).join(', '))+'</div>';
 
+  // Clean write: the button says so and is spent until a tick changes (which clears
+  // s.written). Partial write: it stays live as "Write again" so the failures can be
+  // retried — re-sending the rows that did succeed rewrites the same values.
+  const writeBtn = (w && w.ok)
+    ? entityBtn('✓ Times written', "writeTimesImport()", {primary:true, id:'ti-write-btn', disabled:true})
+    : entityBtn(w ? 'Write again' : ('Write '+totalWrite+' times'+(totalNs ? ' · mark '+totalNs+' No-show' : '')), "writeTimesImport()", {primary:true, id:'ti-write-btn'});
   document.getElementById('entity-modal-actions').innerHTML =
-      entityBtn('Write '+totalWrite+' times'+(totalNs ? ' · mark '+totalNs+' No-show' : ''), "writeTimesImport()", {primary:true, id:'ti-write-btn'})
+      (w ? '<span id="ti-result-bar" style="flex:1 1 160px;min-width:0;align-self:center;text-align:left;font-size:11px;color:'+wColor+'">'+w.text.split('<br>')[0]+'</span>' : '')
+    + writeBtn
     + entityBtn('↻ Choose another', "openTimesImport('"+s.bookingId+"')")
     + entityBtn('Close', 'closeEntityModal()');
 }
 
 function tiToggleCall(callId, el){
-  if(_tiState){ _tiState.include[callId] = el.checked; renderTimesheetImportPreview(); }
+  if(_tiState){ _tiState.include[callId] = el.checked; _tiState.written = null; renderTimesheetImportPreview(); }
+}
+
+// Calls only: row ticks (amber, added, No-show) are left as they are, so an
+// unticked flagged row stays unwritten. A call with a dead box is left alone.
+function tiSelectAllCalls(){
+  if(!_tiState) return;
+  (_tiState.data.calls || []).forEach(function(c){ if(_tiCallTickable(c)) _tiState.include[c.call_id] = true; });
+  _tiState.written = null;
+  renderTimesheetImportPreview();
+}
+function tiDeselectAllCalls(){
+  if(!_tiState) return;
+  (_tiState.data.calls || []).forEach(function(c){ _tiState.include[c.call_id] = false; });
+  _tiState.written = null;
+  renderTimesheetImportPreview();
 }
 
 // The operator has chosen which call an unstamped tab belongs to. Re-run the WHOLE
@@ -31921,6 +31978,7 @@ function tiToggleRow(callId, userId, el){
     if(el.checked) delete _tiState.rowOff[key];
     else _tiState.rowOff[key] = true;
   }
+  _tiState.written = null;
   renderTimesheetImportPreview();
 }
 
@@ -32016,20 +32074,23 @@ async function writeTimesImport(){
     done++;
   }
 
-  // Re-render so the people just marked show as No-show and can't be ticked
-  // again (and the button count drops), then put the result line back.
-  if(marked) renderTimesheetImportPreview();
-  const out = document.getElementById('ti-result') || result;
-  const btn2 = document.getElementById('ti-write-btn') || btn;
+  // Remember the result on the state, then redraw once on every path: the people
+  // just marked show as No-show and can't be ticked again, the Write button shows
+  // "✓ Times written" (or "Write again"), and the result is drawn at the top and
+  // beside the button from this one string (5.139.3).
   const okCalls = targets.length - failed;
-  out.style.color = (failed || refused.length || nsFailed.length) ? 'var(--conflict)' : 'var(--ok,#10b981)';
-  out.innerHTML = '✓ Wrote times for '+wrote+' crew'
-                   + (marked ? (' · marked '+marked+' No-show') : '')
-                   + ' across '+okCalls+' call'+(okCalls===1?'':'s')
-                   + (failed?(' · '+failed+' call(s) failed'):'') + '.'
-                   + (refused.length ? ('<br>Not written ('+refused.length+'): '+escapeHtml(refused.join('; '))) : '')
-                   + (nsFailed.length ? ('<br>Not marked No-show ('+nsFailed.length+') — see the message.') : '');
-  if(btn2) btn2.disabled = false;
+  s.written = {
+    ok: !(failed || refused.length || nsFailed.length),
+    text: '✓ Wrote times for '+wrote+' crew'
+          + (marked ? (' · marked '+marked+' No-show') : '')
+          + ' across '+okCalls+' call'+(okCalls===1?'':'s')
+          + (failed?(' · '+failed+' call(s) failed'):'') + '.'
+          + (refused.length ? ('<br>Not written ('+refused.length+'): '+escapeHtml(refused.join('; '))) : '')
+          + (nsFailed.length ? ('<br>Not marked No-show ('+nsFailed.length+') — see the message.') : '')
+  };
+  // Only redraw if this review is still the one on screen: Close or "↻ Choose
+  // another" during the write would otherwise be painted over.
+  if(_tiState === s && document.getElementById('ti-result')) renderTimesheetImportPreview();
   if(nsFailed.length){
     goatTell('Not marked No-show',
       nsFailed.length+' '+(nsFailed.length===1?'person was':'people were')+' not marked No-show. They are unchanged in SmartStaff:\n\n'
