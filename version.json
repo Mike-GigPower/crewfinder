@@ -1,6 +1,6 @@
 {
-  "version": "5.139.3",
+  "version": "5.140.0",
   "release_date": "2026-12-12",
-  "dmg_url": "https://github.com/Mike-GigPower/crewfinder/releases/download/v5.139.3/TheGOAT.dmg",
-  "release_notes": "After Import Times writes, the button now shows Times written and the result appears next to it. Import Times also has Select all and Deselect all for the calls."
+  "dmg_url": "https://github.com/Mike-GigPower/crewfinder/releases/download/v5.140.0/TheGOAT.dmg",
+  "release_notes": "Payroll has a new Paid elsewhere list for crew paid by another company, such as Pro Stage. Pay runs show them with a Paid by chip and add a Paid by Gig Power total; SmartStaff's totals and the wages file are unchanged."
 }
