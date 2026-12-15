@@ -65,3 +65,6 @@ import_log.json
 # the tests skipUnless the file is present, so it lives on the build machine
 # and the Air and is never committed.
 test_fixtures/
+
+# Local-only SmartStaff files: never commit (15 Dec 2026)
+smartstaff/PROBE-accounting-class.php
