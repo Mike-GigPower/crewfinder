@@ -79,7 +79,7 @@
 	/* for them an empty answer and a broken query are opposite findings, and
 	/* every caller fails hard on ok === false. See goat_bosses_by_call().
 	/*
-	/* PHP 5.x — mysql_*, no ??, no short array syntax.
+	/* PHP 5.6 and 8.x — mysqli_* on the shared connection, no ??, no short array syntax.
 	*/
 
 	if (!function_exists('goat_supervision_boss_call'))
@@ -87,63 +87,25 @@
 
 		include_once('resolve-call-contact.php');
 
-		include_once(dirname(__FILE__) . '/goat-db.php');
-
 		/*
-		/* goat_sg_mysqli() — the link NEW queries in this file (and
-		/* my-event-calls.php) use. goat-release: new and edited PHP is not
-		/* written with mysql_*; the older helpers here keep theirs until that
-		/* backlog is done.
-		/*
-		/* mysqli, not goat_pdo(), and NO CHARSET SET — the same choice as
-		/* leave-standby.php and reoffer-declined.php: the database default is
-		/* latin1 and the legacy connection sets none, so names come back as the
-		/* same bytes every other endpoint emits. goat_pdo() sets utf8mb4, which
-		/* would decode stored names differently.
-		/*
-		/* One link per request, cached; null when it cannot connect (callers
-		/* treat null as a failed lookup). Credentials from goat-db.php's
-		/* resolver, as goat_pdo() uses.
+		/* goat_sg_mysqli() — the link goat_sg_rows() uses: the shared
+		/* connection from class.db.php (db::getInstance()->connection), which
+		/* sets utf8mb4 on every connection. No second link is opened, so these
+		/* queries read names the same way every other endpoint does, on PHP 5.6
+		/* and on 8.x. Returns null when there is no connection (callers treat
+		/* null as a failed lookup).
 		*/
 
 		function goat_sg_mysqli()
 		{
-			static $link = false;
+			$link = db::getInstance()->connection;
 
-			if ($link !== false)
+			if (!$link)
 			{
-				return $link;
+				error_log('supervision-graph: no shared database connection');
+				return null;
 			}
 
-			$host = goat_db_find_setting(array(
-				'GOAT_EMERGENCY_DB_HOST','GOAT_DB_HOST','DB_HOST','DBHOST','MYSQL_HOST','SQL_HOST','HOST'));
-			$user = goat_db_find_setting(array(
-				'GOAT_EMERGENCY_DB_USER','GOAT_DB_USER','DB_USER','DBUSER','DB_USERNAME','MYSQL_USER','SQL_USER','USER'));
-			$pass = goat_db_find_setting(array(
-				'GOAT_EMERGENCY_DB_PASS','GOAT_DB_PASS','DB_PASS','DBPASS','DB_PASSWORD','DBPASSWORD','MYSQL_PASS','SQL_PASS','PASS','PASSWORD'));
-			$name = goat_db_find_setting(array(
-				'GOAT_EMERGENCY_DB_NAME','GOAT_DB_NAME','DB_NAME','DBNAME','MYSQL_DB','SQL_DB','DB_DATABASE','DATABASE'));
-
-			if ($host === null) { $host = 'localhost'; }
-
-			if ($user === null || $pass === null || $name === null)
-			{
-				error_log('supervision-graph: could not resolve DB credentials');
-				$link = null;
-				return $link;
-			}
-
-			mysqli_report(MYSQLI_REPORT_OFF);
-			$l = @mysqli_connect($host, $user, $pass, $name);
-
-			if (!$l)
-			{
-				error_log('supervision-graph: connect failed: ' . mysqli_connect_error());
-				$link = null;
-				return $link;
-			}
-
-			$link = $l;
 			return $link;
 		}
 
