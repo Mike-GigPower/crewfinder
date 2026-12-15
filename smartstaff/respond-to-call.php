@@ -174,12 +174,12 @@
 	$callIDs = $package;
 
 	$heldStatus = array();
-	$hres = mysql_query("SELECT callID, status FROM call_crew_map
+	$hres = mysqli_query(db::getInstance()->connection, "SELECT callID, status FROM call_crew_map
 	                     WHERE userID = " . $userID);
 
 	if ($hres !== false)
 	{
-		while ($hrow = mysql_fetch_object($hres))
+		while ($hrow = mysqli_fetch_object($hres))
 		{
 			$heldStatus[(int) $hrow->callID] = (int) $hrow->status;
 		}
@@ -633,10 +633,10 @@
 			$where
 		);
 
-		if (mysql_error())
+		if (mysqli_error(db::getInstance()->connection))
 		{
 			http_response_code(500);
-			die('{"error":"call status update failed: ' . addslashes(mysql_error()) . '"}');
+			die('{"error":"call status update failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 		}
 
 		$changed = $db->affected_rows;
@@ -691,7 +691,7 @@
 
 	if (count($callIDs))
 	{
-		$mres = mysql_query('SELECT cm.id, cm.callID, cc.id AS callout_id, cc.callID AS callout_call
+		$mres = mysqli_query(db::getInstance()->connection, 'SELECT cm.id, cm.callID, cc.id AS callout_id, cc.callID AS callout_call
 		                     FROM call_callout_member cm
 		                     JOIN call_callout cc ON cc.id = cm.callout_id AND cc.closed_at IS NULL
 		                     WHERE cm.userID = ' . $userID . '
@@ -704,7 +704,7 @@
 			$outcomeOf = array(5 => 'confirmed', 7 => 'backup', 6 => 'declined');
 			$nowStamp  = time();
 
-			while ($mrow = mysql_fetch_object($mres))
+			while ($mrow = mysqli_fetch_object($mres))
 			{
 				$mcid = (int) $mrow->callID;
 
@@ -715,7 +715,7 @@
 					continue;   /* row did not move — nothing answered */
 				}
 
-				mysql_query("UPDATE call_callout_member
+				mysqli_query(db::getInstance()->connection, "UPDATE call_callout_member
 				             SET outcome = '" . $outcomeOf[$writtenStatus[$mcid]] . "', answered_at = " . $nowStamp . "
 				             WHERE id = " . (int) $mrow->id . " AND outcome IS NULL");
 			}
@@ -737,12 +737,12 @@
 
 			if (count($wrote5))
 			{
-				$ores = mysql_query('SELECT id, callID FROM call_callout
+				$ores = mysqli_query(db::getInstance()->connection, 'SELECT id, callID FROM call_callout
 				                     WHERE closed_at IS NULL AND callID IN (' . implode(',', $wrote5) . ')');
 
 				if ($ores !== false)
 				{
-					while ($orow = mysql_fetch_object($ores))
+					while ($orow = mysqli_fetch_object($ores))
 					{
 						$openCallouts[(int) $orow->id] = (int) $orow->callID;
 					}
@@ -789,10 +789,10 @@
 			{
 				$other = ($aw['call_id'] === null) ? 'NULL' : (int) $aw['call_id'];
 
-				mysql_query("INSERT INTO call_accept_warning
+				mysqli_query(db::getInstance()->connection, "INSERT INTO call_accept_warning
 				             (userID, callID, other_callID, rule_no, message, accepted_at, outcome)
 				             VALUES (" . (int) $userID . ", " . (int) $aw['offer_call_id'] . ", " . $other . ", "
-				             . (int) $aw['rule'] . ", '" . mysql_real_escape_string(substr($aw['message'], 0, 255)) . "', "
+				             . (int) $aw['rule'] . ", '" . mysqli_real_escape_string(db::getInstance()->connection, substr($aw['message'], 0, 255)) . "', "
 				             . $nowStamp . ", " . (int) $landed . ")");
 			}
 		}
@@ -806,12 +806,12 @@
 
 	if (count($changedCalls))
 	{
-		$nres = mysql_query("SELECT id, call_name FROM calls
+		$nres = mysqli_query(db::getInstance()->connection, "SELECT id, call_name FROM calls
 		                     WHERE id IN (" . implode(',', $changedCalls) . ")");
 
 		if ($nres !== false)
 		{
-			while ($nrow = mysql_fetch_object($nres))
+			while ($nrow = mysqli_fetch_object($nres))
 			{
 				$changedNames[(int) $nrow->id] = $nrow->call_name;
 			}

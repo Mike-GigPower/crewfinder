@@ -33,14 +33,14 @@
 	/*
 	/* Read the row first so we return the EIN and confirm the user is active.
 	*/
-	$row = mysql_query("SELECT id, ein FROM users WHERE id = " . (int) $userID . " AND active = '1' LIMIT 1");
-	if ($row === false || mysql_num_rows($row) == 0)
+	$row = mysqli_query(db::getInstance()->connection, "SELECT id, ein FROM users WHERE id = " . (int) $userID . " AND active = '1' LIMIT 1");
+	if ($row === false || mysqli_num_rows($row) == 0)
 	{
 		http_response_code(404);
 		die('{"error":"user not found or inactive"}');
 	}
 
-	$u   = mysql_fetch_object($row);
+	$u   = mysqli_fetch_object($row);
 	$ein = (int) $u->ein;
 
 	if ($ein <= 0)
@@ -54,13 +54,13 @@
 	/* another crew member. username is varchar; the int EIN is stored as its
 	/* string form.
 	*/
-	$sql    = "UPDATE users SET username = '" . mysql_real_escape_string((string) $ein) . "' WHERE id = " . (int) $userID;
-	$result = mysql_query($sql);
+	$sql    = "UPDATE users SET username = '" . mysqli_real_escape_string(db::getInstance()->connection, (string) $ein) . "' WHERE id = " . (int) $userID;
+	$result = mysqli_query(db::getInstance()->connection, $sql);
 
 	if ($result === false)
 	{
 		http_response_code(500);
-		die('{"error":"update failed: ' . addslashes(mysql_error()) . '"}');
+		die('{"error":"update failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 	}
 
 	echo json_encode(array(

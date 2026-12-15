@@ -103,7 +103,7 @@
 	);
 	$curStatus = $mapRow ? (int) $mapRow->status : 0;
 
-	mysql_query(
+	mysqli_query(db::getInstance()->connection, 
 		'DELETE FROM call_change_ack WHERE callID=' . intval($callID) .
 		' AND userID=' . intval($userID)
 	);
@@ -112,16 +112,16 @@
 	/* cleared row (the crew member answered first, or a second admin clicked)
 	/* deletes zero rows and is a business no-op, not a failure. */
 
-	if (mysql_error())
+	if (mysqli_error(db::getInstance()->connection))
 	{
-		goat_json_error(500, 'dismiss failed: ' . mysql_error());
+		goat_json_error(500, 'dismiss failed: ' . mysqli_error(db::getInstance()->connection));
 	}
 
 	/* A real DELETE returns ok:true; a no-op returns HTTP 200 with ok:false, per
 	/* house convention — the caller treats 200 as success and refetches either
 	/* way, so a stale double-click never raises an error banner. */
 
-	$cleared = (mysql_affected_rows() > 0);
+	$cleared = (mysqli_affected_rows(db::getInstance()->connection) > 0);
 
 	/* History row — only for a real dismiss (not a no-op double-click), and NOT
 	/* gated: the dismiss has already succeeded and must never 500 over its

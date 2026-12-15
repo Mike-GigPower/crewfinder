@@ -193,13 +193,13 @@
 		{
 			$downStatus = array();
 
-			$dres = mysql_query("SELECT callID, status FROM call_crew_map
+			$dres = mysqli_query(db::getInstance()->connection, "SELECT callID, status FROM call_crew_map
 			                     WHERE userID = " . intval($userID) . "
 			                       AND callID IN (" . implode(',', array_map('intval', $down)) . ")");
 
 			if ($dres !== false)
 			{
-				while ($drow = mysql_fetch_object($dres))
+				while ($drow = mysqli_fetch_object($dres))
 				{
 					$downStatus[(int) $drow->callID] = (int) $drow->status;
 				}
@@ -220,12 +220,12 @@
 			if (count($notHeld))
 			{
 				$names = array();
-				$nres  = mysql_query("SELECT id, call_name FROM calls
+				$nres  = mysqli_query(db::getInstance()->connection, "SELECT id, call_name FROM calls
 				                      WHERE id IN (" . implode(',', array_keys($notHeld)) . ")");
 
 				if ($nres !== false)
 				{
-					while ($nrow = mysql_fetch_object($nres))
+					while ($nrow = mysqli_fetch_object($nres))
 					{
 						$names[(int) $nrow->id] = $nrow->call_name;
 					}
@@ -274,7 +274,7 @@
 				$db->update('call_crew_map', array('status' => $db->sc(5)),
 				            'status = 7 AND callID=' . $d . ' AND userID=' . $userID);
 
-				$err = mysql_error();
+				$err = mysqli_error(db::getInstance()->connection);
 
 				if ($err !== '')
 				{
@@ -287,7 +287,7 @@
 
 				/* DELETE-then-INSERT, for the reason given at the promo-ack block below */
 
-				mysql_query('DELETE FROM call_promo_ack WHERE callID=' . intval($d) .
+				mysqli_query(db::getInstance()->connection, 'DELETE FROM call_promo_ack WHERE callID=' . intval($d) .
 				            ' AND userID=' . intval($userID));
 
 				$db->insert('call_promo_ack', array(
@@ -320,7 +320,7 @@
 
 	$db->update('call_crew_map', $updFields, 'callID=' . $callID . ' AND userID=' . $userID);
 
-	$err         = mysql_error();
+	$err         = mysqli_error(db::getInstance()->connection);
 	$updAffected = $db->affected_rows;   /* capture NOW; the calendar call below runs its own queries */
 
 	if ($err !== '')
@@ -369,7 +369,7 @@
 
 	if ($isPromotion)
 	{
-		mysql_query('DELETE FROM call_promo_ack WHERE callID=' . intval($callID) .
+		mysqli_query(db::getInstance()->connection, 'DELETE FROM call_promo_ack WHERE callID=' . intval($callID) .
 		            ' AND userID=' . intval($userID));
 
 		$db->insert('call_promo_ack', array(
@@ -378,7 +378,7 @@
 			'promoted_at' => $db->sc($now)
 		));
 
-		$promoFlagged = (mysql_error() === '') ? 1 : 0;
+		$promoFlagged = (mysqli_error(db::getInstance()->connection) === '') ? 1 : 0;
 
 		$promotedCalls[] = $callID;   /* X last */
 	}

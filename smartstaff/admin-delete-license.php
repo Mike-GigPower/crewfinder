@@ -49,7 +49,7 @@
 	/*
 	/* 3. load the row + guard it is a licence (never an induction). */
 
-	$loadRes = mysql_query(
+	$loadRes = mysqli_query(db::getInstance()->connection, 
 		"SELECT id, type, venue, pdf_file, has_image
 		 FROM user_licenses WHERE id = " . $id . " LIMIT 1"
 	);
@@ -60,13 +60,13 @@
 		die('{"ok":false,"error":"read failed"}');
 	}
 
-	if (mysql_num_rows($loadRes) == 0)
+	if (mysqli_num_rows($loadRes) == 0)
 	{
 		http_response_code(404);
 		die('{"ok":false,"error":"not found"}');
 	}
 
-	$row       = mysql_fetch_object($loadRes);
+	$row       = mysqli_fetch_object($loadRes);
 	$rowType   = $row->type;
 	$rowVenue  = $row->venue;
 	$rowPdf    = $row->pdf_file;
@@ -85,9 +85,9 @@
 	/*
 	/* 4. DELETE the row; gate on mysql_error(). */
 
-	mysql_query("DELETE FROM user_licenses WHERE id = " . $id);
+	mysqli_query(db::getInstance()->connection, "DELETE FROM user_licenses WHERE id = " . $id);
 
-	if (mysql_error() !== '')
+	if (mysqli_error(db::getInstance()->connection) !== '')
 	{
 		http_response_code(500);
 		die('{"ok":false,"error":"delete failed"}');

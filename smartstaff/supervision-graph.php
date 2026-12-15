@@ -220,7 +220,7 @@
 
 			$cache[$childCall] = 0;
 
-			$res = mysql_query("SELECT s.boss_call AS n
+			$res = mysqli_query(db::getInstance()->connection, "SELECT s.boss_call AS n
 			                    FROM call_supervision s
 			                    INNER JOIN calls cb ON cb.id = s.boss_call
 			                    INNER JOIN calls cc ON cc.id = s.child_call
@@ -229,7 +229,7 @@
 
 			if ($res !== false)
 			{
-				$row = mysql_fetch_object($res);
+				$row = mysqli_fetch_object($res);
 
 				if ($row)
 				{
@@ -258,7 +258,7 @@
 				return $out;
 			}
 
-			$res = mysql_query("SELECT s.child_call AS n
+			$res = mysqli_query(db::getInstance()->connection, "SELECT s.child_call AS n
 			                    FROM call_supervision s
 			                    INNER JOIN calls c ON c.id = s.child_call
 			                    WHERE s.boss_call = " . $bossCall . "
@@ -266,7 +266,7 @@
 
 			if ($res !== false)
 			{
-				while ($row = mysql_fetch_object($res))
+				while ($row = mysqli_fetch_object($res))
 				{
 					$out[] = (int) $row->n;
 				}
@@ -350,7 +350,7 @@
 				return $out;
 			}
 
-			$res = mysql_query("SELECT ccm.callID AS n, c.call_name AS call_name
+			$res = mysqli_query(db::getInstance()->connection, "SELECT ccm.callID AS n, c.call_name AS call_name
 			                    FROM call_crew_map ccm
 			                    INNER JOIN calls c ON c.id = ccm.callID
 			                    WHERE ccm.userID = " . $userID . "
@@ -359,7 +359,7 @@
 
 			if ($res !== false)
 			{
-				while ($row = mysql_fetch_object($res))
+				while ($row = mysqli_fetch_object($res))
 				{
 					if (!goat_is_boss_call_name($row->call_name))
 					{
@@ -446,7 +446,7 @@
 				return array('ok' => true, 'error' => '', 'detail' => array());
 			}
 
-			$res = mysql_query("SELECT ccm.callID AS n,
+			$res = mysqli_query(db::getInstance()->connection, "SELECT ccm.callID AS n,
 			                           ccm.is_call_boss AS is_call_boss,
 			                           " . goat_sg_crew_boss_sql('ccm') . " AS is_crew_boss,
 			                           c.call_name AS call_name,
@@ -458,14 +458,14 @@
 
 			if ($res === false)
 			{
-				$fail['error'] = 'scope query failed: ' . mysql_error();
+				$fail['error'] = 'scope query failed: ' . mysqli_error(db::getInstance()->connection);
 				return $fail;
 			}
 
 			$detail    = array();
 			$liveBoss  = array();   /* boss calls whose children are in scope */
 
-			while ($row = mysql_fetch_object($res))
+			while ($row = mysqli_fetch_object($res))
 			{
 				$callID = (int) $row->n;
 
@@ -499,18 +499,18 @@
 
 			if (count($liveBoss) > 0)
 			{
-				$kres = mysql_query("SELECT s.child_call AS n
+				$kres = mysqli_query(db::getInstance()->connection, "SELECT s.child_call AS n
 				                     FROM call_supervision s
 				                     INNER JOIN calls c ON c.id = s.child_call
 				                     WHERE s.boss_call IN (" . implode(',', array_keys($liveBoss)) . ")");
 
 				if ($kres === false)
 				{
-					$fail['error'] = 'supervision query failed: ' . mysql_error();
+					$fail['error'] = 'supervision query failed: ' . mysqli_error(db::getInstance()->connection);
 					return $fail;
 				}
 
-				while ($krow = mysql_fetch_object($kres))
+				while ($krow = mysqli_fetch_object($kres))
 				{
 					goat_scope_claim($detail, (int) $krow->n, 'supervisory');
 				}
@@ -641,20 +641,20 @@
 			/* bossless.
 			*/
 
-			$nameRes = mysql_query("SELECT c.id AS id, c.call_name AS call_name,
+			$nameRes = mysqli_query(db::getInstance()->connection, "SELECT c.id AS id, c.call_name AS call_name,
 			                               " . goat_sg_cancelled_sql('c') . " AS cancelled_at
 			                        FROM calls c WHERE c.id IN (" . $idList . ")");
 
 			if ($nameRes === false)
 			{
-				$fail['error'] = 'call name lookup failed: ' . mysql_error();
+				$fail['error'] = 'call name lookup failed: ' . mysqli_error(db::getInstance()->connection);
 				return $fail;
 			}
 
 			$byCall     = array();
 			$isBossCall = array();
 
-			while ($row = mysql_fetch_object($nameRes))
+			while ($row = mysqli_fetch_object($nameRes))
 			{
 				$cid = (int) $row->id;
 
@@ -682,7 +682,7 @@
 			/* calls — and differ only in what makes the row count.
 			*/
 
-			$crewRes = mysql_query("SELECT ccm.callID AS call_id, ccm.userID AS user_id,
+			$crewRes = mysqli_query(db::getInstance()->connection, "SELECT ccm.callID AS call_id, ccm.userID AS user_id,
 			                               ccm.is_call_boss AS is_call_boss,
 			                               " . goat_sg_crew_boss_sql('ccm') . " AS is_crew_boss
 			                        FROM call_crew_map ccm
@@ -691,11 +691,11 @@
 
 			if ($crewRes === false)
 			{
-				$fail['error'] = 'crew query failed: ' . mysql_error();
+				$fail['error'] = 'crew query failed: ' . mysqli_error(db::getInstance()->connection);
 				return $fail;
 			}
 
-			while ($crow = mysql_fetch_object($crewRes))
+			while ($crow = mysqli_fetch_object($crewRes))
 			{
 				$cid = (int) $crow->call_id;
 				$uid = (int) $crow->user_id;
@@ -733,7 +733,7 @@
 			/* (decisions B, C).
 			*/
 
-			$edgeRes = mysql_query("SELECT s.boss_call AS boss_call, s.child_call AS child_call,
+			$edgeRes = mysqli_query(db::getInstance()->connection, "SELECT s.boss_call AS boss_call, s.child_call AS child_call,
 			                               cb.call_name AS boss_call_name,
 			                               " . goat_sg_cancelled_sql('cb') . " AS boss_cancelled_at
 			                        FROM call_supervision s
@@ -742,13 +742,13 @@
 
 			if ($edgeRes === false)
 			{
-				$fail['error'] = 'supervision query failed: ' . mysql_error();
+				$fail['error'] = 'supervision query failed: ' . mysqli_error(db::getInstance()->connection);
 				return $fail;
 			}
 
 			$childrenOf = array();   /* bossCallID -> [childCallID] */
 
-			while ($erow = mysql_fetch_object($edgeRes))
+			while ($erow = mysqli_fetch_object($edgeRes))
 			{
 				$bc = (int) $erow->boss_call;
 				$cc = (int) $erow->child_call;
@@ -775,18 +775,18 @@
 			{
 				$bossList = implode(',', array_map('intval', array_keys($childrenOf)));
 
-				$bossCrewRes = mysql_query("SELECT ccm.callID AS call_id, ccm.userID AS user_id
+				$bossCrewRes = mysqli_query(db::getInstance()->connection, "SELECT ccm.callID AS call_id, ccm.userID AS user_id
 				                            FROM call_crew_map ccm
 				                            WHERE ccm.callID IN (" . $bossList . ")
 				                              AND ccm.status = 5");
 
 				if ($bossCrewRes === false)
 				{
-					$fail['error'] = 'boss roster query failed: ' . mysql_error();
+					$fail['error'] = 'boss roster query failed: ' . mysqli_error(db::getInstance()->connection);
 					return $fail;
 				}
 
-				while ($brow = mysql_fetch_object($bossCrewRes))
+				while ($brow = mysqli_fetch_object($bossCrewRes))
 				{
 					$bc  = (int) $brow->call_id;
 					$uid = (int) $brow->user_id;
@@ -860,7 +860,7 @@
 				return array('ok' => true, 'error' => '', 'by_call' => array());
 			}
 
-			$res = mysql_query("SELECT ccm.callID AS call_id, ccm.userID AS user_id,
+			$res = mysqli_query(db::getInstance()->connection, "SELECT ccm.callID AS call_id, ccm.userID AS user_id,
 			                           ccm.is_call_boss AS is_call_boss,
 			                           " . goat_sg_crew_boss_sql('ccm') . " AS is_crew_boss
 			                    FROM call_crew_map ccm
@@ -874,12 +874,12 @@
 
 			if ($res === false)
 			{
-				return array('ok' => false, 'error' => 'roster query failed: ' . mysql_error(), 'by_call' => array());
+				return array('ok' => false, 'error' => 'roster query failed: ' . mysqli_error(db::getInstance()->connection), 'by_call' => array());
 			}
 
 			$out = array();
 
-			while ($row = mysql_fetch_object($res))
+			while ($row = mysqli_fetch_object($res))
 			{
 				$cid = (int) $row->call_id;
 				$uid = (int) $row->user_id;
@@ -1026,19 +1026,19 @@
 
 			/* ---- 1 of 4: the calls themselves (also the existence check) ---- */
 
-			$cres = mysql_query("SELECT c.id AS id, c.call_name AS call_name
+			$cres = mysqli_query(db::getInstance()->connection, "SELECT c.id AS id, c.call_name AS call_name
 			                     FROM calls c
 			                     WHERE c.id IN (" . implode(',', $ids) . ")");
 
 			if ($cres === false)
 			{
-				$fail['error'] = 'call lookup failed: ' . mysql_error();
+				$fail['error'] = 'call lookup failed: ' . mysqli_error(db::getInstance()->connection);
 				return $fail;
 			}
 
 			$isBoss = array();
 
-			while ($row = mysql_fetch_object($cres))
+			while ($row = mysqli_fetch_object($cres))
 			{
 				$cid = (int) $row->id;
 
@@ -1077,7 +1077,7 @@
 
 			$supOf = array();   /* childCallID -> bossCallID */
 
-			$eres = mysql_query("SELECT s.child_call AS child_call, s.boss_call AS boss_call,
+			$eres = mysqli_query(db::getInstance()->connection, "SELECT s.child_call AS child_call, s.boss_call AS boss_call,
 			                            cb.call_name AS boss_call_name,
 			                            " . goat_sg_cancelled_sql('cb') . " AS boss_cancelled_at
 			                     FROM call_supervision s
@@ -1086,11 +1086,11 @@
 
 			if ($eres === false)
 			{
-				$fail['error'] = 'supervision query failed: ' . mysql_error();
+				$fail['error'] = 'supervision query failed: ' . mysqli_error(db::getInstance()->connection);
 				return $fail;
 			}
 
-			while ($erow = mysql_fetch_object($eres))
+			while ($erow = mysqli_fetch_object($eres))
 			{
 				$cc = (int) $erow->child_call;
 				$bc = (int) $erow->boss_call;
@@ -1473,18 +1473,18 @@
 
 			$pending = array();
 
-			$pres = mysql_query("SELECT callID AS n FROM call_promo_ack
+			$pres = mysqli_query(db::getInstance()->connection, "SELECT callID AS n FROM call_promo_ack
 			                     WHERE userID = " . $userID . "
 			                       AND acked_at IS NULL
 			                       AND callID IN (" . implode(',', $candIDs) . ")");
 
 			if ($pres === false)
 			{
-				$fail['error'] = 'promotion lookup failed: ' . mysql_error();
+				$fail['error'] = 'promotion lookup failed: ' . mysqli_error(db::getInstance()->connection);
 				return $fail;
 			}
 
-			while ($prow = mysql_fetch_object($pres))
+			while ($prow = mysqli_fetch_object($pres))
 			{
 				$pending[(int) $prow->n] = true;
 			}
@@ -1647,7 +1647,7 @@
 				return $out;
 			}
 
-			$res = mysql_query("SELECT id, firstname, lastname FROM users
+			$res = mysqli_query(db::getInstance()->connection, "SELECT id, firstname, lastname FROM users
 			                    WHERE id IN (" . implode(',', $ids) . ")");
 
 			if ($res === false)
@@ -1655,7 +1655,7 @@
 				return $out;
 			}
 
-			while ($u = mysql_fetch_object($res))
+			while ($u = mysqli_fetch_object($res))
 			{
 				$out[(int) $u->id] = trim(trim(html_entity_decode((string) $u->firstname, ENT_QUOTES))
 				                        . ' ' . trim(html_entity_decode((string) $u->lastname, ENT_QUOTES)));
@@ -1724,19 +1724,19 @@
 				return array('ok' => true, 'error' => '', 'by_call' => array());
 			}
 
-			$res = mysql_query("SELECT callID AS call_id, userID AS user_id, is_call_boss AS is_call_boss
+			$res = mysqli_query(db::getInstance()->connection, "SELECT callID AS call_id, userID AS user_id, is_call_boss AS is_call_boss
 			                    FROM call_crew_map
 			                    WHERE callID IN (" . implode(',', $ids) . ")
 			                      AND status = 5");
 
 			if ($res === false)
 			{
-				return array('ok' => false, 'error' => 'Team Lead lookup failed: ' . mysql_error(), 'by_call' => array());
+				return array('ok' => false, 'error' => 'Team Lead lookup failed: ' . mysqli_error(db::getInstance()->connection), 'by_call' => array());
 			}
 
 			$out = array();
 
-			while ($row = mysql_fetch_object($res))
+			while ($row = mysqli_fetch_object($res))
 			{
 				$cid = (int) $row->call_id;
 				$uid = (int) $row->user_id;
@@ -1857,8 +1857,8 @@
 
 			if ($has === null)
 			{
-				$r   = mysql_query("SHOW TABLES LIKE 'call_no_crew_boss'");
-				$has = ($r !== false && mysql_num_rows($r) > 0);
+				$r   = mysqli_query(db::getInstance()->connection, "SHOW TABLES LIKE 'call_no_crew_boss'");
+				$has = ($r !== false && mysqli_num_rows($r) > 0);
 			}
 
 			return $has;
@@ -1870,8 +1870,8 @@
 
 			if ($has === null)
 			{
-				$r   = mysql_query("SHOW COLUMNS FROM call_supervision LIKE 'auto'");
-				$has = ($r !== false && mysql_num_rows($r) > 0);
+				$r   = mysqli_query(db::getInstance()->connection, "SHOW COLUMNS FROM call_supervision LIKE 'auto'");
+				$has = ($r !== false && mysqli_num_rows($r) > 0);
 			}
 
 			return $has;
@@ -1894,18 +1894,18 @@
 				return array('ok' => true, 'error' => '', 'by_call' => array());
 			}
 
-			$res = mysql_query("SELECT callID AS call_id, set_by, set_at
+			$res = mysqli_query(db::getInstance()->connection, "SELECT callID AS call_id, set_by, set_at
 			                    FROM call_no_crew_boss
 			                    WHERE callID IN (" . implode(',', $ids) . ")");
 
 			if ($res === false)
 			{
-				return array('ok' => false, 'error' => 'No Crew Boss marker lookup failed: ' . mysql_error(), 'by_call' => array());
+				return array('ok' => false, 'error' => 'No Crew Boss marker lookup failed: ' . mysqli_error(db::getInstance()->connection), 'by_call' => array());
 			}
 
 			$out = array();
 
-			while ($row = mysql_fetch_object($res))
+			while ($row = mysqli_fetch_object($res))
 			{
 				$out[(int) $row->call_id] = array('set_by' => (int) $row->set_by, 'set_at' => (int) $row->set_at);
 			}
@@ -1994,7 +1994,7 @@
 
 			/* ---- 1. every call on the bookings ---- */
 
-			$cres = mysql_query("SELECT c.id AS id, c.bookingID AS booking_id, c.call_name AS call_name,
+			$cres = mysqli_query(db::getInstance()->connection, "SELECT c.id AS id, c.bookingID AS booking_id, c.call_name AS call_name,
 			                            c.start_date AS start_date, c.start_time AS start_time,
 			                            c.est_length AS est_length,
 			                            " . goat_sg_cancelled_sql('c') . " AS cancelled_at
@@ -2003,14 +2003,14 @@
 
 			if ($cres === false)
 			{
-				$fail['error'] = 'call lookup failed: ' . mysql_error();
+				$fail['error'] = 'call lookup failed: ' . mysqli_error(db::getInstance()->connection);
 				return $fail;
 			}
 
 			$calls  = array();   /* id -> info */
 			$bossBy = array();   /* booking -> [live Crew Boss call ids] */
 
-			while ($row = mysql_fetch_object($cres))
+			while ($row = mysqli_fetch_object($cres))
 			{
 				$id = (int) $row->id;
 
@@ -2193,17 +2193,17 @@
 				return array('ok' => true, 'error' => '', 'by_call' => array(), 'count_by_booking' => array());
 			}
 
-			$res = mysql_query("SELECT DISTINCT bookingID AS b FROM calls WHERE id IN (" . implode(',', $ids) . ")");
+			$res = mysqli_query(db::getInstance()->connection, "SELECT DISTINCT bookingID AS b FROM calls WHERE id IN (" . implode(',', $ids) . ")");
 
 			if ($res === false)
 			{
-				return array('ok' => false, 'error' => 'booking lookup failed: ' . mysql_error(),
+				return array('ok' => false, 'error' => 'booking lookup failed: ' . mysqli_error(db::getInstance()->connection),
 				             'by_call' => array(), 'count_by_booking' => array());
 			}
 
 			$bids = array();
 
-			while ($r = mysql_fetch_object($res))
+			while ($r = mysqli_fetch_object($res))
 			{
 				$bids[] = (int) $r->b;
 			}
@@ -2324,7 +2324,7 @@
 
 			/* ---- 1. every call on the booking ---- */
 
-			$cres = mysql_query("SELECT c.id AS id, c.call_name AS call_name,
+			$cres = mysqli_query(db::getInstance()->connection, "SELECT c.id AS id, c.call_name AS call_name,
 			                            c.start_date AS start_date, c.start_time AS start_time,
 			                            c.est_length AS est_length,
 			                            " . goat_sg_cancelled_sql('c') . " AS cancelled_at
@@ -2334,14 +2334,14 @@
 
 			if ($cres === false)
 			{
-				$fail['error'] = 'call lookup failed: ' . mysql_error();
+				$fail['error'] = 'call lookup failed: ' . mysqli_error(db::getInstance()->connection);
 				return $fail;
 			}
 
 			$calls   = array();   /* id -> info, call-time order */
 			$bossIDs = array();   /* live Crew Boss calls with a window */
 
-			while ($row = mysql_fetch_object($cres))
+			while ($row = mysqli_fetch_object($cres))
 			{
 				$id = (int) $row->id;
 
@@ -2418,7 +2418,7 @@
 
 			$links = array();   /* child -> array('boss', 'boss_cancelled') */
 
-			$lres = mysql_query("SELECT s.child_call AS child_call, s.boss_call AS boss_call,
+			$lres = mysqli_query(db::getInstance()->connection, "SELECT s.child_call AS child_call, s.boss_call AS boss_call,
 			                            " . goat_sg_cancelled_sql('cb') . " AS boss_cancelled_at
 			                     FROM call_supervision s
 			                     INNER JOIN calls cb ON cb.id = s.boss_call
@@ -2427,11 +2427,11 @@
 
 			if ($lres === false)
 			{
-				$fail['error'] = 'supervision lookup failed: ' . mysql_error();
+				$fail['error'] = 'supervision lookup failed: ' . mysqli_error(db::getInstance()->connection);
 				return $fail;
 			}
 
-			while ($lrow = mysql_fetch_object($lres))
+			while ($lrow = mysqli_fetch_object($lres))
 			{
 				$links[(int) $lrow->child_call] = array(
 					'boss'           => (int) $lrow->boss_call,
@@ -2597,17 +2597,17 @@
 				return $out;
 			}
 
-			$res = mysql_query("SELECT id, bookingID AS booking_id FROM calls WHERE id IN (" . implode(',', $ids) . ")");
+			$res = mysqli_query(db::getInstance()->connection, "SELECT id, bookingID AS booking_id FROM calls WHERE id IN (" . implode(',', $ids) . ")");
 
 			if ($res === false)
 			{
-				$fail['error'] = 'call lookup failed: ' . mysql_error();
+				$fail['error'] = 'call lookup failed: ' . mysqli_error(db::getInstance()->connection);
 				return $fail;
 			}
 
 			$bookingOf = array();
 
-			while ($row = mysql_fetch_object($res))
+			while ($row = mysqli_fetch_object($res))
 			{
 				$bookingOf[(int) $row->id] = (int) $row->booking_id;
 			}

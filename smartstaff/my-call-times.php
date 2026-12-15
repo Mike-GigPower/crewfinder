@@ -164,7 +164,7 @@
 	/* it?" — and if the answer is no, it does not belong in the payload.
 	*/
 
-	$cres = mysql_query("SELECT
+	$cres = mysqli_query(db::getInstance()->connection, "SELECT
 	                       c.id          AS call_id,
 	                       c.call_name   AS call_name,
 	                       c.start_date  AS start_date,
@@ -182,10 +182,10 @@
 
 	if ($cres === false)
 	{
-		goat_json_error(500, 'call lookup failed: ' . mysql_error());
+		goat_json_error(500, 'call lookup failed: ' . mysqli_error(db::getInstance()->connection));
 	}
 
-	$callRow = mysql_fetch_object($cres);
+	$callRow = mysqli_fetch_object($cres);
 
 	if (!$callRow)
 	{
@@ -218,7 +218,7 @@
 	/* knows they are working until they accept or Ops confirm they did.
 	*/
 
-	$crewRes = mysql_query("SELECT
+	$crewRes = mysqli_query(db::getInstance()->connection, "SELECT
 	                          ccm.userID  AS user_id,
 	                          u.firstname AS firstname,
 	                          u.lastname  AS lastname,
@@ -235,14 +235,14 @@
 
 	if ($crewRes === false)
 	{
-		goat_json_error(500, 'crew lookup failed: ' . mysql_error());
+		goat_json_error(500, 'crew lookup failed: ' . mysqli_error(db::getInstance()->connection));
 	}
 
 	$crewOrder = array();
 	$crewName  = array();
 	$crewPromo = array();
 
-	while ($row = mysql_fetch_object($crewRes))
+	while ($row = mysqli_fetch_object($crewRes))
 	{
 		$uid = (int) $row->user_id;
 
@@ -478,7 +478,7 @@
 
 	if (count($unbookedIDs) > 0)
 	{
-		$ures = mysql_query("SELECT id, ein, firstname, lastname
+		$ures = mysqli_query(db::getInstance()->connection, "SELECT id, ein, firstname, lastname
 		                     FROM users
 		                     WHERE id IN (" . implode(',', array_map('intval', $unbookedIDs)) . ")
 		                     ORDER BY lastname ASC, firstname ASC");
@@ -490,7 +490,7 @@
 
 		if ($ures !== false)
 		{
-			while ($row = mysql_fetch_object($ures))
+			while ($row = mysqli_fetch_object($ures))
 			{
 				$uid = (int) $row->id;
 

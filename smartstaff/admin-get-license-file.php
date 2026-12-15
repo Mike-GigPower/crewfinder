@@ -43,19 +43,19 @@
 	/*
 	/* 3. load the row + guard it is a licence (never an induction). */
 
-	$res = mysql_query(
+	$res = mysqli_query(db::getInstance()->connection, 
 		"SELECT pdf_file, has_image, type, venue
 		 FROM user_licenses WHERE id = " . $id . " LIMIT 1"
 	);
 
-	if ($res === false || mysql_num_rows($res) == 0)
+	if ($res === false || mysqli_num_rows($res) == 0)
 	{
 		http_response_code(404);
 		header('Content-Type: application/json');
 		die('{"error":"not found"}');
 	}
 
-	$row = mysql_fetch_object($res);
+	$row = mysqli_fetch_object($res);
 
 	/* Reject inductions. A SET `venue` marks an induction (native ones are typed
 	/* by venue+year, not 'Induction Certificate'), so !empty(venue) is the real

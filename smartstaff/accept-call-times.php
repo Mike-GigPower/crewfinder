@@ -144,7 +144,7 @@
 
 	$db->update('calls', array('times_filled' => $db->sc('1')), 'id=' . $callID);
 
-	$err = mysql_error();
+	$err = mysqli_error(db::getInstance()->connection);
 
 	if ($err !== '')
 	{

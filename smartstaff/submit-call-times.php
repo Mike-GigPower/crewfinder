@@ -219,16 +219,16 @@
 
 	$confirmed = array();
 
-	$cres = mysql_query("SELECT userID FROM call_crew_map
+	$cres = mysqli_query(db::getInstance()->connection, "SELECT userID FROM call_crew_map
 	                     WHERE callID = " . $callID . "
 	                       AND status = 5");
 
 	if ($cres === false)
 	{
-		sct_fail(500, 'Internal Server Error', 'confirmed-crew lookup failed: ' . mysql_error(), array());
+		sct_fail(500, 'Internal Server Error', 'confirmed-crew lookup failed: ' . mysqli_error(db::getInstance()->connection), array());
 	}
 
-	while ($crow = mysql_fetch_object($cres))
+	while ($crow = mysqli_fetch_object($cres))
 	{
 		$confirmed[(int) $crow->userID] = true;
 	}
@@ -245,16 +245,16 @@
 
 	$promoPending = array();
 
-	$pres = mysql_query("SELECT userID FROM call_promo_ack
+	$pres = mysqli_query(db::getInstance()->connection, "SELECT userID FROM call_promo_ack
 	                     WHERE callID = " . $callID . "
 	                       AND acked_at IS NULL");
 
 	if ($pres === false)
 	{
-		sct_fail(500, 'Internal Server Error', 'promotion lookup failed: ' . mysql_error(), array());
+		sct_fail(500, 'Internal Server Error', 'promotion lookup failed: ' . mysqli_error(db::getInstance()->connection), array());
 	}
 
-	while ($prow = mysql_fetch_object($pres))
+	while ($prow = mysqli_fetch_object($pres))
 	{
 		$promoPending[(int) $prow->userID] = true;
 	}

@@ -56,16 +56,16 @@
 	$where = '';
 	if ($q !== '')
 	{
-		$where = " WHERE b.name LIKE '%" . mysql_real_escape_string($q) . "%'";
+		$where = " WHERE b.name LIKE '%" . mysqli_real_escape_string(db::getInstance()->connection, $q) . "%'";
 	}
 
 	/* total matching count, so the front-end knows whether to offer "show more" */
 
 	$total = 0;
-	$tres  = mysql_query("SELECT COUNT(*) AS n FROM bookings b" . $where);
+	$tres  = mysqli_query(db::getInstance()->connection, "SELECT COUNT(*) AS n FROM bookings b" . $where);
 	if ($tres !== false)
 	{
-		$trow = mysql_fetch_object($tres);
+		$trow = mysqli_fetch_object($tres);
 		if ($trow)
 			$total = (int) $trow->n;
 	}
@@ -82,17 +82,17 @@
 	       " ORDER BY b.creation_date DESC, b.id DESC
 	        LIMIT " . (int) $limit . " OFFSET " . (int) $offset;
 
-	$res = mysql_query($sql);
+	$res = mysqli_query(db::getInstance()->connection, $sql);
 	if ($res === false)
 	{
 		http_response_code(500);
-		die('{"error":"bookings query failed: ' . addslashes(mysql_error()) . '"}');
+		die('{"error":"bookings query failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 	}
 
 	$bStatusMap = array(0 => 'Active', 1 => 'Closed');
 
 	$bookings = array();
-	while ($b = mysql_fetch_object($res))
+	while ($b = mysqli_fetch_object($res))
 	{
 		$sid = (int) $b->status;
 		$bookings[] = array(

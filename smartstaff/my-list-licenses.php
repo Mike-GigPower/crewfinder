@@ -42,7 +42,7 @@
 	/*
 	/* read the rows (never the induction rows). */
 
-	$res = mysql_query(
+	$res = mysqli_query(db::getInstance()->connection, 
 		"SELECT id, `user`, type, type_canonical, pdf_file, has_image, date_certified, date_expiry
 		 FROM user_licenses
 		 WHERE `user` = " . $user . "
@@ -63,7 +63,7 @@
 
 	$licences = array();
 
-	while ($row = mysql_fetch_object($res))
+	while ($row = mysqli_fetch_object($res))
 	{
 		$certified = $row->date_certified;
 		if ($certified === null || $certified === '0000-00-00')

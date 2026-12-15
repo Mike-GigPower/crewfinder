@@ -145,12 +145,12 @@
 		LIMIT $fetch_limit
 	";
 
-	$result = mysql_query($sql);
+	$result = mysqli_query(db::getInstance()->connection, $sql);
 
 	if ($result === false)
 	{
 		http_response_code(500);
-		die('{"error":"query failed: ' . addslashes(mysql_error()) . '"}');
+		die('{"error":"query failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 	}
 
 	/*
@@ -198,7 +198,7 @@
 	$seen      = 0;
 	$truncated = false;
 
-	while ($row = mysql_fetch_object($result))
+	while ($row = mysqli_fetch_object($result))
 	{
 		$seen++;
 

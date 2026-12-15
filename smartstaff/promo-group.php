@@ -48,7 +48,7 @@
 			}
 
 			$group = array();
-			$gres  = mysql_query('SELECT callID FROM call_promo_ack
+			$gres  = mysqli_query(db::getInstance()->connection, 'SELECT callID FROM call_promo_ack
 			                      WHERE userID=' . $userID . '
 			                        AND acked_at IS NULL
 			                        AND promoted_at=' . intval($promo->promoted_at) . '
@@ -56,7 +56,7 @@
 
 			if ($gres !== false)
 			{
-				while ($grow = mysql_fetch_object($gres))
+				while ($grow = mysqli_fetch_object($gres))
 				{
 					$group[] = (int) $grow->callID;
 				}
@@ -129,7 +129,7 @@
 				return array();
 			}
 
-			$res = mysql_query("SELECT id, call_name, start_date, start_time
+			$res = mysqli_query(db::getInstance()->connection, "SELECT id, call_name, start_date, start_time
 			                    FROM calls WHERE id IN (" . implode(',', $ids) . ")
 			                    ORDER BY start_date ASC, start_time ASC");
 
@@ -137,7 +137,7 @@
 
 			if ($res !== false)
 			{
-				while ($row = mysql_fetch_object($res))
+				while ($row = mysqli_fetch_object($res))
 				{
 					$dateStr = date('Y-m-d', (int) $row->start_date);
 

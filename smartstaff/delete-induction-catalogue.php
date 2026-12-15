@@ -46,22 +46,22 @@
 	}
 
 	/* Confirm the row exists before doing anything. */
-	$chk = mysql_query("SELECT id FROM venue_induction_catalogue WHERE id = " . $id . " LIMIT 1");
+	$chk = mysqli_query(db::getInstance()->connection, "SELECT id FROM venue_induction_catalogue WHERE id = " . $id . " LIMIT 1");
 
 	if ($chk === false)
 	{
 		http_response_code(500);
-		die('{"error":"lookup failed: ' . addslashes(mysql_error()) . '"}');
+		die('{"error":"lookup failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 	}
 
-	if (mysql_num_rows($chk) == 0)
+	if (mysqli_num_rows($chk) == 0)
 	{
 		http_response_code(404);
 		die('{"error":"catalogue row not found"}');
 	}
 
 	/* DEPENDENCY GUARD: any crew completion against a covered venue blocks. */
-	$g = mysql_query("SELECT COUNT(*) AS n
+	$g = mysqli_query(db::getInstance()->connection, "SELECT COUNT(*) AS n
 	                  FROM crew_venue_induction cvi
 	                  JOIN venue_induction_covers cov ON cov.venue_id = cvi.venue_id
 	                  WHERE cov.catalogue_id = " . $id);
@@ -69,10 +69,10 @@
 	if ($g === false)
 	{
 		http_response_code(500);
-		die('{"error":"in-use check failed: ' . addslashes(mysql_error()) . '"}');
+		die('{"error":"in-use check failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 	}
 
-	$grow  = mysql_fetch_object($g);
+	$grow  = mysqli_fetch_object($g);
 	$count = (int) $grow->n;
 
 	if ($count > 0)
@@ -85,12 +85,12 @@
 	}
 
 	/* No completions — hard delete. Covers clear via ON DELETE CASCADE. */
-	mysql_query("DELETE FROM venue_induction_catalogue WHERE id = " . $id);
+	mysqli_query(db::getInstance()->connection, "DELETE FROM venue_induction_catalogue WHERE id = " . $id);
 
-	if (mysql_error() !== '')
+	if (mysqli_error(db::getInstance()->connection) !== '')
 	{
 		http_response_code(500);
-		die('{"error":"delete failed: ' . addslashes(mysql_error()) . '"}');
+		die('{"error":"delete failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 	}
 
 	echo json_encode(array(

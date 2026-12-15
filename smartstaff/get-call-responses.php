@@ -155,9 +155,9 @@
 	*/
 
 	$lsHave = false;
-	$lsr    = mysql_query("SHOW TABLES LIKE 'call_standby_leave'");
+	$lsr    = mysqli_query(db::getInstance()->connection, "SHOW TABLES LIKE 'call_standby_leave'");
 
-	if ($lsr !== false && mysql_num_rows($lsr) > 0)
+	if ($lsr !== false && mysqli_num_rows($lsr) > 0)
 	{
 		$lsHave = true;
 	}
@@ -192,18 +192,18 @@
 	          LEFT JOIN users ON ccm.userID = users.id" . $lsJoin . "
 	         WHERE ccm.callID = " . $callID;
 
-	$res = mysql_query($sql);
+	$res = mysqli_query(db::getInstance()->connection, $sql);
 
 	if ($res === false)
 	{
 		send_status(500, 'Internal Server Error');
-		die('{"error":"roster read failed: ' . addslashes(mysql_error()) . '"}');
+		die('{"error":"roster read failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 	}
 
 	$crew = array();
 	$ids  = array();
 
-	while ($row = mysql_fetch_object($res))
+	while ($row = mysqli_fetch_object($res))
 	{
 		$uid = (int) $row->user_id;
 		$ids[] = $uid;
@@ -257,15 +257,15 @@
 		           AND c.cancelled_at IS NULL
 		         GROUP BY m.userID";
 
-		$res = mysql_query($sql);
+		$res = mysqli_query(db::getInstance()->connection, $sql);
 
 		if ($res === false)
 		{
 			send_status(500, 'Internal Server Error');
-			die('{"error":"booking commitment read failed: ' . addslashes(mysql_error()) . '"}');
+			die('{"error":"booking commitment read failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 		}
 
-		while ($row = mysql_fetch_object($res))
+		while ($row = mysqli_fetch_object($res))
 		{
 			$uid = (int) $row->user_id;
 			if (isset($crew[$uid]))
@@ -298,15 +298,15 @@
 		           AND c.cancelled_at IS NULL
 		         GROUP BY m.userID";
 
-		$res = mysql_query($sql);
+		$res = mysqli_query(db::getInstance()->connection, $sql);
 
 		if ($res === false)
 		{
 			send_status(500, 'Internal Server Error');
-			die('{"error":"work history read failed: ' . addslashes(mysql_error()) . '"}');
+			die('{"error":"work history read failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 		}
 
-		while ($row = mysql_fetch_object($res))
+		while ($row = mysqli_fetch_object($res))
 		{
 			$uid = (int) $row->user_id;
 			if (isset($crew[$uid]))

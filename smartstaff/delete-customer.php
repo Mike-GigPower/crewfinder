@@ -40,30 +40,30 @@
 	}
 
 	/* Confirm the customer exists before doing anything. */
-	$chk = mysql_query("SELECT id FROM customers WHERE id = " . $id . " LIMIT 1");
+	$chk = mysqli_query(db::getInstance()->connection, "SELECT id FROM customers WHERE id = " . $id . " LIMIT 1");
 
 	if ($chk === false)
 	{
 		http_response_code(500);
-		die('{"error":"lookup failed: ' . addslashes(mysql_error()) . '"}');
+		die('{"error":"lookup failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 	}
 
-	if (mysql_num_rows($chk) == 0)
+	if (mysqli_num_rows($chk) == 0)
 	{
 		http_response_code(404);
 		die('{"error":"customer not found"}');
 	}
 
 	/* DEPENDENCY GUARD: block if any bookings reference this customer. */
-	$dep = mysql_query("SELECT COUNT(*) AS n FROM bookings WHERE customerID = " . $id);
+	$dep = mysqli_query(db::getInstance()->connection, "SELECT COUNT(*) AS n FROM bookings WHERE customerID = " . $id);
 
 	if ($dep === false)
 	{
 		http_response_code(500);
-		die('{"error":"dependency check failed: ' . addslashes(mysql_error()) . '"}');
+		die('{"error":"dependency check failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 	}
 
-	$deprow = mysql_fetch_object($dep);
+	$deprow = mysqli_fetch_object($dep);
 	$booking_count = (int) $deprow->n;
 
 	if ($booking_count > 0)
@@ -76,23 +76,23 @@
 	}
 
 	/* Auto-clean the contact-link join rows (no meaning once the customer is gone). */
-	mysql_query("DELETE FROM customer_map WHERE customerID = " . $id);
+	mysqli_query(db::getInstance()->connection, "DELETE FROM customer_map WHERE customerID = " . $id);
 
-	if (mysql_error() !== '')
+	if (mysqli_error(db::getInstance()->connection) !== '')
 	{
 		http_response_code(500);
-		die('{"error":"contact-link cleanup failed: ' . addslashes(mysql_error()) . '"}');
+		die('{"error":"contact-link cleanup failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 	}
 
-	$unlinked = mysql_affected_rows();
+	$unlinked = mysqli_affected_rows(db::getInstance()->connection);
 
 	/* Delete the customer. Gate on mysql_error(), not affected_rows. */
-	mysql_query("DELETE FROM customers WHERE id = " . $id);
+	mysqli_query(db::getInstance()->connection, "DELETE FROM customers WHERE id = " . $id);
 
-	if (mysql_error() !== '')
+	if (mysqli_error(db::getInstance()->connection) !== '')
 	{
 		http_response_code(500);
-		die('{"error":"delete failed: ' . addslashes(mysql_error()) . '"}');
+		die('{"error":"delete failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 	}
 
 	echo json_encode(array(

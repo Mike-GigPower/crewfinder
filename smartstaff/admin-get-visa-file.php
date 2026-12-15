@@ -43,16 +43,16 @@
 		die('{"error":"user required"}');
 	}
 
-	$res = mysql_query("SELECT `visa_pdf` FROM `user_visa` WHERE `user` = " . $user . " LIMIT 1");
+	$res = mysqli_query(db::getInstance()->connection, "SELECT `visa_pdf` FROM `user_visa` WHERE `user` = " . $user . " LIMIT 1");
 
-	if ($res === false || mysql_num_rows($res) == 0)
+	if ($res === false || mysqli_num_rows($res) == 0)
 	{
 		http_response_code(404);
 		header('Content-Type: application/json');
 		die('{"error":"no visa record"}');
 	}
 
-	$row = mysql_fetch_object($res);
+	$row = mysqli_fetch_object($res);
 
 	if ($row->visa_pdf === null || $row->visa_pdf === '')
 	{

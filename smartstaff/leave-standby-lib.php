@@ -76,19 +76,19 @@
 
 			/* every call this user is on standby for */
 
-			$res = mysql_query("SELECT callID FROM call_crew_map
+			$res = mysqli_query(db::getInstance()->connection, "SELECT callID FROM call_crew_map
 			                    WHERE userID = " . $userID . " AND status = 7");
 
 			if ($res === false)
 			{
 				error_log('goat_leave_standby_scope: standby read failed for user '
-					. $userID . ': ' . mysql_error());
+					. $userID . ': ' . mysqli_error(db::getInstance()->connection));
 				return false;
 			}
 
 			$standby = array();
 
-			while ($row = mysql_fetch_object($res))
+			while ($row = mysqli_fetch_object($res))
 			{
 				$standby[(int) $row->callID] = true;
 			}
@@ -174,7 +174,7 @@
 				return $also;
 			}
 
-			$res = mysql_query("SELECT id, call_name FROM calls
+			$res = mysqli_query(db::getInstance()->connection, "SELECT id, call_name FROM calls
 			                    WHERE id IN (" . implode(',', $others) . ")
 			                    ORDER BY start_date ASC, start_time ASC");
 
@@ -183,7 +183,7 @@
 				return $also;
 			}
 
-			while ($row = mysql_fetch_object($res))
+			while ($row = mysqli_fetch_object($res))
 			{
 				$also[] = array(
 					'call_id'   => (int) $row->id,

@@ -105,19 +105,19 @@
 		$groupCalls[] = $callID;   /* nothing pending: the UPDATE below is the old no-op */
 	}
 
-	mysql_query(
+	mysqli_query(db::getInstance()->connection, 
 		'UPDATE call_promo_ack SET acked_at=' . time() . ", acked_src='ops'" .
 		' WHERE callID IN (' . implode(',', $groupCalls) . ') AND userID=' . intval($userID) .
 		' AND acked_at IS NULL'
 	);
 
-	if (mysql_error())
+	if (mysqli_error(db::getInstance()->connection))
 	{
 		send_status(500, 'Internal Server Error');
-		die('{"error":"dismiss failed: ' . addslashes(mysql_error()) . '"}');
+		die('{"error":"dismiss failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 	}
 
-	$cleared = (mysql_affected_rows() > 0);
+	$cleared = (mysqli_affected_rows(db::getInstance()->connection) > 0);
 
 	echo json_encode(array(
 		'ok'          => true,

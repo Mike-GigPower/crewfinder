@@ -137,11 +137,11 @@
 		$vid  = (int) $r['viewer_user_id'];
 		$name = trim((string) $r['viewer_username']);
 
-		$ures = mysql_query('SELECT firstname, lastname FROM users WHERE id = ' . $vid . ' LIMIT 1');
+		$ures = mysqli_query(db::getInstance()->connection, 'SELECT firstname, lastname FROM users WHERE id = ' . $vid . ' LIMIT 1');
 
-		if ($ures !== false && mysql_num_rows($ures) > 0)
+		if ($ures !== false && mysqli_num_rows($ures) > 0)
 		{
-			$urow = mysql_fetch_object($ures);
+			$urow = mysqli_fetch_object($ures);
 			$full = trim($urow->firstname . ' ' . $urow->lastname);
 
 			if ($full !== '')

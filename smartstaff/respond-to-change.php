@@ -136,15 +136,15 @@
 		/* call_promo_ack update (D9): seeing a time change is not agreeing to
 		/* be promoted off standby.
 		*/
-		mysql_query(
+		mysqli_query(db::getInstance()->connection, 
 			'DELETE FROM call_change_ack WHERE callID=' . intval($callID) .
 			' AND userID=' . intval($userID)
 		);
 
-		if (mysql_error())
+		if (mysqli_error(db::getInstance()->connection))
 		{
 			http_response_code(500);
-			die('{"error":"ack clear failed: ' . addslashes(mysql_error()) . '"}');
+			die('{"error":"ack clear failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 		}
 
 		goat_log_change_answer($callID, $userID, $ack, 'seen', 'crew', $priorStatus, $priorStatus);
@@ -193,15 +193,15 @@
 		}
 
 		/* Clear the flag; leave call_crew_map.status untouched (5 stays 5, 7 stays 7). */
-		mysql_query(
+		mysqli_query(db::getInstance()->connection, 
 			'DELETE FROM call_change_ack WHERE callID=' . intval($callID) .
 			' AND userID=' . intval($userID)
 		);
 
-		if (mysql_error())
+		if (mysqli_error(db::getInstance()->connection))
 		{
 			http_response_code(500);
-			die('{"error":"ack clear failed: ' . addslashes(mysql_error()) . '"}');
+			die('{"error":"ack clear failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 		}
 
 		/* History row — status unchanged on accept. */
@@ -215,7 +215,7 @@
 		/* answer's own error gate and NOT gated itself: the change answer has
 		/* already succeeded and must never 500 over a subsumption.
 		*/
-		mysql_query(
+		mysqli_query(db::getInstance()->connection, 
 			'UPDATE call_promo_ack SET acked_at=' . time() . ", acked_src='crew'" .
 			' WHERE callID=' . intval($callID) . ' AND userID=' . intval($userID) .
 			' AND acked_at IS NULL'
@@ -270,25 +270,25 @@
 		/* leave-standby.php: a promotion landing between the scope read and
 		/* this statement must not be rewritten to 13.
 		*/
-		mysql_query('UPDATE call_crew_map SET status = 13
+		mysqli_query(db::getInstance()->connection, 'UPDATE call_crew_map SET status = 13
 		             WHERE status = 7 AND userID = ' . intval($userID) . '
 		               AND callID IN (' . $idList . ')');
 
-		if (mysql_error())
+		if (mysqli_error(db::getInstance()->connection))
 		{
 			http_response_code(500);
-			die('{"error":"leave standby update failed: ' . addslashes(mysql_error()) . '"}');
+			die('{"error":"leave standby update failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 		}
 
 		/* which rows actually moved — settled by a re-read, not affected_rows */
 
-		$lres = mysql_query('SELECT callID FROM call_crew_map
+		$lres = mysqli_query(db::getInstance()->connection, 'SELECT callID FROM call_crew_map
 		                     WHERE userID = ' . intval($userID) . ' AND status = 13
 		                       AND callID IN (' . $idList . ')');
 
 		if ($lres !== false)
 		{
-			while ($lrow = mysql_fetch_object($lres))
+			while ($lrow = mysqli_fetch_object($lres))
 			{
 				$leftStandby[] = (int) $lrow->callID;
 			}
@@ -302,9 +302,9 @@
 		*/
 		if (count($leftStandby))
 		{
-			$lsr = mysql_query("SHOW TABLES LIKE 'call_standby_leave'");
+			$lsr = mysqli_query(db::getInstance()->connection, "SHOW TABLES LIKE 'call_standby_leave'");
 
-			if ($lsr !== false && mysql_num_rows($lsr) > 0)
+			if ($lsr !== false && mysqli_num_rows($lsr) > 0)
 			{
 				$nowStamp = time();
 				$vals     = array();
@@ -314,7 +314,7 @@
 					$vals[] = '(' . intval($lc) . ',' . intval($userID) . ',' . $nowStamp . ",'change')";
 				}
 
-				mysql_query('INSERT INTO call_standby_leave (callID, userID, left_at, src)
+				mysqli_query(db::getInstance()->connection, 'INSERT INTO call_standby_leave (callID, userID, left_at, src)
 				             VALUES ' . implode(',', $vals));
 			}
 		}
@@ -358,15 +358,15 @@
 
 	$ackCalls = count($leftStandby) ? $leftStandby : array((int) $callID);
 
-	mysql_query(
+	mysqli_query(db::getInstance()->connection, 
 		'DELETE FROM call_change_ack WHERE callID IN (' . implode(',', array_map('intval', $ackCalls)) . ')' .
 		' AND userID=' . intval($userID)
 	);
 
-	if (mysql_error())
+	if (mysqli_error(db::getInstance()->connection))
 	{
 		http_response_code(500);
-		die('{"error":"ack clear failed: ' . addslashes(mysql_error()) . '"}');
+		die('{"error":"ack clear failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 	}
 
 	/*
@@ -388,7 +388,7 @@
 	/* change answer has already succeeded and must never 500 over a
 	/* subsumption.
 	*/
-	mysql_query(
+	mysqli_query(db::getInstance()->connection, 
 		'UPDATE call_promo_ack SET acked_at=' . time() . ", acked_src='crew'" .
 		' WHERE callID=' . intval($callID) . ' AND userID=' . intval($userID) .
 		' AND acked_at IS NULL'

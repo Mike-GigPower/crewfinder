@@ -83,21 +83,21 @@
 		die('{"error":"catalogue row not found"}');
 	}
 
-	$codeEsc = mysql_real_escape_string($row['code']);
+	$codeEsc = mysqli_real_escape_string(db::getInstance()->connection, $row['code']);
 
 	/* DEPENDENCY GUARD: any licence row carrying this code blocks the delete. */
 
-	$g = mysql_query("SELECT COUNT(*) AS n
+	$g = mysqli_query(db::getInstance()->connection, "SELECT COUNT(*) AS n
 	                  FROM user_licenses
 	                  WHERE type_canonical = '" . $codeEsc . "'");
 
 	if ($g === false)
 	{
 		http_response_code(500);
-		die('{"error":"in-use check failed: ' . addslashes(mysql_error()) . '"}');
+		die('{"error":"in-use check failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 	}
 
-	$grow  = mysql_fetch_object($g);
+	$grow  = mysqli_fetch_object($g);
 	$count = (int) $grow->n;
 
 	if ($count > 0)
@@ -110,12 +110,12 @@
 		)));
 	}
 
-	mysql_query("DELETE FROM `licence_catalogue` WHERE `id` = " . $id);
+	mysqli_query(db::getInstance()->connection, "DELETE FROM `licence_catalogue` WHERE `id` = " . $id);
 
-	if (mysql_error() !== '')
+	if (mysqli_error(db::getInstance()->connection) !== '')
 	{
 		http_response_code(500);
-		die('{"error":"delete failed: ' . addslashes(mysql_error()) . '"}');
+		die('{"error":"delete failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 	}
 
 	echo json_encode(array(

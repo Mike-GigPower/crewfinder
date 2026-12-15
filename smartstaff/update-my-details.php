@@ -38,7 +38,7 @@
 		/* numbers, which strips leading zeros from phones and 0-prefixed
 		/* postcodes (NT/ACT). These columns are all text. */
 		if (isset($_POST[$f]))
-			$set[] = $f . " = '" . mysql_real_escape_string(trim($_POST[$f])) . "'";
+			$set[] = $f . " = '" . mysqli_real_escape_string(db::getInstance()->connection, trim($_POST[$f])) . "'";
 	}
 
 	if (empty($set))
@@ -49,7 +49,7 @@
 
 	$sql = "UPDATE users SET " . implode(", ", $set) . " WHERE id = " . (int) $userID;
 
-	$result = mysql_query($sql);
+	$result = mysqli_query(db::getInstance()->connection, $sql);
 
 	/* Gate on the query result / mysql_error(), NEVER affected_rows — that
 	/* returns 0 on a no-op save (submitted values equal what's already stored)
@@ -57,7 +57,7 @@
 	if ($result === false)
 	{
 		http_response_code(500);
-		die('{"error":"update failed: ' . addslashes(mysql_error()) . '"}');
+		die('{"error":"update failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 	}
 
 	echo json_encode(array(

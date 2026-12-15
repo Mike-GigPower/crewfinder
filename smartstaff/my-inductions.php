@@ -37,17 +37,17 @@ $userID = goat_acting_user_id();
 	        INNER JOIN venues v ON v.id = i.venue_id
 	        WHERE i.crew_id = $userID";
 
-	$res = mysql_query($sql);
+	$res = mysqli_query(db::getInstance()->connection, $sql);
 
 	if ($res === false)
 	{
 		http_response_code(500);
-		die('{"error":"induction query failed: ' . addslashes(mysql_error()) . '"}');
+		die('{"error":"induction query failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 	}
 
 	$inductions = array();
 
-	while ($row = mysql_fetch_object($res))
+	while ($row = mysqli_fetch_object($res))
 	{
 		$inductions[$row->venue_name] = array(
 			'status'    => 'Complete',

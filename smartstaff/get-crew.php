@@ -47,21 +47,21 @@
 	        WHERE u.id = " . $id . "
 	        LIMIT 1";
 
-	$res = mysql_query($sql);
+	$res = mysqli_query(db::getInstance()->connection, $sql);
 
 	if ($res === false)
 	{
 		http_response_code(500);
-		die('{"error":"query failed: ' . addslashes(mysql_error()) . '"}');
+		die('{"error":"query failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 	}
 
-	if (mysql_num_rows($res) == 0)
+	if (mysqli_num_rows($res) == 0)
 	{
 		http_response_code(404);
 		die('{"error":"crew member not found"}');
 	}
 
-	$u = mysql_fetch_object($res);
+	$u = mysqli_fetch_object($res);
 
 	/* Names are stored HTML-entity-encoded; decode for display in the form. */
 	$dobOut = '';
@@ -108,10 +108,10 @@
 	/* Guarded on !== false: if this query errors, the header shows all-zero
 	/* stats rather than a 500. If the card shows all zeros, THIS query failed
 	/* (check the column names on the test box first). */
-	$sres = mysql_query($sql_stats);
+	$sres = mysqli_query(db::getInstance()->connection, $sql_stats);
 	if ($sres !== false)
 	{
-		$srow = mysql_fetch_object($sres);   /* aggregate w/o GROUP BY: always one row */
+		$srow = mysqli_fetch_object($sres);   /* aggregate w/o GROUP BY: always one row */
 		if ($srow)
 		{
 			$first_seen = ($srow->first_seen_ts !== null) ? (int) $srow->first_seen_ts : 0;
@@ -126,17 +126,17 @@
 
 	/* group memberships + master list for the edit-form checkboxes */
 	$allGroups = array();
-	$gres = mysql_query("SELECT id, group_name FROM crew_groups ORDER BY group_name ASC");
+	$gres = mysqli_query(db::getInstance()->connection, "SELECT id, group_name FROM crew_groups ORDER BY group_name ASC");
 	if ($gres !== false)
 	{
-		while ($grow = mysql_fetch_object($gres))
+		while ($grow = mysqli_fetch_object($gres))
 			$allGroups[] = array('id' => (int) $grow->id, 'name' => $grow->group_name);
 	}
 	$groupIds = array();
-	$mres = mysql_query("SELECT groupID FROM crew_groups_map WHERE userID = " . $id);
+	$mres = mysqli_query(db::getInstance()->connection, "SELECT groupID FROM crew_groups_map WHERE userID = " . $id);
 	if ($mres !== false)
 	{
-		while ($mrow = mysql_fetch_object($mres))
+		while ($mrow = mysqli_fetch_object($mres))
 			$groupIds[] = (int) $mrow->groupID;
 	}
 

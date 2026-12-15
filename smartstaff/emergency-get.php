@@ -128,14 +128,14 @@
 
 	$contact = array('name' => '', 'phone' => '');
 
-	$ures = mysql_query('SELECT firstname, lastname, emergency_contact, emergency_phone
+	$ures = mysqli_query(db::getInstance()->connection, 'SELECT firstname, lastname, emergency_contact, emergency_phone
 	                     FROM users WHERE id = ' . $subjectID . ' LIMIT 1');
 
 	$subjectName = '';
 
-	if ($ures !== false && mysql_num_rows($ures) > 0)
+	if ($ures !== false && mysqli_num_rows($ures) > 0)
 	{
-		$urow             = mysql_fetch_object($ures);
+		$urow             = mysqli_fetch_object($ures);
 		$subjectName      = trim($urow->firstname . ' ' . $urow->lastname);
 		$contact['name']  = ($urow->emergency_contact === null) ? '' : $urow->emergency_contact;
 		$contact['phone'] = ($urow->emergency_phone   === null) ? '' : $urow->emergency_phone;
@@ -164,11 +164,11 @@
 
 	$viewerUsername = (string) $viewerID;
 
-	$vres = mysql_query('SELECT username FROM users WHERE id = ' . $viewerID . ' LIMIT 1');
+	$vres = mysqli_query(db::getInstance()->connection, 'SELECT username FROM users WHERE id = ' . $viewerID . ' LIMIT 1');
 
-	if ($vres !== false && mysql_num_rows($vres) > 0)
+	if ($vres !== false && mysqli_num_rows($vres) > 0)
 	{
-		$vrow = mysql_fetch_object($vres);
+		$vrow = mysqli_fetch_object($vres);
 
 		if ($vrow->username !== null && trim($vrow->username) !== '')
 		{

@@ -191,11 +191,11 @@
 		/* is worse than a note with a vague one.
 		*/
 
-		$ures = mysql_query('SELECT firstname, lastname FROM users WHERE id = ' . $viewerID . ' LIMIT 1');
+		$ures = mysqli_query(db::getInstance()->connection, 'SELECT firstname, lastname FROM users WHERE id = ' . $viewerID . ' LIMIT 1');
 
-		if ($ures !== false && mysql_num_rows($ures) > 0)
+		if ($ures !== false && mysqli_num_rows($ures) > 0)
 		{
-			$urow = mysql_fetch_object($ures);
+			$urow = mysqli_fetch_object($ures);
 			$authorName = trim($urow->firstname . ' ' . $urow->lastname);
 		}
 

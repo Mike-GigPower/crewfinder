@@ -175,12 +175,12 @@
 		ORDER BY cal.start ASC
 	";
 
-	$result = mysql_query($sql);
+	$result = mysqli_query(db::getInstance()->connection, $sql);
 
 	if ($result === false)
 	{
 		http_response_code(500);
-		die('{"error":"query failed: ' . addslashes(mysql_error()) . '"}');
+		die('{"error":"query failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 	}
 
 	/*
@@ -235,7 +235,7 @@
 	$startedOf = array();   /* callID => true for type-2 rows that have started */
 	$now       = time();
 
-	while ($r = mysql_fetch_object($result))
+	while ($r = mysqli_fetch_object($result))
 	{
 		$rows[] = $r;
 

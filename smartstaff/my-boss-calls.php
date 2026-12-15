@@ -226,7 +226,7 @@
 		ORDER BY c.start_date ASC, c.start_time ASC
 	";
 
-	$result = mysql_query($sql);
+	$result = mysqli_query(db::getInstance()->connection, $sql);
 
 	/*
 	/* THIS ENDPOINT ASSERTS, IT DOES NOT DEGRADE. A failed query must never
@@ -237,13 +237,13 @@
 
 	if ($result === false)
 	{
-		goat_json_error(500, 'call query failed: ' . mysql_error());
+		goat_json_error(500, 'call query failed: ' . mysqli_error(db::getInstance()->connection));
 	}
 
 	$callInfo = array();   /* callID -> assembled call row */
 	$order    = array();   /* callIDs in query order, for stable output */
 
-	while ($row = mysql_fetch_object($result))
+	while ($row = mysqli_fetch_object($result))
 	{
 		$cid = (int) $row->call_id;
 
@@ -405,14 +405,14 @@
 			         u.firstname ASC, u.lastname ASC
 		";
 
-		$crewRes = mysql_query($crewSql);
+		$crewRes = mysqli_query(db::getInstance()->connection, $crewSql);
 
 		if ($crewRes === false)
 		{
-			goat_json_error(500, 'crew query failed: ' . mysql_error());
+			goat_json_error(500, 'crew query failed: ' . mysqli_error(db::getInstance()->connection));
 		}
 
-		while ($crow = mysql_fetch_object($crewRes))
+		while ($crow = mysqli_fetch_object($crewRes))
 		{
 			$ccid = (int) $crow->call_id;
 

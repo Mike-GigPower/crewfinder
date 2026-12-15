@@ -55,20 +55,20 @@
 	/* Scoped to the acting user AND the doc_type — the table's UNIQUE key, so
 	/* this identifies exactly one row and can never reach another person's. */
 
-	$res = mysql_query(
+	$res = mysqli_query(db::getInstance()->connection, 
 		"SELECT `pdf_file` FROM `user_documents`
 		 WHERE `user` = " . $actingUser . "
-		   AND `doc_type` = '" . mysql_real_escape_string($docType) . "' LIMIT 1"
+		   AND `doc_type` = '" . mysqli_real_escape_string(db::getInstance()->connection, $docType) . "' LIMIT 1"
 	);
 
-	if ($res === false || mysql_num_rows($res) == 0)
+	if ($res === false || mysqli_num_rows($res) == 0)
 	{
 		http_response_code(404);
 		header('Content-Type: application/json');
 		die('{"error":"not found"}');
 	}
 
-	$row = mysql_fetch_object($res);
+	$row = mysqli_fetch_object($res);
 
 	if ($row->pdf_file === null || $row->pdf_file === '')
 	{

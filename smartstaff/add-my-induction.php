@@ -90,7 +90,7 @@
 
 	$inClause = implode(',', $venueIds);
 
-	$vRes = mysql_query(
+	$vRes = mysqli_query(db::getInstance()->connection, 
 		"SELECT id FROM venues
 		 WHERE active = 1 AND has_induction = 1 AND id IN (" . $inClause . ")"
 	);
@@ -98,12 +98,12 @@
 	if ($vRes === false)
 	{
 		http_response_code(500);
-		die('{"error":"venue check failed: ' . addslashes(mysql_error()) . '"}');
+		die('{"error":"venue check failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 	}
 
 	$validIds = array();
 
-	while ($vrow = mysql_fetch_object($vRes))
+	while ($vrow = mysqli_fetch_object($vRes))
 	{
 		$validIds[] = (int) $vrow->id;
 	}
@@ -174,7 +174,7 @@
 		die('{"error":"certificate could not be stored"}');
 	}
 
-	$fileEsc = mysql_real_escape_string($targetname);
+	$fileEsc = mysqli_real_escape_string(db::getInstance()->connection, $targetname);
 
 	/*
 	/* write one induction (and one licence) per valid venue. The user_licenses
@@ -185,25 +185,25 @@
 
 	foreach ($validIds as $vid)
 	{
-		mysql_query(
+		mysqli_query(db::getInstance()->connection, 
 			"INSERT INTO user_licenses (user, venue, type, pdf_file, has_image)
 			 VALUES (" . $crewID . ", " . $vid . ", 'Induction Certificate', '" . $fileEsc . "', 0)"
 		);
 
-		mysql_query(
+		mysqli_query(db::getInstance()->connection, 
 			"DELETE FROM crew_venue_induction
 			 WHERE crew_id = " . $crewID . " AND venue_id = " . $vid
 		);
 
-		mysql_query(
+		mysqli_query(db::getInstance()->connection, 
 			"INSERT INTO crew_venue_induction (crew_id, venue_id, complete_date, file)
 			 VALUES (" . $crewID . ", " . $vid . ", " . (int) $completeTs . ", '" . $fileEsc . "')"
 		);
 
-		if (mysql_error())
+		if (mysqli_error(db::getInstance()->connection))
 		{
 			http_response_code(500);
-			die('{"error":"induction write failed for venue ' . $vid . ': ' . addslashes(mysql_error()) . '"}');
+			die('{"error":"induction write failed for venue ' . $vid . ': ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 		}
 
 		$written[] = $vid;

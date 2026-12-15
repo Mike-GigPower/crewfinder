@@ -117,11 +117,11 @@
 		$nowTs   = time();
 		$firstTs = false;
 
-		$tres = mysql_query('SELECT start_date, start_time FROM calls WHERE id IN (' . $groupIn . ')');
+		$tres = mysqli_query(db::getInstance()->connection, 'SELECT start_date, start_time FROM calls WHERE id IN (' . $groupIn . ')');
 
 		if ($tres !== false)
 		{
-			while ($cRow = mysql_fetch_object($tres))
+			while ($cRow = mysqli_fetch_object($tres))
 			{
 				$cDate = date('Y-m-d', (int) $cRow->start_date);
 
@@ -149,16 +149,16 @@
 			exit;
 		}
 
-		mysql_query(
+		mysqli_query(db::getInstance()->connection, 
 			'UPDATE call_promo_ack SET acked_at=' . time() . ", acked_src='crew'" .
 			' WHERE callID IN (' . $groupIn . ') AND userID=' . intval($userID) .
 			' AND acked_at IS NULL'
 		);
 
-		if (mysql_error())
+		if (mysqli_error(db::getInstance()->connection))
 		{
 			http_response_code(500);
-			die('{"error":"ack stamp failed: ' . addslashes(mysql_error()) . '"}');
+			die('{"error":"ack stamp failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 		}
 
 		echo json_encode(array(
@@ -185,10 +185,10 @@
 			'status = 5 AND callID=' . $db->sc($gc) . ' AND userID=' . $db->sc($userID)
 		);
 
-		if (mysql_error())
+		if (mysqli_error(db::getInstance()->connection))
 		{
 			http_response_code(500);
-			die('{"error":"decline update failed: ' . addslashes(mysql_error()) . '"}');
+			die('{"error":"decline update failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 		}
 
 		if ($db->affected_rows > 0)
@@ -224,10 +224,10 @@
 			'status = 5 AND callID=' . $db->sc($wc) . ' AND userID=' . $db->sc($userID)
 		);
 
-		if (mysql_error())
+		if (mysqli_error(db::getInstance()->connection))
 		{
 			http_response_code(500);
-			die('{"error":"upstream withdraw failed: ' . addslashes(mysql_error()) . '"}');
+			die('{"error":"upstream withdraw failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 		}
 
 		if ($db->affected_rows > 0)
@@ -237,16 +237,16 @@
 		}
 	}
 
-	mysql_query(
+	mysqli_query(db::getInstance()->connection, 
 		'UPDATE call_promo_ack SET acked_at=' . time() . ", acked_src='crew'" .
 		' WHERE callID IN (' . $groupIn . ') AND userID=' . intval($userID) .
 		' AND acked_at IS NULL'
 	);
 
-	if (mysql_error())
+	if (mysqli_error(db::getInstance()->connection))
 	{
 		http_response_code(500);
-		die('{"error":"ack stamp failed: ' . addslashes(mysql_error()) . '"}');
+		die('{"error":"ack stamp failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 	}
 
 	echo json_encode(array(

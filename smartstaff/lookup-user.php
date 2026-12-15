@@ -48,8 +48,8 @@
 		die('{"error":"q required"}');
 	}
 
-	$qEsc    = mysql_real_escape_string($q);
-	$qMobile = mysql_real_escape_string(str_replace(' ', '', $q));
+	$qEsc    = mysqli_real_escape_string(db::getInstance()->connection, $q);
+	$qMobile = mysqli_real_escape_string(db::getInstance()->connection, str_replace(' ', '', $q));
 
 	$sql = "SELECT id, ein, firstname, lastname, email, mobile "
 	     . "FROM users "
@@ -59,23 +59,23 @@
 	     .     "OR REPLACE(mobile, ' ', '') = '" . $qMobile . "'"
 	     . ") LIMIT 1";
 
-	$res = mysql_query($sql);
+	$res = mysqli_query(db::getInstance()->connection, $sql);
 
 	if ($res === false)
 	{
 		http_response_code(500);
-		die('{"error":"lookup failed: ' . addslashes(mysql_error()) . '"}');
+		die('{"error":"lookup failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 	}
 
 	/* Not found is a normal, successful answer — Crew Hub decides what to show
 	/* (and shows the same "if it matches, we've sent a link" either way). */
-	if (mysql_num_rows($res) == 0)
+	if (mysqli_num_rows($res) == 0)
 	{
 		echo json_encode(array('found' => false));
 		exit;
 	}
 
-	$row = mysql_fetch_object($res);
+	$row = mysqli_fetch_object($res);
 
 	echo json_encode(array(
 		'found'     => true,

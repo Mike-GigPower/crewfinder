@@ -50,17 +50,17 @@
 	$closed = 0;
 	$failed = 0;
 
-	$res = mysql_query('SELECT id, callID FROM call_callout WHERE closed_at IS NULL');
+	$res = mysqli_query(db::getInstance()->connection, 'SELECT id, callID FROM call_callout WHERE closed_at IS NULL');
 
 	if ($res === false)
 	{
-		fwrite(STDERR, 'callout-sweep: query failed: ' . mysql_error() . "\n");
+		fwrite(STDERR, 'callout-sweep: query failed: ' . mysqli_error(db::getInstance()->connection) . "\n");
 		exit(1);
 	}
 
 	$open = array();
 
-	while ($row = mysql_fetch_object($res))
+	while ($row = mysqli_fetch_object($res))
 	{
 		$open[] = $row;
 	}

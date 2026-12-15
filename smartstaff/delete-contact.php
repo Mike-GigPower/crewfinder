@@ -44,21 +44,21 @@
 	}
 
 	/* Confirm the target is a contact (usergroupID 4). */
-	$chk = mysql_query("SELECT usergroupID FROM users WHERE id = " . $id . " LIMIT 1");
+	$chk = mysqli_query(db::getInstance()->connection, "SELECT usergroupID FROM users WHERE id = " . $id . " LIMIT 1");
 
 	if ($chk === false)
 	{
 		http_response_code(500);
-		die('{"error":"lookup failed: ' . addslashes(mysql_error()) . '"}');
+		die('{"error":"lookup failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 	}
 
-	if (mysql_num_rows($chk) == 0)
+	if (mysqli_num_rows($chk) == 0)
 	{
 		http_response_code(404);
 		die('{"error":"contact not found"}');
 	}
 
-	$chkrow = mysql_fetch_object($chk);
+	$chkrow = mysqli_fetch_object($chk);
 
 	if ((int) $chkrow->usergroupID !== 4)
 	{
@@ -67,13 +67,13 @@
 	}
 
 	/* DEPENDENCY GUARD: bookings reference contacts in two columns. */
-	$bk = mysql_query("SELECT COUNT(*) AS n FROM bookings WHERE userID = " . $id . " OR onsiteUserID = " . $id);
+	$bk = mysqli_query(db::getInstance()->connection, "SELECT COUNT(*) AS n FROM bookings WHERE userID = " . $id . " OR onsiteUserID = " . $id);
 	if ($bk === false)
 	{
 		http_response_code(500);
-		die('{"error":"booking check failed: ' . addslashes(mysql_error()) . '"}');
+		die('{"error":"booking check failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 	}
-	$bkrow    = mysql_fetch_object($bk);
+	$bkrow    = mysqli_fetch_object($bk);
 	$bookings = (int) $bkrow->n;
 
 	if ($bookings > 0)
@@ -86,15 +86,15 @@
 	}
 
 	/* Auto-clean the contact's customer links (pure joins). */
-	mysql_query("DELETE FROM customer_map WHERE userID = " . $id);
+	mysqli_query(db::getInstance()->connection, "DELETE FROM customer_map WHERE userID = " . $id);
 
-	if (mysql_error() !== '')
+	if (mysqli_error(db::getInstance()->connection) !== '')
 	{
 		http_response_code(500);
-		die('{"error":"customer-link cleanup failed: ' . addslashes(mysql_error()) . '"}');
+		die('{"error":"customer-link cleanup failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 	}
 
-	$unlinked = mysql_affected_rows();
+	$unlinked = mysqli_affected_rows(db::getInstance()->connection);
 
 	/* OPTIONAL — SMS log cleanup. Left OFF by default: orphaned sms rows are
 	/* cosmetic (blank in any join), and deleting comms history is a bigger
@@ -105,12 +105,12 @@
 	*/
 
 	/* Delete the contact. usergroupID = 4 re-asserted as a safety net. */
-	mysql_query("DELETE FROM users WHERE id = " . $id . " AND usergroupID = 4");
+	mysqli_query(db::getInstance()->connection, "DELETE FROM users WHERE id = " . $id . " AND usergroupID = 4");
 
-	if (mysql_error() !== '')
+	if (mysqli_error(db::getInstance()->connection) !== '')
 	{
 		http_response_code(500);
-		die('{"error":"delete failed: ' . addslashes(mysql_error()) . '"}');
+		die('{"error":"delete failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 	}
 
 	echo json_encode(array(

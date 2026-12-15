@@ -32,13 +32,13 @@
 
 	$crew_groups = array();
 	$sql = "SELECT id, group_name FROM crew_groups ORDER BY group_name ASC";
-	$res = mysql_query($sql);
+	$res = mysqli_query(db::getInstance()->connection, $sql);
 	if ($res === false)
 	{
 		http_response_code(500);
-		die('{"error":"crew_groups query failed: ' . addslashes(mysql_error()) . '"}');
+		die('{"error":"crew_groups query failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 	}
-	while ($row = mysql_fetch_object($res))
+	while ($row = mysqli_fetch_object($res))
 	{
 		$crew_groups[] = array(
 			'id'   => (int) $row->id,
@@ -49,13 +49,13 @@
 	/* ── next EIN — max(ein)+1, mirroring crew/add's server-side prefill ────── */
 
 	$next_ein = 0;
-	$res = mysql_query("SELECT MAX(ein) AS max_ein FROM users");
+	$res = mysqli_query(db::getInstance()->connection, "SELECT MAX(ein) AS max_ein FROM users");
 	if ($res === false)
 	{
 		http_response_code(500);
-		die('{"error":"ein query failed: ' . addslashes(mysql_error()) . '"}');
+		die('{"error":"ein query failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 	}
-	$row = mysql_fetch_object($res);
+	$row = mysqli_fetch_object($res);
 	$next_ein = ((int) $row->max_ein) + 1;
 
 	echo json_encode(array(

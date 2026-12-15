@@ -145,8 +145,8 @@
 
 			if ($has === null)
 			{
-				$r   = mysql_query("SHOW COLUMNS FROM calls LIKE 'cancelled_at'");
-				$has = ($r !== false && mysql_num_rows($r) > 0);
+				$r   = mysqli_query(db::getInstance()->connection, "SHOW COLUMNS FROM calls LIKE 'cancelled_at'");
+				$has = ($r !== false && mysqli_num_rows($r) > 0);
 			}
 
 			return $has;
@@ -176,8 +176,8 @@
 
 			if ($has === null)
 			{
-				$r   = mysql_query("SHOW COLUMNS FROM call_crew_map LIKE 'is_crew_boss'");
-				$has = ($r !== false && mysql_num_rows($r) > 0);
+				$r   = mysqli_query(db::getInstance()->connection, "SHOW COLUMNS FROM call_crew_map LIKE 'is_crew_boss'");
+				$has = ($r !== false && mysqli_num_rows($r) > 0);
 			}
 
 			return $has;
@@ -239,11 +239,11 @@
 
 		$mob[$userID] = '';
 
-		$res = mysql_query("SELECT mobile FROM users WHERE id = " . $userID . " LIMIT 1");
+		$res = mysqli_query(db::getInstance()->connection, "SELECT mobile FROM users WHERE id = " . $userID . " LIMIT 1");
 
 		if ($res !== false)
 		{
-			$u = mysql_fetch_object($res);
+			$u = mysqli_fetch_object($res);
 			if ($u) $mob[$userID] = goat_digits_only($u->mobile);
 		}
 
@@ -284,9 +284,9 @@
 
 		/* ---- the viewer's own call ---- */
 
-		$res  = mysql_query("SELECT id, bookingID, call_name, start_date, start_time, est_length
+		$res  = mysqli_query(db::getInstance()->connection, "SELECT id, bookingID, call_name, start_date, start_time, est_length
 		                     FROM calls WHERE id = " . $callID . " LIMIT 1");
-		$call = ($res === false) ? false : mysql_fetch_object($res);
+		$call = ($res === false) ? false : mysqli_fetch_object($res);
 
 		if (!$call) return array();
 
@@ -332,7 +332,7 @@
 			/* Team Lead was handed to crew as their contact).
 			*/
 
-			$r1 = mysql_query("SELECT ccm.userID AS user_id,
+			$r1 = mysqli_query(db::getInstance()->connection, "SELECT ccm.userID AS user_id,
 			                          ccm.is_call_boss AS is_call_boss,
 			                          " . $crewBossCol . " AS is_crew_boss,
 			                          (cpa.id IS NOT NULL) AS promo_pending,
@@ -362,7 +362,7 @@
 
 			if ($r1 !== false)
 			{
-				while ($row = mysql_fetch_object($r1))
+				while ($row = mysqli_fetch_object($r1))
 				{
 					if ((int) $row->user_id === $viewerUserID)
 					{
@@ -434,10 +434,10 @@
 
 			if ($supBoss > 0 && $supBoss !== $callID)
 			{
-				$sres = mysql_query("SELECT id, call_name FROM calls
+				$sres = mysqli_query(db::getInstance()->connection, "SELECT id, call_name FROM calls
 				                     WHERE id = " . ((int) $supBoss) . $cancelSql . " LIMIT 1");
 
-				$bc = ($sres === false) ? false : mysql_fetch_object($sres);
+				$bc = ($sres === false) ? false : mysqli_fetch_object($sres);
 
 				if ($bc && goat_is_boss_call_name($bc->call_name))
 				{
@@ -448,7 +448,7 @@
 					/* so the crew are not handed their number either.
 					*/
 
-					$cres = mysql_query("SELECT ccm.is_call_boss AS is_call_boss,
+					$cres = mysqli_query(db::getInstance()->connection, "SELECT ccm.is_call_boss AS is_call_boss,
 					                            " . $crewBossCol . " AS is_crew_boss,
 					                            u.firstname, u.lastname, u.mobile, u.phone
 					                     FROM call_crew_map ccm
@@ -481,7 +481,7 @@
 
 					if ($cres !== false)
 					{
-						while ($cr = mysql_fetch_object($cres))
+						while ($cr = mysqli_fetch_object($cres))
 						{
 							if ($cr->firstname === null) continue;
 							if (goat_same_human($viewerMobile, $cr->mobile)) continue;
@@ -529,9 +529,9 @@
 		   onsiteUserID falls back to userID (the booking contact) when blank —
 		   the same fallback create-booking.php applies on write. */
 
-		$bkres = mysql_query("SELECT onsiteUserID, userID FROM bookings
+		$bkres = mysqli_query(db::getInstance()->connection, "SELECT onsiteUserID, userID FROM bookings
 		                      WHERE id = " . ((int) $call->bookingID) . " LIMIT 1");
-		$bk    = ($bkres === false) ? false : mysql_fetch_object($bkres);
+		$bk    = ($bkres === false) ? false : mysqli_fetch_object($bkres);
 
 		if ($bk)
 		{
@@ -541,12 +541,12 @@
 
 			if ($contactID > 0 && $contactID !== $viewerUserID)
 			{
-				$ures = mysql_query("SELECT firstname, lastname, mobile, phone
+				$ures = mysqli_query(db::getInstance()->connection, "SELECT firstname, lastname, mobile, phone
 				                     FROM users WHERE id = " . $contactID . " LIMIT 1");
 
 				if ($ures !== false)
 				{
-					$u = mysql_fetch_object($ures);
+					$u = mysqli_fetch_object($ures);
 
 					if ($u && $u->firstname !== null
 					    && !goat_same_human($viewerMobile, $u->mobile))

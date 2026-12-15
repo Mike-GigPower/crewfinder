@@ -47,21 +47,21 @@
 	}
 
 	/* Confirm the target is a contact (usergroupID 4). */
-	$chk = mysql_query("SELECT usergroupID FROM users WHERE id = " . $id . " LIMIT 1");
+	$chk = mysqli_query(db::getInstance()->connection, "SELECT usergroupID FROM users WHERE id = " . $id . " LIMIT 1");
 
 	if ($chk === false)
 	{
 		http_response_code(500);
-		die('{"error":"lookup failed: ' . addslashes(mysql_error()) . '"}');
+		die('{"error":"lookup failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 	}
 
-	if (mysql_num_rows($chk) == 0)
+	if (mysqli_num_rows($chk) == 0)
 	{
 		http_response_code(404);
 		die('{"error":"contact not found"}');
 	}
 
-	$chkrow = mysql_fetch_object($chk);
+	$chkrow = mysqli_fetch_object($chk);
 
 	if ((int) $chkrow->usergroupID !== 4)
 	{
@@ -80,9 +80,9 @@
 			http_response_code(400);
 			die('{"error":"username required"}');
 		}
-		$unEsc = mysql_real_escape_string($un);
-		$dup = mysql_query("SELECT id FROM users WHERE username = '" . $unEsc . "' AND id != " . $id . " LIMIT 1");
-		if ($dup !== false && mysql_num_rows($dup) > 0)
+		$unEsc = mysqli_real_escape_string(db::getInstance()->connection, $un);
+		$dup = mysqli_query(db::getInstance()->connection, "SELECT id FROM users WHERE username = '" . $unEsc . "' AND id != " . $id . " LIMIT 1");
+		if ($dup !== false && mysqli_num_rows($dup) > 0)
 		{
 			http_response_code(409);
 			die('{"error":"username already in use"}');
@@ -96,7 +96,7 @@
 	foreach ($fields as $f)
 	{
 		if (isset($_POST[$f]))
-			$set[] = $f . " = '" . mysql_real_escape_string(trim($_POST[$f])) . "'";
+			$set[] = $f . " = '" . mysqli_real_escape_string(db::getInstance()->connection, trim($_POST[$f])) . "'";
 	}
 
 	/* active: VARCHAR '1'/'0' */
@@ -112,8 +112,8 @@
 		$pw   = trim($_POST['password']);
 		$salt = sha1(uniqid(mt_rand(), true));
 		$hash = sha1($pw . $salt);
-		$set[] = "salt = '" . mysql_real_escape_string($salt) . "'";
-		$set[] = "password = '" . mysql_real_escape_string($hash) . "'";
+		$set[] = "salt = '" . mysqli_real_escape_string(db::getInstance()->connection, $salt) . "'";
+		$set[] = "password = '" . mysqli_real_escape_string(db::getInstance()->connection, $hash) . "'";
 	}
 
 	if (empty($set) && !isset($_POST['customer_id']))
@@ -125,11 +125,11 @@
 	if (!empty($set))
 	{
 		$sql = "UPDATE users SET " . implode(", ", $set) . " WHERE id = " . $id;
-		$result = mysql_query($sql);
+		$result = mysqli_query(db::getInstance()->connection, $sql);
 		if ($result === false)
 		{
 			http_response_code(500);
-			die('{"error":"update failed: ' . addslashes(mysql_error()) . '"}');
+			die('{"error":"update failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 		}
 	}
 
@@ -138,37 +138,37 @@
 	{
 		$cid = (int) $_POST['customer_id'];
 
-		mysql_query("UPDATE customer_map SET `default` = 0 WHERE userID = " . $id);
-		if (mysql_error() !== '')
+		mysqli_query(db::getInstance()->connection, "UPDATE customer_map SET `default` = 0 WHERE userID = " . $id);
+		if (mysqli_error(db::getInstance()->connection) !== '')
 		{
 			http_response_code(500);
-			die('{"error":"customer link clear failed: ' . addslashes(mysql_error()) . '"}');
+			die('{"error":"customer link clear failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 		}
 
 		if ($cid > 0)
 		{
-			$cv = mysql_query("SELECT id FROM customers WHERE id = " . $cid . " LIMIT 1");
+			$cv = mysqli_query(db::getInstance()->connection, "SELECT id FROM customers WHERE id = " . $cid . " LIMIT 1");
 			if ($cv === false)
 			{
 				http_response_code(500);
-				die('{"error":"customer lookup failed: ' . addslashes(mysql_error()) . '"}');
+				die('{"error":"customer lookup failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 			}
-			if (mysql_num_rows($cv) == 0)
+			if (mysqli_num_rows($cv) == 0)
 			{
 				http_response_code(400);
 				die('{"error":"customer not found"}');
 			}
 
-			$ex = mysql_query("SELECT customerID FROM customer_map WHERE userID = " . $id . " AND customerID = " . $cid . " LIMIT 1");
-			if ($ex !== false && mysql_num_rows($ex) > 0)
-				mysql_query("UPDATE customer_map SET `default` = 1 WHERE userID = " . $id . " AND customerID = " . $cid);
+			$ex = mysqli_query(db::getInstance()->connection, "SELECT customerID FROM customer_map WHERE userID = " . $id . " AND customerID = " . $cid . " LIMIT 1");
+			if ($ex !== false && mysqli_num_rows($ex) > 0)
+				mysqli_query(db::getInstance()->connection, "UPDATE customer_map SET `default` = 1 WHERE userID = " . $id . " AND customerID = " . $cid);
 			else
-				mysql_query("INSERT INTO customer_map (customerID, userID, `default`) VALUES (" . $cid . ", " . $id . ", 1)");
+				mysqli_query(db::getInstance()->connection, "INSERT INTO customer_map (customerID, userID, `default`) VALUES (" . $cid . ", " . $id . ", 1)");
 
-			if (mysql_error() !== '')
+			if (mysqli_error(db::getInstance()->connection) !== '')
 			{
 				http_response_code(500);
-				die('{"error":"customer link write failed: ' . addslashes(mysql_error()) . '"}');
+				die('{"error":"customer link write failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 			}
 		}
 	}

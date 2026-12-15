@@ -21,10 +21,10 @@
 	}
 
 	$out = array();
-	$res = mysql_query("SELECT id, group_name FROM crew_groups ORDER BY group_name ASC");
+	$res = mysqli_query(db::getInstance()->connection, "SELECT id, group_name FROM crew_groups ORDER BY group_name ASC");
 	if ($res !== false)
 	{
-		while ($row = mysql_fetch_object($res))
+		while ($row = mysqli_fetch_object($res))
 			$out[] = array('id' => (int) $row->id, 'name' => $row->group_name);
 	}
 

@@ -156,7 +156,7 @@
 	/* already confirmed the row exists above.
 	*/
 
-	$err = mysql_error();
+	$err = mysqli_error(db::getInstance()->connection);
 
 	if ($err !== '')
 	{

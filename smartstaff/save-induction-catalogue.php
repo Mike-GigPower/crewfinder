@@ -93,21 +93,21 @@
 			die('{"error":"preview requires validity_months"}');
 		}
 
-		$prow = mysql_query("SELECT validity_months, warn_days FROM venue_induction_catalogue WHERE id = " . $id . " LIMIT 1");
+		$prow = mysqli_query(db::getInstance()->connection, "SELECT validity_months, warn_days FROM venue_induction_catalogue WHERE id = " . $id . " LIMIT 1");
 
 		if ($prow === false)
 		{
 			http_response_code(500);
-			die('{"error":"lookup failed: ' . addslashes(mysql_error()) . '"}');
+			die('{"error":"lookup failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 		}
 
-		if (mysql_num_rows($prow) == 0)
+		if (mysqli_num_rows($prow) == 0)
 		{
 			http_response_code(404);
 			die('{"error":"catalogue row not found"}');
 		}
 
-		$prowObj = mysql_fetch_object($prow);
+		$prowObj = mysqli_fetch_object($prow);
 
 		/* old status uses the stored validity; new uses the proposed one.
 		/* warn resolves from the row, or the global default when NULL. */
@@ -122,12 +122,12 @@
 		          AND cvi.complete_date IS NOT NULL
 		          AND cvi.complete_date > 0";
 
-		$res = mysql_query($sql);
+		$res = mysqli_query(db::getInstance()->connection, $sql);
 
 		if ($res === false)
 		{
 			http_response_code(500);
-			die('{"error":"preview query failed: ' . addslashes(mysql_error()) . '"}');
+			die('{"error":"preview query failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 		}
 
 		$now         = time();
@@ -136,7 +136,7 @@
 		$to_expiring = 0;
 		$to_complete = 0;
 
-		while ($row = mysql_fetch_object($res))
+		while ($row = mysqli_fetch_object($res))
 		{
 			$total++;
 
@@ -177,21 +177,21 @@
 
 	if (!$isInsert)
 	{
-		$chk = mysql_query("SELECT id, validity_months FROM venue_induction_catalogue WHERE id = " . $id . " LIMIT 1");
+		$chk = mysqli_query(db::getInstance()->connection, "SELECT id, validity_months FROM venue_induction_catalogue WHERE id = " . $id . " LIMIT 1");
 
 		if ($chk === false)
 		{
 			http_response_code(500);
-			die('{"error":"lookup failed: ' . addslashes(mysql_error()) . '"}');
+			die('{"error":"lookup failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 		}
 
-		if (mysql_num_rows($chk) == 0)
+		if (mysqli_num_rows($chk) == 0)
 		{
 			http_response_code(404);
 			die('{"error":"catalogue row not found"}');
 		}
 
-		$chkRow = mysql_fetch_object($chk);
+		$chkRow = mysqli_fetch_object($chk);
 		$storedMonths = ($chkRow->validity_months !== null) ? (int) $chkRow->validity_months : null;
 	}
 
@@ -235,17 +235,17 @@
 			         WHERE cov.venue_id IN (" . $inList . ")
 			           AND cov.catalogue_id <> " . $conflictExclId;
 
-			$cres = mysql_query($csql);
+			$cres = mysqli_query(db::getInstance()->connection, $csql);
 
 			if ($cres === false)
 			{
 				http_response_code(500);
-				die('{"error":"covers conflict check failed: ' . addslashes(mysql_error()) . '"}');
+				die('{"error":"covers conflict check failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 			}
 
 			$conflicts = array();
 
-			while ($crow = mysql_fetch_object($cres))
+			while ($crow = mysqli_fetch_object($cres))
 			{
 				$conflicts[] = array(
 					'venue_id' => (int) $crow->venue_id,
@@ -280,17 +280,17 @@
 			die('{"error":"code required"}');
 		}
 
-		$codeEsc = mysql_real_escape_string($code);
+		$codeEsc = mysqli_real_escape_string(db::getInstance()->connection, $code);
 
-		$dup = mysql_query("SELECT id FROM venue_induction_catalogue WHERE code = '" . $codeEsc . "' LIMIT 1");
+		$dup = mysqli_query(db::getInstance()->connection, "SELECT id FROM venue_induction_catalogue WHERE code = '" . $codeEsc . "' LIMIT 1");
 
 		if ($dup === false)
 		{
 			http_response_code(500);
-			die('{"error":"code check failed: ' . addslashes(mysql_error()) . '"}');
+			die('{"error":"code check failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 		}
 
-		if (mysql_num_rows($dup) > 0)
+		if (mysqli_num_rows($dup) > 0)
 		{
 			http_response_code(409);
 			die('{"error":"code in use"}');
@@ -301,7 +301,7 @@
 
 	/* title — text, quoted. */
 	if (isset($_POST['title']))
-		$set[] = "title = '" . mysql_real_escape_string(trim($_POST['title'])) . "'";
+		$set[] = "title = '" . mysqli_real_escape_string(db::getInstance()->connection, trim($_POST['title'])) . "'";
 
 	/* validity_months — INT. Stamp validity_changed_at when it actually changes
 	/* (UPDATE only; on INSERT there is no stored value to differ from). */
@@ -333,14 +333,14 @@
 
 	/* crew_note / ops_note — free text, quoted. */
 	if (isset($_POST['crew_note']))
-		$set[] = "crew_note = '" . mysql_real_escape_string(trim($_POST['crew_note'])) . "'";
+		$set[] = "crew_note = '" . mysqli_real_escape_string(db::getInstance()->connection, trim($_POST['crew_note'])) . "'";
 
 	if (isset($_POST['ops_note']))
-		$set[] = "ops_note = '" . mysql_real_escape_string(trim($_POST['ops_note'])) . "'";
+		$set[] = "ops_note = '" . mysqli_real_escape_string(db::getInstance()->connection, trim($_POST['ops_note'])) . "'";
 
 	/* links — JSON string, stored verbatim as text (quoted + escaped). */
 	if (isset($_POST['links']))
-		$set[] = "links = '" . mysql_real_escape_string(trim($_POST['links'])) . "'";
+		$set[] = "links = '" . mysqli_real_escape_string(db::getInstance()->connection, trim($_POST['links'])) . "'";
 
 	/*
 	/* match_keywords — comma text. Normalised to a trimmed, lowercase,
@@ -364,7 +364,7 @@
 			}
 		}
 
-		$set[] = "match_keywords = '" . mysql_real_escape_string(implode(',', $clean)) . "'";
+		$set[] = "match_keywords = '" . mysqli_real_escape_string(db::getInstance()->connection, implode(',', $clean)) . "'";
 	}
 
 	/* sort_order — INT. */
@@ -379,25 +379,25 @@
 	if ($isInsert)
 	{
 		$sql = "INSERT INTO venue_induction_catalogue SET " . implode(", ", $set);
-		mysql_query($sql);
+		mysqli_query(db::getInstance()->connection, $sql);
 
-		if (mysql_error() !== '')
+		if (mysqli_error(db::getInstance()->connection) !== '')
 		{
 			http_response_code(500);
-			die('{"error":"insert failed: ' . addslashes(mysql_error()) . '"}');
+			die('{"error":"insert failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 		}
 
-		$id = (int) mysql_insert_id();
+		$id = (int) mysqli_insert_id(db::getInstance()->connection);
 	}
 	else if (!empty($set))
 	{
 		$sql = "UPDATE venue_induction_catalogue SET " . implode(", ", $set) . " WHERE id = " . $id;
-		mysql_query($sql);
+		mysqli_query(db::getInstance()->connection, $sql);
 
-		if (mysql_error() !== '')
+		if (mysqli_error(db::getInstance()->connection) !== '')
 		{
 			http_response_code(500);
-			die('{"error":"update failed: ' . addslashes(mysql_error()) . '"}');
+			die('{"error":"update failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 		}
 	}
 	else if (!$hasVenueIds)
@@ -418,22 +418,22 @@
 	if ($hasVenueIds)
 	{
 		/* Replace: clear this row's covers, then re-insert the incoming set. */
-		mysql_query("DELETE FROM venue_induction_covers WHERE catalogue_id = " . $id);
+		mysqli_query(db::getInstance()->connection, "DELETE FROM venue_induction_covers WHERE catalogue_id = " . $id);
 
-		if (mysql_error() !== '')
+		if (mysqli_error(db::getInstance()->connection) !== '')
 		{
 			http_response_code(500);
-			die('{"error":"covers clear failed: ' . addslashes(mysql_error()) . '"}');
+			die('{"error":"covers clear failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 		}
 
 		foreach ($venueIds as $vid)
 		{
-			mysql_query("INSERT INTO venue_induction_covers (catalogue_id, venue_id) VALUES (" . $id . ", " . $vid . ")");
+			mysqli_query(db::getInstance()->connection, "INSERT INTO venue_induction_covers (catalogue_id, venue_id) VALUES (" . $id . ", " . $vid . ")");
 
-			if (mysql_error() !== '')
+			if (mysqli_error(db::getInstance()->connection) !== '')
 			{
 				http_response_code(500);
-				die('{"error":"covers insert failed: ' . addslashes(mysql_error()) . '"}');
+				die('{"error":"covers insert failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 			}
 		}
 	}

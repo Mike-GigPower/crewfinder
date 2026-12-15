@@ -52,7 +52,7 @@
 		die('{"error":"user required"}');
 	}
 
-	$res = mysql_query(
+	$res = mysqli_query(db::getInstance()->connection, 
 		"SELECT `id`, `user`, `doc_type`, `pdf_file`, `signed_at`, `version`, `created_ts`
 		 FROM `user_documents` WHERE `user` = " . $user . "
 		 ORDER BY `doc_type` ASC"
@@ -61,7 +61,7 @@
 	if ($res === false)
 	{
 		http_response_code(500);
-		die('{"error":"query failed: ' . addslashes(mysql_error()) . '"}');
+		die('{"error":"query failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 	}
 
 	/*
@@ -74,7 +74,7 @@
 
 	$out = array();
 
-	while ($r = mysql_fetch_object($res))
+	while ($r = mysqli_fetch_object($res))
 	{
 		$out[] = array(
 			'id'         => (int) $r->id,

@@ -41,15 +41,15 @@
 	}
 
 	/* Confirm the venue exists before doing anything. */
-	$chk = mysql_query("SELECT id FROM venues WHERE id = " . $id . " LIMIT 1");
+	$chk = mysqli_query(db::getInstance()->connection, "SELECT id FROM venues WHERE id = " . $id . " LIMIT 1");
 
 	if ($chk === false)
 	{
 		http_response_code(500);
-		die('{"error":"lookup failed: ' . addslashes(mysql_error()) . '"}');
+		die('{"error":"lookup failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 	}
 
-	if (mysql_num_rows($chk) == 0)
+	if (mysqli_num_rows($chk) == 0)
 	{
 		http_response_code(404);
 		die('{"error":"venue not found"}');
@@ -58,35 +58,35 @@
 	/* DEPENDENCY GUARD: three referencing tables, all block. */
 	$reasons = array();
 
-	$b = mysql_query("SELECT COUNT(*) AS n FROM bookings WHERE venueID = " . $id);
+	$b = mysqli_query(db::getInstance()->connection, "SELECT COUNT(*) AS n FROM bookings WHERE venueID = " . $id);
 	if ($b === false)
 	{
 		http_response_code(500);
-		die('{"error":"booking check failed: ' . addslashes(mysql_error()) . '"}');
+		die('{"error":"booking check failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 	}
-	$brow    = mysql_fetch_object($b);
+	$brow    = mysqli_fetch_object($b);
 	$bookings = (int) $brow->n;
 	if ($bookings > 0)
 		$reasons[] = $bookings . " booking(s)";
 
-	$ci = mysql_query("SELECT COUNT(*) AS n FROM crew_venue_induction WHERE venue_id = " . $id);
+	$ci = mysqli_query(db::getInstance()->connection, "SELECT COUNT(*) AS n FROM crew_venue_induction WHERE venue_id = " . $id);
 	if ($ci === false)
 	{
 		http_response_code(500);
-		die('{"error":"induction check failed: ' . addslashes(mysql_error()) . '"}');
+		die('{"error":"induction check failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 	}
-	$cirow      = mysql_fetch_object($ci);
+	$cirow      = mysqli_fetch_object($ci);
 	$inductions = (int) $cirow->n;
 	if ($inductions > 0)
 		$reasons[] = $inductions . " crew induction record(s)";
 
-	$ul = mysql_query("SELECT COUNT(*) AS n FROM user_licenses WHERE venue = " . $id);
+	$ul = mysqli_query(db::getInstance()->connection, "SELECT COUNT(*) AS n FROM user_licenses WHERE venue = " . $id);
 	if ($ul === false)
 	{
 		http_response_code(500);
-		die('{"error":"licence check failed: ' . addslashes(mysql_error()) . '"}');
+		die('{"error":"licence check failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 	}
-	$ulrow     = mysql_fetch_object($ul);
+	$ulrow     = mysqli_fetch_object($ul);
 	$cert_rows = (int) $ulrow->n;
 	if ($cert_rows > 0)
 		$reasons[] = $cert_rows . " induction certificate row(s)";
@@ -103,12 +103,12 @@
 	}
 
 	/* No dependents, no join rows to clean — delete the venue. */
-	mysql_query("DELETE FROM venues WHERE id = " . $id);
+	mysqli_query(db::getInstance()->connection, "DELETE FROM venues WHERE id = " . $id);
 
-	if (mysql_error() !== '')
+	if (mysqli_error(db::getInstance()->connection) !== '')
 	{
 		http_response_code(500);
-		die('{"error":"delete failed: ' . addslashes(mysql_error()) . '"}');
+		die('{"error":"delete failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 	}
 
 	echo json_encode(array(

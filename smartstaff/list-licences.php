@@ -36,7 +36,7 @@
 	if (!goat_can_read_all())
 		goat_json_error(403, 'forbidden');
 
-	$res = mysql_query(
+	$res = mysqli_query(db::getInstance()->connection, 
 		"SELECT l.type_canonical AS code, COUNT(DISTINCT l.`user`) AS holders
 		 FROM user_licenses l
 		 INNER JOIN users u ON u.id = l.`user`
@@ -48,11 +48,11 @@
 	);
 
 	if ($res === false)
-		goat_json_error(500, 'licence count query failed: ' . mysql_error());
+		goat_json_error(500, 'licence count query failed: ' . mysqli_error(db::getInstance()->connection));
 
 	$counts = array();
 
-	while ($row = mysql_fetch_object($res))
+	while ($row = mysqli_fetch_object($res))
 		$counts[$row->code] = (int) $row->holders;
 
 	/*

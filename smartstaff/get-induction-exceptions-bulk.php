@@ -177,15 +177,15 @@
 		ORDER BY c.start_date ASC, c.start_time ASC
 	";
 
-	$res_a = mysql_query($sql_a);
+	$res_a = mysqli_query(db::getInstance()->connection, $sql_a);
 
 	if ($res_a === false)
-		goat_json_error(500, 'at-risk query failed: ' . mysql_error());
+		goat_json_error(500, 'at-risk query failed: ' . mysqli_error(db::getInstance()->connection));
 
 	/* Buffer the bookings and collect the crew set for the completion lookup. */
 	$book_a   = array();
 	$crew_set = array();
-	while ($row = mysql_fetch_object($res_a))
+	while ($row = mysqli_fetch_object($res_a))
 	{
 		$book_a[] = $row;
 		$crew_set[(int) $row->user_id] = true;
@@ -209,11 +209,11 @@
 			LEFT JOIN venue_induction_covers cov ON cov.venue_id = i.venue_id
 			WHERE i.crew_id IN ($crew_csv) AND i.complete_date > 0
 		";
-		$res_a2 = mysql_query($sql_a2);
+		$res_a2 = mysqli_query(db::getInstance()->connection, $sql_a2);
 		if ($res_a2 === false)
-			goat_json_error(500, 'at-risk induction lookup failed: ' . mysql_error());
+			goat_json_error(500, 'at-risk induction lookup failed: ' . mysqli_error(db::getInstance()->connection));
 
-		while ($ir = mysql_fetch_object($res_a2))
+		while ($ir = mysqli_fetch_object($res_a2))
 		{
 			$icrew = (int) $ir->crew_id;
 			$iven  = (int) $ir->venue_id;
@@ -375,17 +375,17 @@
 		WHERE i.complete_date > 0
 	";
 
-	$res_b = mysql_query($sql_b);
+	$res_b = mysqli_query(db::getInstance()->connection, $sql_b);
 
 	if ($res_b === false)
-		goat_json_error(500, 'expiring query failed: ' . mysql_error());
+		goat_json_error(500, 'expiring query failed: ' . mysqli_error(db::getInstance()->connection));
 
 	/* Collapse to one entry per crew per group, keeping the most-recent completion
 	/* and that group's label/validity. Group key: "crew:cN" for a catalogue group,
 	/* "crew:vN" for an ungrouped venue. */
 	$grp = array();
 	$grp_lb = array();
-	while ($row = mysql_fetch_object($res_b))
+	while ($row = mysqli_fetch_object($res_b))
 	{
 		$crew  = (int) $row->user_id;
 		$cd    = (int) $row->complete_date;

@@ -77,13 +77,13 @@
 
 		$modeSel = goat_feeds_have_mode() ? 'mode' : "'locked' AS mode";
 
-		$res   = mysql_query("SELECT source_call, target_call, " . $modeSel . "
+		$res   = mysqli_query(db::getInstance()->connection, "SELECT source_call, target_call, " . $modeSel . "
 		                      FROM call_feeds WHERE booking_id = " . $bookingID);
 		$edges = array();
 
 		if ($res !== false)
 		{
-			while ($row = mysql_fetch_object($res))
+			while ($row = mysqli_fetch_object($res))
 			{
 				$edges[] = array(
 					'source_call' => (int) $row->source_call,
@@ -147,20 +147,20 @@
 		/* all calls must exist and share one booking */
 
 		$all  = array_merge(array($source), $targets);
-		$res  = mysql_query("SELECT id, bookingID, start_date, start_time, est_length, call_name
+		$res  = mysqli_query(db::getInstance()->connection, "SELECT id, bookingID, start_date, start_time, est_length, call_name
 		                     FROM calls WHERE id IN (" . implode(',', $all) . ")");
 
 		if ($res === false)
 		{
 			send_status(500, 'Internal Server Error');
-			die('{"error":"calls lookup failed: ' . addslashes(mysql_error()) . '"}');
+			die('{"error":"calls lookup failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 		}
 
 		$info      = array();
 		$bookingID = null;
 		$errors    = array();
 
-		while ($row = mysql_fetch_object($res))
+		while ($row = mysqli_fetch_object($res))
 		{
 			$info[(int) $row->id] = $row;
 
@@ -215,12 +215,12 @@
 		/* about it trains ops to click through the interstitial that also carries
 		/* the over-subscription and overlap warnings. */
 		$existing = array();
-		$eres = mysql_query("SELECT target_call FROM call_feeds
+		$eres = mysqli_query(db::getInstance()->connection, "SELECT target_call FROM call_feeds
 		                     WHERE source_call = " . $source . "
 		                       AND target_call IN (" . implode(',', $targets) . ")");
 		if ($eres !== false)
 		{
-			while ($erow = mysql_fetch_object($eres))
+			while ($erow = mysqli_fetch_object($eres))
 			{
 				$existing[(int) $erow->target_call] = true;
 			}
@@ -325,16 +325,16 @@
 
 		foreach ($targets as $t)
 		{
-			mysql_query("INSERT INTO call_feeds
+			mysqli_query(db::getInstance()->connection, "INSERT INTO call_feeds
 			             (booking_id, source_call, target_call, mode, created)
 			             VALUES (" . $bookingID . ", " . $source . ", " . $t . ",
-			                     '" . mysql_real_escape_string($mode) . "', " . $now . ")
+			                     '" . mysqli_real_escape_string(db::getInstance()->connection, $mode) . "', " . $now . ")
 			             ON DUPLICATE KEY UPDATE mode = VALUES(mode)");
 
-			if (mysql_error())
+			if (mysqli_error(db::getInstance()->connection))
 			{
 				send_status(500, 'Internal Server Error');
-				die('{"error":"feed insert failed: ' . addslashes(mysql_error()) . '"}');
+				die('{"error":"feed insert failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 			}
 
 			$added[] = $t;
@@ -356,14 +356,14 @@
 
 	if ($action === 'remove')
 	{
-		mysql_query("DELETE FROM call_feeds
+		mysqli_query(db::getInstance()->connection, "DELETE FROM call_feeds
 		             WHERE source_call = " . $source . "
 		               AND target_call IN (" . implode(',', $targets) . ")");
 
-		if (mysql_error())
+		if (mysqli_error(db::getInstance()->connection))
 		{
 			send_status(500, 'Internal Server Error');
-			die('{"error":"feed delete failed: ' . addslashes(mysql_error()) . '"}');
+			die('{"error":"feed delete failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 		}
 
 		echo json_encode(array(

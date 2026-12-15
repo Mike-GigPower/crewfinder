@@ -55,21 +55,21 @@
 			die('{"error":"cohort must be operations, leadership or crew"}');
 		}
 
-		$chk = mysql_query("SELECT id FROM users WHERE ein = $ein AND usergroupID = 3 LIMIT 1");
-		if ($chk === false || mysql_num_rows($chk) == 0)
+		$chk = mysqli_query(db::getInstance()->connection, "SELECT id FROM users WHERE ein = $ein AND usergroupID = 3 LIMIT 1");
+		if ($chk === false || mysqli_num_rows($chk) == 0)
 		{
 			http_response_code(404);
 			die('{"error":"no crew record with that EIN"}');
 		}
 
-		mysql_query("UPDATE users SET cohort = '$cohort' WHERE ein = $ein AND usergroupID = 3");
+		mysqli_query(db::getInstance()->connection, "UPDATE users SET cohort = '$cohort' WHERE ein = $ein AND usergroupID = 3");
 
 		/* Gate success on mysql_error(), not affected_rows — a no-op save
 		/* (same cohort re-applied) returns 0 affected rows but is not a failure. */
-		if (mysql_error())
+		if (mysqli_error(db::getInstance()->connection))
 		{
 			http_response_code(500);
-			die('{"error":"update failed: ' . addslashes(mysql_error()) . '"}');
+			die('{"error":"update failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 		}
 
 		echo json_encode(array('ok' => true, 'ein' => $ein, 'cohort' => $cohort));
@@ -92,12 +92,12 @@
 		ORDER BY name ASC
 	";
 
-	$res = mysql_query($sql);
+	$res = mysqli_query(db::getInstance()->connection, $sql);
 
 	$members = array();
 	if ($res !== false)
 	{
-		while ($r = mysql_fetch_object($res))
+		while ($r = mysqli_fetch_object($res))
 		{
 			$members[] = array(
 				'ein'    => (int) $r->ein,

@@ -162,7 +162,7 @@
 
 	$db->update('calls', $callData, 'id=' . $callID);
 
-	$err          = mysql_error();
+	$err          = mysqli_error(db::getInstance()->connection);
 	$updAffected  = $db->affected_rows;   /* capture NOW; the calendar loop below runs its own queries */
 
 	if ($err !== '')
@@ -207,7 +207,7 @@
 
 				if ($st === 5 || $st === 7)
 				{
-					mysql_query(
+					mysqli_query(db::getInstance()->connection, 
 						'INSERT IGNORE INTO call_change_ack ' .
 						'(callID, userID, prev_start_date, prev_start_time, prev_est_length, changed_at) ' .
 						'VALUES (' .

@@ -123,9 +123,9 @@
 
 	function one_id($sql)
 	{
-		$r = mysql_query($sql);
-		if ($r === false || mysql_num_rows($r) == 0) return 0;
-		$row = mysql_fetch_object($r);
+		$r = mysqli_query(db::getInstance()->connection, $sql);
+		if ($r === false || mysqli_num_rows($r) == 0) return 0;
+		$row = mysqli_fetch_object($r);
 		return (int) $row->id;
 	}
 
@@ -152,12 +152,12 @@
 
 	$bossUser = 0; $bossCall = 0; $bossSubject = 0;
 
-	$r = mysql_query("SELECT callID, userID, is_call_boss FROM call_crew_map
+	$r = mysqli_query(db::getInstance()->connection, "SELECT callID, userID, is_call_boss FROM call_crew_map
 	                  WHERE status = 5 ORDER BY callID DESC LIMIT 8000");
 
 	if ($r !== false)
 	{
-		while ($row = mysql_fetch_object($r))
+		while ($row = mysqli_fetch_object($r))
 		{
 			if ((int) $row->is_call_boss !== 1) continue;
 
@@ -178,13 +178,13 @@
 			$bc = goat_cohort_for_user($uid);
 			if ($bc === 'admin' || $bc === 'operations') continue;
 
-			$r2 = mysql_query("SELECT userID FROM call_crew_map
+			$r2 = mysqli_query(db::getInstance()->connection, "SELECT userID FROM call_crew_map
 			                   WHERE callID = $cid AND status = 5
 			                     AND userID <> $uid LIMIT 1");
 
-			if ($r2 !== false && mysql_num_rows($r2) > 0)
+			if ($r2 !== false && mysqli_num_rows($r2) > 0)
 			{
-				$row2        = mysql_fetch_object($r2);
+				$row2        = mysqli_fetch_object($r2);
 				$bossUser    = $uid;
 				$bossCall    = $cid;
 				$bossSubject = (int) $row2->userID;

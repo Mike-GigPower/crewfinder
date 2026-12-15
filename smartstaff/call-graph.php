@@ -46,9 +46,9 @@
 			}
 
 			$has = false;
-			$res = mysql_query("SHOW COLUMNS FROM `call_feeds` LIKE 'mode'");
+			$res = mysqli_query(db::getInstance()->connection, "SHOW COLUMNS FROM `call_feeds` LIKE 'mode'");
 
-			if ($res !== false && mysql_num_rows($res) > 0)
+			if ($res !== false && mysqli_num_rows($res) > 0)
 			{
 				$has = true;
 			}
@@ -123,12 +123,12 @@
 				        WHERE f.target_call IN (" . $list . ")" . $modeSql;
 			}
 
-			$res = mysql_query($sql);
+			$res = mysqli_query(db::getInstance()->connection, $sql);
 			$out = array();
 
 			if ($res !== false)
 			{
-				while ($row = mysql_fetch_object($res))
+				while ($row = mysqli_fetch_object($res))
 				{
 					$out[] = (int) $row->n;
 				}
@@ -216,14 +216,14 @@
 
 			$sel = goat_feeds_have_mode() ? 'f.mode' : "'locked'";
 
-			$res = mysql_query("SELECT f.source_call AS n, " . $sel . " AS m
+			$res = mysqli_query(db::getInstance()->connection, "SELECT f.source_call AS n, " . $sel . " AS m
 			                    FROM call_feeds f
 			                    INNER JOIN calls c ON c.id = f.source_call
 			                    WHERE f.target_call = " . $callID);
 
 			if ($res !== false)
 			{
-				while ($row = mysql_fetch_object($res))
+				while ($row = mysqli_fetch_object($res))
 				{
 					$out[(int) $row->n] = $row->m;
 				}
@@ -252,12 +252,12 @@
 			/* calls this user holds an offered row on */
 
 			$held = array();
-			$res  = mysql_query("SELECT callID FROM call_crew_map
+			$res  = mysqli_query(db::getInstance()->connection, "SELECT callID FROM call_crew_map
 			                     WHERE userID = " . $userID . " AND status <= 1");
 
 			if ($res !== false)
 			{
-				while ($row = mysql_fetch_object($res))
+				while ($row = mysqli_fetch_object($res))
 				{
 					$held[(int) $row->callID] = true;
 				}
@@ -305,7 +305,7 @@
 
 		function goat_call_committed($callID)
 		{
-			$res = mysql_query("SELECT COUNT(*) AS n FROM call_crew_map
+			$res = mysqli_query(db::getInstance()->connection, "SELECT COUNT(*) AS n FROM call_crew_map
 			                    WHERE callID = " . ((int) $callID) . "
 			                      AND status IN (0,1,2,5)");
 
@@ -314,21 +314,21 @@
 				return 0;
 			}
 
-			$row = mysql_fetch_object($res);
+			$row = mysqli_fetch_object($res);
 
 			return $row ? (int) $row->n : 0;
 		}
 
 		function goat_call_required($callID)
 		{
-			$res = mysql_query("SELECT required FROM calls WHERE id = " . ((int) $callID));
+			$res = mysqli_query(db::getInstance()->connection, "SELECT required FROM calls WHERE id = " . ((int) $callID));
 
 			if ($res === false)
 			{
 				return 0;
 			}
 
-			$row = mysql_fetch_object($res);
+			$row = mysqli_fetch_object($res);
 
 			return $row ? (int) $row->required : 0;
 		}
@@ -553,7 +553,7 @@
 				return array();
 			}
 
-			$res = mysql_query("SELECT id, call_name, start_date, start_time
+			$res = mysqli_query(db::getInstance()->connection, "SELECT id, call_name, start_date, start_time
 			                    FROM calls WHERE id IN (" . implode(',', $down) . ")
 			                    ORDER BY start_date ASC, start_time ASC");
 
@@ -561,7 +561,7 @@
 
 			if ($res !== false)
 			{
-				while ($row = mysql_fetch_object($res))
+				while ($row = mysqli_fetch_object($res))
 				{
 					$dateStr = date('Y-m-d', (int) $row->start_date);
 
@@ -610,12 +610,12 @@
 			/* every row this crew member holds, with status */
 
 			$heldStatus = array();
-			$hres = mysql_query("SELECT callID, status FROM call_crew_map
+			$hres = mysqli_query(db::getInstance()->connection, "SELECT callID, status FROM call_crew_map
 			                     WHERE userID = " . $userID);
 
 			if ($hres !== false)
 			{
-				while ($hrow = mysql_fetch_object($hres))
+				while ($hrow = mysqli_fetch_object($hres))
 				{
 					$heldStatus[(int) $hrow->callID] = (int) $hrow->status;
 				}
@@ -723,12 +723,12 @@
 			/* calls this user holds a declined, No Response or Left standby row on */
 
 			$held = array();
-			$res  = mysql_query("SELECT callID FROM call_crew_map
+			$res  = mysqli_query(db::getInstance()->connection, "SELECT callID FROM call_crew_map
 			                     WHERE userID = " . $userID . " AND status IN (6, 10, 13)");
 
 			if ($res !== false)
 			{
-				while ($row = mysql_fetch_object($res))
+				while ($row = mysqli_fetch_object($res))
 				{
 					$held[(int) $row->callID] = true;
 				}
@@ -787,7 +787,7 @@
 
 			$ids = array_keys($scope);
 
-			$res = mysql_query("SELECT id, call_name, start_date, start_time
+			$res = mysqli_query(db::getInstance()->connection, "SELECT id, call_name, start_date, start_time
 			                    FROM calls WHERE id IN (" . implode(',', $ids) . ")
 			                    ORDER BY start_date ASC, start_time ASC");
 
@@ -795,7 +795,7 @@
 
 			if ($res !== false)
 			{
-				while ($row = mysql_fetch_object($res))
+				while ($row = mysqli_fetch_object($res))
 				{
 					$cid     = (int) $row->id;
 					$dateStr = date('Y-m-d', (int) $row->start_date);

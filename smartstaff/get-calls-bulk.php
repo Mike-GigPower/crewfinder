@@ -127,8 +127,8 @@
 
 			if ($has === null)
 			{
-				$r   = mysql_query("SHOW COLUMNS FROM calls LIKE 'cancelled_at'");
-				$has = ($r !== false && mysql_num_rows($r) > 0);
+				$r   = mysqli_query(db::getInstance()->connection, "SHOW COLUMNS FROM calls LIKE 'cancelled_at'");
+				$has = ($r !== false && mysqli_num_rows($r) > 0);
 			}
 
 			return $has;
@@ -226,17 +226,17 @@
 		ORDER BY c.start_date ASC, c.start_time ASC
 	";
 
-	$result = mysql_query($sql);
+	$result = mysqli_query(db::getInstance()->connection, $sql);
 
 	if ($result === false)
 	{
 		http_response_code(500);
-		die('{"error":"query failed: ' . addslashes(mysql_error()) . '"}');
+		die('{"error":"query failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 	}
 
 	$calls = array();
 
-	while ($row = mysql_fetch_object($result))
+	while ($row = mysqli_fetch_object($result))
 	{
 		$date_i   = (int) $row->start_date;
 		$time_hm  = substr($row->start_time, 0, 5);          /* HH:MM */
@@ -317,12 +317,12 @@
 
 		$modeSel = goat_feeds_have_mode() ? 'mode' : "'locked' AS mode";
 
-		$fres = mysql_query("SELECT source_call, target_call, " . $modeSel . "
+		$fres = mysqli_query(db::getInstance()->connection, "SELECT source_call, target_call, " . $modeSel . "
 		                     FROM call_feeds WHERE booking_id IN (" . $bList . ")");
 
 		if ($fres !== false)
 		{
-			while ($frow = mysql_fetch_object($fres))
+			while ($frow = mysqli_fetch_object($fres))
 			{
 				$s = (int) $frow->source_call;
 				$t = (int) $frow->target_call;
@@ -374,7 +374,7 @@
 	{
 		$fList = implode(',', array_keys($feeders));
 
-		$gres = mysql_query("SELECT c.id,
+		$gres = mysqli_query(db::getInstance()->connection, "SELECT c.id,
 		                            c.required,
 		                            COUNT(CASE WHEN ccm.status IN (0,1,2,5) THEN 1 END) AS committed
 		                     FROM calls c
@@ -385,7 +385,7 @@
 
 		if ($gres !== false)
 		{
-			while ($grow = mysql_fetch_object($gres))
+			while ($grow = mysqli_fetch_object($gres))
 			{
 				$gap = (int) $grow->required - (int) $grow->committed;
 				$gapOf[(int) $grow->id] = ($gap > 0) ? $gap : 0;

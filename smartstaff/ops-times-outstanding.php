@@ -206,16 +206,16 @@
 		ORDER BY c.start_date ASC, c.start_time ASC
 	";
 
-	$result = mysql_query($sql);
+	$result = mysqli_query(db::getInstance()->connection, $sql);
 
 	if ($result === false)
 	{
-		goat_json_error(500, 'call query failed: ' . mysql_error());
+		goat_json_error(500, 'call query failed: ' . mysqli_error(db::getInstance()->connection));
 	}
 
 	$callInfo = array();   /* callID -> assembled row */
 
-	while ($row = mysql_fetch_object($result))
+	while ($row = mysqli_fetch_object($result))
 	{
 		$win = goat_call_window($row);
 
@@ -290,7 +290,7 @@
 
 	$modeSql = goat_feeds_have_mode() ? " AND f.mode = 'locked'" : '';
 
-	$feedRes = mysql_query("SELECT f.source_call AS source_call, f.target_call AS target_call
+	$feedRes = mysqli_query(db::getInstance()->connection, "SELECT f.source_call AS source_call, f.target_call AS target_call
 	                        FROM call_feeds f
 	                        INNER JOIN calls cs ON cs.id = f.source_call
 	                        INNER JOIN calls ct ON ct.id = f.target_call
@@ -299,12 +299,12 @@
 
 	if ($feedRes === false)
 	{
-		goat_json_error(500, 'feed query failed: ' . mysql_error());
+		goat_json_error(500, 'feed query failed: ' . mysqli_error(db::getInstance()->connection));
 	}
 
 	$siblingsOf = array();   /* callID -> array(siblingID => true) */
 
-	while ($frow = mysql_fetch_object($feedRes))
+	while ($frow = mysqli_fetch_object($feedRes))
 	{
 		$a = (int) $frow->source_call;
 		$b = (int) $frow->target_call;
@@ -357,7 +357,7 @@
 	/* call's times are in would be visible as a lane that will not clear.
 	*/
 
-	$rosterRes = mysql_query("SELECT ccm.callID AS call_id, ccm.userID AS user_id,
+	$rosterRes = mysqli_query(db::getInstance()->connection, "SELECT ccm.callID AS call_id, ccm.userID AS user_id,
 	                                 ccm.`on` AS on_time, ccm.`off` AS off_time
 	                          FROM call_crew_map ccm
 	                          WHERE ccm.callID IN (" . $allList . ")
@@ -383,7 +383,7 @@
 
 	if (count($cancelledIDs) > 0)
 	{
-		$paidRes = mysql_query("SELECT ccm.callID AS call_id, COUNT(*) AS n
+		$paidRes = mysqli_query(db::getInstance()->connection, "SELECT ccm.callID AS call_id, COUNT(*) AS n
 		                        FROM call_crew_map ccm
 		                        WHERE ccm.callID IN (" . implode(',', $cancelledIDs) . ")
 		                          AND " . goat_ccm_cancel_paid_sql('ccm') . "
@@ -391,10 +391,10 @@
 
 		if ($paidRes === false)
 		{
-			goat_json_error(500, 'paid-cancellation query failed: ' . mysql_error());
+			goat_json_error(500, 'paid-cancellation query failed: ' . mysqli_error(db::getInstance()->connection));
 		}
 
-		while ($prow = mysql_fetch_object($paidRes))
+		while ($prow = mysqli_fetch_object($paidRes))
 		{
 			$paidOf[(int) $prow->call_id] = (int) $prow->n;
 		}
@@ -402,13 +402,13 @@
 
 	if ($rosterRes === false)
 	{
-		goat_json_error(500, 'roster query failed: ' . mysql_error());
+		goat_json_error(500, 'roster query failed: ' . mysqli_error(db::getInstance()->connection));
 	}
 
 	$confirmedOf = array();   /* callID -> array(userID => true) */
 	$keyedOf     = array();   /* callID -> array(userID => true) */
 
-	while ($rrow = mysql_fetch_object($rosterRes))
+	while ($rrow = mysqli_fetch_object($rosterRes))
 	{
 		$cid = (int) $rrow->call_id;
 		$uid = (int) $rrow->user_id;
@@ -653,7 +653,7 @@
 	{
 		$uList = implode(',', array_map('intval', array_keys($bossIDs)));
 
-		$uRes = mysql_query("SELECT id, firstname, lastname, mobile, phone
+		$uRes = mysqli_query(db::getInstance()->connection, "SELECT id, firstname, lastname, mobile, phone
 		                     FROM users WHERE id IN (" . $uList . ")");
 
 		/*
@@ -665,10 +665,10 @@
 
 		if ($uRes === false)
 		{
-			goat_json_error(500, 'boss lookup failed: ' . mysql_error());
+			goat_json_error(500, 'boss lookup failed: ' . mysqli_error(db::getInstance()->connection));
 		}
 
-		while ($urow = mysql_fetch_object($uRes))
+		while ($urow = mysqli_fetch_object($uRes))
 		{
 			$userOf[(int) $urow->id] = $urow;
 		}

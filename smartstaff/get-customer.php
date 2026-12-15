@@ -35,34 +35,34 @@
 	        WHERE id = " . $id . "
 	        LIMIT 1";
 
-	$res = mysql_query($sql);
+	$res = mysqli_query(db::getInstance()->connection, $sql);
 
 	if ($res === false)
 	{
 		http_response_code(500);
-		die('{"error":"query failed: ' . addslashes(mysql_error()) . '"}');
+		die('{"error":"query failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 	}
 
-	if (mysql_num_rows($res) == 0)
+	if (mysqli_num_rows($res) == 0)
 	{
 		http_response_code(404);
 		die('{"error":"customer not found"}');
 	}
 
-	$c = mysql_fetch_object($res);
+	$c = mysqli_fetch_object($res);
 
 	/* associated contacts (users in usergroup 4 linked via customer_map), for the
 	/* read-only contacts table in the customer edit view. `default` backticked;
 	/* the default contact sorts first. Names are entity-encoded -> decoded. */
 	$contacts = array();
-	$ctres = mysql_query("SELECT u.id, u.firstname, u.lastname, u.mobile, u.email, u.active, cm.`default` AS is_default
+	$ctres = mysqli_query(db::getInstance()->connection, "SELECT u.id, u.firstname, u.lastname, u.mobile, u.email, u.active, cm.`default` AS is_default
 	                      FROM customer_map cm
 	                      JOIN users u ON u.id = cm.userID
 	                      WHERE cm.customerID = " . $id . " AND u.usergroupID = 4
 	                      ORDER BY cm.`default` DESC, u.lastname ASC, u.firstname ASC");
 	if ($ctres !== false)
 	{
-		while ($ctrow = mysql_fetch_object($ctres))
+		while ($ctrow = mysqli_fetch_object($ctres))
 		{
 			$cname = trim(html_entity_decode($ctrow->firstname, ENT_QUOTES) . ' ' . html_entity_decode($ctrow->lastname, ENT_QUOTES));
 			$contacts[] = array(

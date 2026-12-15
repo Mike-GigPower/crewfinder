@@ -56,8 +56,8 @@
 		die("Admin only\n");
 	}
 
-	$dbres = mysql_query("SELECT DATABASE() AS d");
-	$dbrow = ($dbres === false) ? false : mysql_fetch_object($dbres);
+	$dbres = mysqli_query(db::getInstance()->connection, "SELECT DATABASE() AS d");
+	$dbrow = ($dbres === false) ? false : mysqli_fetch_object($dbres);
 
 	if (!$dbrow || (string) $dbrow->d !== 'smartst_test')
 	{
@@ -202,9 +202,9 @@
 	/* ---- the booking's calls, and a snapshot to restore ---- */
 
 	$ids  = array();
-	$cres = mysql_query("SELECT id FROM calls WHERE bookingID = " . $bookingID);
+	$cres = mysqli_query(db::getInstance()->connection, "SELECT id FROM calls WHERE bookingID = " . $bookingID);
 
-	while ($cres !== false && ($c = mysql_fetch_object($cres)))
+	while ($cres !== false && ($c = mysqli_fetch_object($cres)))
 	{
 		$ids[] = (int) $c->id;
 	}

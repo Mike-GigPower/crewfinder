@@ -119,8 +119,8 @@
 	*/
 
 	$haveCancelled = false;
-	$ccr = mysql_query("SHOW COLUMNS FROM calls LIKE 'cancelled_at'");
-	if ($ccr !== false && mysql_num_rows($ccr) > 0)
+	$ccr = mysqli_query(db::getInstance()->connection, "SHOW COLUMNS FROM calls LIKE 'cancelled_at'");
+	if ($ccr !== false && mysqli_num_rows($ccr) > 0)
 		$haveCancelled = true;
 
 	$havePay = goat_ccm_have_cancel_pay();
@@ -199,7 +199,7 @@
 					'call_crew_map ccm INNER JOIN calls c ON c.id = ccm.callID',
 					'ccm.callID=' . intval($callID) . ' AND ccm.userID=' . intval($userID) .
 					' AND ' . goat_ccm_cancel_editable_sql('ccm', 'c'));
-				$paidErr = mysql_error();
+				$paidErr = mysqli_error(db::getInstance()->connection);
 			}
 
 			if ($paidErr !== '')
@@ -235,7 +235,7 @@
 		{
 			$promo    = $db->selectFirst('id', 'call_promo_ack',
 				'callID=' . intval($callID) . ' AND userID=' . intval($userID) . ' AND acked_at IS NULL');
-			$promoErr = mysql_error();
+			$promoErr = mysqli_error(db::getInstance()->connection);
 
 			if ($promoErr !== '')
 			{
@@ -314,7 +314,7 @@
 		/* gate on mysql_error(), not affected_rows -- a no-op save reports 0 changed
 		   rows even though the row exists. Capture affected_rows immediately. */
 
-		$err = mysql_error();
+		$err = mysqli_error(db::getInstance()->connection);
 		$aff = $db->affected_rows;
 
 		if ($err !== '')
@@ -353,7 +353,7 @@
 	    $cDetails->cancelled_at !== null && intval($cDetails->cancelled_at) > 0 &&
 	    !$paidRefused && count($paidSaved) > 0)
 	{
-		$allRes = mysql_query('SELECT ccm.userID AS userID
+		$allRes = mysqli_query(db::getInstance()->connection, 'SELECT ccm.userID AS userID
 			FROM call_crew_map ccm INNER JOIN calls c ON c.id = ccm.callID
 			WHERE ccm.callID=' . intval($callID) .
 			' AND ' . goat_ccm_cancel_editable_sql('ccm', 'c'));
@@ -362,7 +362,7 @@
 
 		if ($covered)
 		{
-			while ($ar = mysql_fetch_object($allRes))
+			while ($ar = mysqli_fetch_object($allRes))
 			{
 				if (!isset($paidSaved[intval($ar->userID)]))
 				{
@@ -377,7 +377,7 @@
 			$db->update('calls', array('cancel_times_confirmed_at' => time()),
 				'id=' . intval($callID) . ' AND cancel_times_confirmed_at IS NULL');
 
-			if (mysql_error() === '')
+			if (mysqli_error(db::getInstance()->connection) === '')
 				$ticked = true;
 		}
 	}

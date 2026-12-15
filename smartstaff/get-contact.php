@@ -36,21 +36,21 @@
 	        WHERE id = " . $id . "
 	        LIMIT 1";
 
-	$res = mysql_query($sql);
+	$res = mysqli_query(db::getInstance()->connection, $sql);
 
 	if ($res === false)
 	{
 		http_response_code(500);
-		die('{"error":"query failed: ' . addslashes(mysql_error()) . '"}');
+		die('{"error":"query failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 	}
 
-	if (mysql_num_rows($res) == 0)
+	if (mysqli_num_rows($res) == 0)
 	{
 		http_response_code(404);
 		die('{"error":"contact not found"}');
 	}
 
-	$u = mysql_fetch_object($res);
+	$u = mysqli_fetch_object($res);
 
 	if ((int) $u->usergroupID !== 4)
 	{
@@ -61,14 +61,14 @@
 	/* default customer link (customer_map.default = 1), if any */
 	$customer_id   = null;
 	$customer_name = '';
-	$cres = mysql_query("SELECT c.id, c.customer_name
+	$cres = mysqli_query(db::getInstance()->connection, "SELECT c.id, c.customer_name
 	                     FROM customer_map cm
 	                     JOIN customers c ON c.id = cm.customerID
 	                     WHERE cm.userID = " . $id . " AND cm.`default` = 1
 	                     LIMIT 1");
-	if ($cres !== false && mysql_num_rows($cres) > 0)
+	if ($cres !== false && mysqli_num_rows($cres) > 0)
 	{
-		$crow = mysql_fetch_object($cres);
+		$crow = mysqli_fetch_object($cres);
 		$customer_id   = (int) $crow->id;
 		$customer_name = $crow->customer_name;
 	}

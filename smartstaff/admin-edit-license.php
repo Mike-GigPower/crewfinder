@@ -51,7 +51,7 @@
 	/*
 	/* 3. load the existing row + guard it is a licence (never an induction). */
 
-	$loadRes = mysql_query(
+	$loadRes = mysqli_query(db::getInstance()->connection, 
 		"SELECT id, `user`, type, type_canonical, venue, pdf_file, has_image
 		 FROM user_licenses WHERE id = " . $id . " LIMIT 1"
 	);
@@ -62,13 +62,13 @@
 		die('{"ok":false,"error":"read failed"}');
 	}
 
-	if (mysql_num_rows($loadRes) == 0)
+	if (mysqli_num_rows($loadRes) == 0)
 	{
 		http_response_code(404);
 		die('{"ok":false,"error":"not found"}');
 	}
 
-	$row       = mysql_fetch_object($loadRes);
+	$row       = mysqli_fetch_object($loadRes);
 	$rowUser   = (int) $row->user;
 	$oldType   = $row->type;
 	$oldCanon  = $row->type_canonical;   /* NULL until triaged/migrated; the dedup key */
@@ -116,7 +116,7 @@
 		die('{"ok":false,"error":"invalid type"}');
 	}
 
-	$typeEsc = mysql_real_escape_string($type);
+	$typeEsc = mysqli_real_escape_string(db::getInstance()->connection, $type);
 
 	/*
 	/* 5. one-per-(user,licence) guard — if the CANONICAL licence is being changed and
@@ -134,7 +134,7 @@
 
 	if ($type !== $oldCanon)
 	{
-		$dupRes = mysql_query(
+		$dupRes = mysqli_query(db::getInstance()->connection, 
 			"SELECT id FROM user_licenses
 			 WHERE `user` = " . $rowUser . "
 			   AND (type_canonical = '" . $typeEsc . "'
@@ -142,7 +142,7 @@
 			   AND id != " . $id . " LIMIT 1"
 		);
 
-		if ($dupRes !== false && mysql_num_rows($dupRes) > 0)
+		if ($dupRes !== false && mysqli_num_rows($dupRes) > 0)
 		{
 			http_response_code(409);
 			die('{"ok":false,"error":"type already exists"}');
@@ -156,14 +156,14 @@
 	if (isset($_POST['date_certified'])
 	    && preg_match('/^\d{4}-\d{2}-\d{2}$/', trim($_POST['date_certified'])))
 	{
-		$dateCertifiedSql = "'" . mysql_real_escape_string(trim($_POST['date_certified'])) . "'";
+		$dateCertifiedSql = "'" . mysqli_real_escape_string(db::getInstance()->connection, trim($_POST['date_certified'])) . "'";
 	}
 
 	$dateExpirySql = 'NULL';
 	if (isset($_POST['date_expiry'])
 	    && preg_match('/^\d{4}-\d{2}-\d{2}$/', trim($_POST['date_expiry'])))
 	{
-		$dateExpirySql = "'" . mysql_real_escape_string(trim($_POST['date_expiry'])) . "'";
+		$dateExpirySql = "'" . mysqli_real_escape_string(db::getInstance()->connection, trim($_POST['date_expiry'])) . "'";
 	}
 
 	/*
@@ -213,7 +213,7 @@
 		}
 
 		/* new file supersedes the old: pdf_file = new name, has_image back to 0. */
-		$pdfClause = ", pdf_file = '" . mysql_real_escape_string($savedName) . "', has_image = 0";
+		$pdfClause = ", pdf_file = '" . mysqli_real_escape_string(db::getInstance()->connection, $savedName) . "', has_image = 0";
 	}
 
 	/*
@@ -227,7 +227,7 @@
 	/* both columns become that code, never half-migrated. It also keeps an edited row
 	/* out of the triage queue (type_canonical IS NULL / type_triaged = 0). */
 
-	mysql_query(
+	mysqli_query(db::getInstance()->connection, 
 		"UPDATE user_licenses SET type = '" . $typeEsc . "',"
 		. " type_canonical = '" . $typeEsc . "', type_triaged = 1,"
 		. " date_certified = " . $dateCertifiedSql . ","
@@ -235,7 +235,7 @@
 		. " WHERE id = " . $id
 	);
 
-	if (mysql_error() !== '')
+	if (mysqli_error(db::getInstance()->connection) !== '')
 	{
 		if ($savedPath !== null && is_file($savedPath))
 		{

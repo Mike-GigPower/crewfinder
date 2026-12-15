@@ -41,8 +41,8 @@
 			die('{"error":"missing or invalid ein"}');
 		}
 
-		$chk = mysql_query("SELECT id FROM users WHERE ein = $ein AND usergroupID = 3 LIMIT 1");
-		if ($chk === false || mysql_num_rows($chk) == 0)
+		$chk = mysqli_query(db::getInstance()->connection, "SELECT id FROM users WHERE ein = $ein AND usergroupID = 3 LIMIT 1");
+		if ($chk === false || mysqli_num_rows($chk) == 0)
 		{
 			http_response_code(404);
 			die('{"error":"no crew record with that EIN"}');
@@ -52,12 +52,12 @@
 		$added_at = time();
 
 		/* PRIMARY KEY(ein) makes a repeat add a harmless no-op */
-		mysql_query("INSERT IGNORE INTO goat_elevators (ein, added_by, added_at)
+		mysqli_query(db::getInstance()->connection, "INSERT IGNORE INTO goat_elevators (ein, added_by, added_at)
 		             VALUES ($ein, $added_by, $added_at)");
 
 		/* Grant the operations base view in the same action. Scoped to the
 		/* crew (usergroupID == 3) record so a same-EIN admin row is untouched. */
-		mysql_query("UPDATE users SET cohort = 'operations'
+		mysqli_query(db::getInstance()->connection, "UPDATE users SET cohort = 'operations'
 		             WHERE ein = $ein AND usergroupID = 3");
 
 		echo json_encode(array('ok' => true, 'action' => 'add', 'ein' => $ein));
@@ -78,7 +78,7 @@
 			die('{"error":"missing or invalid ein"}');
 		}
 
-		mysql_query("DELETE FROM goat_elevators WHERE ein = $ein");
+		mysqli_query(db::getInstance()->connection, "DELETE FROM goat_elevators WHERE ein = $ein");
 		echo json_encode(array('ok' => true, 'action' => 'remove', 'ein' => $ein));
 		return;
 	}
@@ -101,12 +101,12 @@
 		ORDER BY name ASC, e.ein ASC
 	";
 
-	$res = mysql_query($sql);
+	$res = mysqli_query(db::getInstance()->connection, $sql);
 
 	$elevators = array();
 	if ($res !== false)
 	{
-		while ($r = mysql_fetch_object($res))
+		while ($r = mysqli_fetch_object($res))
 		{
 			$elevators[] = array(
 				'ein'      => (int) $r->ein,

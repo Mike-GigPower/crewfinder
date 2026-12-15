@@ -96,17 +96,17 @@
 		ORDER BY a.callID_a ASC, a.userID ASC
 	";
 
-	$result = mysql_query($sql);
+	$result = mysqli_query(db::getInstance()->connection, $sql);
 
 	if ($result === false)
 	{
 		http_response_code(500);
-		die('{"error":"query failed: ' . addslashes(mysql_error()) . '"}');
+		die('{"error":"query failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 	}
 
 	$acks = array();
 
-	while ($row = mysql_fetch_object($result))
+	while ($row = mysqli_fetch_object($result))
 	{
 		/* "Lastname, Firstname" — matches get-booked-crew-bulk.php +
 		/* list-crew-bulk.php + get-shifts-bulk.php */

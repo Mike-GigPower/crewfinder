@@ -152,7 +152,7 @@
 	if ($db->affected_rows !== 1)
 	{
 		send_status(500, 'Internal Server Error');
-		echo json_encode(array('error' => 'booking insert failed', 'detail' => mysql_error()));
+		echo json_encode(array('error' => 'booking insert failed', 'detail' => mysqli_error(db::getInstance()->connection)));
 		die();
 	}
 
@@ -185,7 +185,7 @@
 		if ($db->affected_rows === 1)
 			$callIDs[] = (int) $db->insert_id();
 		else
-			$callErrors[] = array('index' => $i, 'detail' => mysql_error());
+			$callErrors[] = array('index' => $i, 'detail' => mysqli_error(db::getInstance()->connection));
 	}
 
 	echo json_encode(array(

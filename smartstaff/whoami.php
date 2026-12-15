@@ -43,15 +43,15 @@
 
 	$sql = "SELECT id, ein, firstname, lastname, usergroupID
 	        FROM users WHERE id = $userID LIMIT 1";
-	$res = mysql_query($sql);
+	$res = mysqli_query(db::getInstance()->connection, $sql);
 
-	if ($res === false || mysql_num_rows($res) == 0)
+	if ($res === false || mysqli_num_rows($res) == 0)
 	{
 		http_response_code(500);
 		die('{"error":"identity lookup failed"}');
 	}
 
-	$row         = mysql_fetch_object($res);
+	$row         = mysqli_fetch_object($res);
 	$usergroupID = (int) $row->usergroupID;
 
 	/*

@@ -180,17 +180,17 @@
 		ORDER BY c.start_date ASC, c.start_time ASC
 	";
 
-	$result = mysql_query($sql);
+	$result = mysqli_query(db::getInstance()->connection, $sql);
 
 	if ($result === false)
 	{
 		http_response_code(500);
-		die(json_encode(array('error' => 'call query failed: ' . mysql_error())));
+		die(json_encode(array('error' => 'call query failed: ' . mysqli_error(db::getInstance()->connection))));
 	}
 
 	$callInfo = array();   /* callID -> assembled call row */
 
-	while ($row = mysql_fetch_object($result))
+	while ($row = mysqli_fetch_object($result))
 	{
 		$win = goat_call_window($row);
 
@@ -371,17 +371,17 @@
 
 	$userList = implode(',', array_map('intval', array_keys($holders)));
 
-	$einRes = mysql_query("SELECT id, ein FROM users WHERE id IN ($userList)");
+	$einRes = mysqli_query(db::getInstance()->connection, "SELECT id, ein FROM users WHERE id IN ($userList)");
 
 	if ($einRes === false)
 	{
 		http_response_code(500);
-		die(json_encode(array('error' => 'ein query failed: ' . mysql_error())));
+		die(json_encode(array('error' => 'ein query failed: ' . mysqli_error(db::getInstance()->connection))));
 	}
 
 	$einOf = array();
 
-	while ($urow = mysql_fetch_object($einRes))
+	while ($urow = mysqli_fetch_object($einRes))
 	{
 		$einOf[(int) $urow->id] = (int) $urow->ein;
 	}

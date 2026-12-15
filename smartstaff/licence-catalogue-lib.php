@@ -46,7 +46,7 @@
 
 			$where = $includeUnpublished ? '' : ' WHERE `published` = 1';
 
-			$res = mysql_query(
+			$res = mysqli_query(db::getInstance()->connection, 
 				"SELECT `id`, `code`, `name`, `grp`, `expiry_mode`, `validity_months`,
 				        `require_certified`, `published`, `sort_order`, `notes`
 				 FROM `licence_catalogue`" . $where . "
@@ -61,7 +61,7 @@
 
 			$rows = array();
 
-			while ($row = mysql_fetch_object($res))
+			while ($row = mysqli_fetch_object($res))
 			{
 				$rows[] = array(
 					/* id is here for the Phase 2 editor, which addresses rows by

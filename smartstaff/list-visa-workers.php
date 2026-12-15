@@ -41,7 +41,7 @@
 	/* expiry at the top, and a NULL is not "expires first".
 	*/
 
-	$res = mysql_query(
+	$res = mysqli_query(db::getInstance()->connection, 
 		"SELECT v.`user` AS user_id, v.`id` AS visa_id,
 		        u.`ein`, u.`firstname`, u.`lastname`, u.`active`, u.`usergroupID`,
 		        v.`work_eligibility_status`, v.`visa_subclass`, v.`visa_grant_date`,
@@ -56,12 +56,12 @@
 	if ($res === false)
 	{
 		http_response_code(500);
-		die('{"error":"query failed: ' . addslashes(mysql_error()) . '"}');
+		die('{"error":"query failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 	}
 
 	$rows = array();
 
-	while ($r = mysql_fetch_object($res))
+	while ($r = mysqli_fetch_object($res))
 	{
 		/*
 		/* roster_flag mirrors the three real states of users.active on this

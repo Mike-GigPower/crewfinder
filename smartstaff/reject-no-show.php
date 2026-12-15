@@ -121,7 +121,7 @@
 
 	function rns_live_row($callID, $userID)
 	{
-		$res = mysql_query("SELECT s.*
+		$res = mysqli_query(db::getInstance()->connection, "SELECT s.*
 		                    FROM call_time_submissions s
 		                    WHERE s.callID = " . (int) $callID . "
 		                      AND s.userID = " . (int) $userID . "
@@ -134,7 +134,7 @@
 			return false;
 		}
 
-		$row = mysql_fetch_assoc($res);
+		$row = mysqli_fetch_assoc($res);
 
 		return $row ? $row : null;
 	}
@@ -197,17 +197,17 @@
 
 	/* ---- the row ---- */
 
-	$res = mysql_query("SELECT id, callID, userID, no_show, voided
+	$res = mysqli_query(db::getInstance()->connection, "SELECT id, callID, userID, no_show, voided
 	                    FROM call_time_submissions
 	                    WHERE id = " . $subID . "
 	                    LIMIT 1");
 
 	if ($res === false)
 	{
-		rns_fail(500, 'Internal Server Error', 'report lookup failed: ' . mysql_error(), array());
+		rns_fail(500, 'Internal Server Error', 'report lookup failed: ' . mysqli_error(db::getInstance()->connection), array());
 	}
 
-	$row = mysql_fetch_object($res);
+	$row = mysqli_fetch_object($res);
 
 	if (!$row || (int) $row->callID !== $callID || (int) $row->userID !== $userID)
 	{
@@ -228,7 +228,7 @@
 
 	if ($live === false)
 	{
-		rns_fail(500, 'Internal Server Error', 'live submission lookup failed: ' . mysql_error(), array());
+		rns_fail(500, 'Internal Server Error', 'live submission lookup failed: ' . mysqli_error(db::getInstance()->connection), array());
 	}
 
 	if ($live === null || (int) $live['id'] !== $subID)
@@ -238,17 +238,17 @@
 
 	/* ---- the person's status ---- */
 
-	$sres = mysql_query("SELECT status FROM call_crew_map
+	$sres = mysqli_query(db::getInstance()->connection, "SELECT status FROM call_crew_map
 	                     WHERE callID = " . $callID . "
 	                       AND userID = " . $userID . "
 	                     LIMIT 1");
 
 	if ($sres === false)
 	{
-		rns_fail(500, 'Internal Server Error', 'crew status lookup failed: ' . mysql_error(), array());
+		rns_fail(500, 'Internal Server Error', 'crew status lookup failed: ' . mysqli_error(db::getInstance()->connection), array());
 	}
 
-	$ccm = mysql_fetch_object($sres);
+	$ccm = mysqli_fetch_object($sres);
 
 	if (!$ccm)
 	{
@@ -273,14 +273,14 @@
 	/* UPDATE failed, or the read fails, the caller is told so. They are never
 	/* told the report was rejected while it might still stand. */
 
-	$vres = mysql_query("SELECT voided FROM call_time_submissions WHERE id = " . $subID . " LIMIT 1");
+	$vres = mysqli_query(db::getInstance()->connection, "SELECT voided FROM call_time_submissions WHERE id = " . $subID . " LIMIT 1");
 
 	if ($vres === false)
 	{
-		rns_fail(500, 'Internal Server Error', 'void read-back failed: ' . mysql_error(), array());
+		rns_fail(500, 'Internal Server Error', 'void read-back failed: ' . mysqli_error(db::getInstance()->connection), array());
 	}
 
-	$vrow = mysql_fetch_object($vres);
+	$vrow = mysqli_fetch_object($vres);
 
 	if (!$vrow || (int) $vrow->voided !== 1)
 	{
@@ -294,7 +294,7 @@
 	if ($now === false)
 	{
 		rns_fail(500, 'Internal Server Error',
-		         'report rejected, but reading what replaced it failed: ' . mysql_error(),
+		         'report rejected, but reading what replaced it failed: ' . mysqli_error(db::getInstance()->connection),
 		         array('voided_id' => $subID));
 	}
 
@@ -304,7 +304,7 @@
 	{
 		$breaks = array();
 
-		$bres = mysql_query("SELECT seq, start_time, start_next_day, duration_mins
+		$bres = mysqli_query(db::getInstance()->connection, "SELECT seq, start_time, start_next_day, duration_mins
 		                     FROM call_time_submission_breaks
 		                     WHERE submission_id = " . (int) $now['id'] . "
 		                     ORDER BY seq ASC, id ASC");
@@ -312,11 +312,11 @@
 		if ($bres === false)
 		{
 			rns_fail(500, 'Internal Server Error',
-			         'report rejected, but reading the restored breaks failed: ' . mysql_error(),
+			         'report rejected, but reading the restored breaks failed: ' . mysqli_error(db::getInstance()->connection),
 			         array('voided_id' => $subID));
 		}
 
-		while ($b = mysql_fetch_assoc($bres))
+		while ($b = mysqli_fetch_assoc($bres))
 		{
 			$breaks[] = array(
 				'seq'            => (int) $b['seq'],

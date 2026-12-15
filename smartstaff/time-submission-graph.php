@@ -91,7 +91,7 @@
 				return array();
 			}
 
-			$res = mysql_query("SELECT s.*
+			$res = mysqli_query(db::getInstance()->connection, "SELECT s.*
 			                    FROM call_time_submissions s
 			                    INNER JOIN calls c ON c.id = s.callID
 			                    WHERE s.callID = " . $callID . "
@@ -105,7 +105,7 @@
 				return array();
 			}
 
-			$row = mysql_fetch_assoc($res);
+			$row = mysqli_fetch_assoc($res);
 
 			if (!$row)
 			{
@@ -147,7 +147,7 @@
 				return $out;
 			}
 
-			$res = mysql_query("SELECT s.*
+			$res = mysqli_query(db::getInstance()->connection, "SELECT s.*
 			                    FROM call_time_submissions s
 			                    INNER JOIN calls c ON c.id = s.callID
 			                    WHERE s.callID = " . $callID . "
@@ -172,7 +172,7 @@
 
 			$byUser = array();
 
-			while ($row = mysql_fetch_assoc($res))
+			while ($row = mysqli_fetch_assoc($res))
 			{
 				$uid = (int) $row['userID'];
 
@@ -217,7 +217,7 @@
 				return $out;
 			}
 
-			$res = mysql_query("SELECT b.*
+			$res = mysqli_query(db::getInstance()->connection, "SELECT b.*
 			                    FROM call_time_submission_breaks b
 			                    INNER JOIN call_time_submissions s ON s.id = b.submission_id
 			                    INNER JOIN calls c ON c.id = s.callID
@@ -229,7 +229,7 @@
 				return $out;
 			}
 
-			while ($row = mysql_fetch_assoc($res))
+			while ($row = mysqli_fetch_assoc($res))
 			{
 				$out[] = $row;
 			}
@@ -268,7 +268,7 @@
 				return $out;
 			}
 
-			$res = mysql_query("SELECT s.*
+			$res = mysqli_query(db::getInstance()->connection, "SELECT s.*
 			                    FROM call_time_submissions s
 			                    INNER JOIN calls c ON c.id = s.callID
 			                    WHERE s.callID = " . $callID . "
@@ -280,7 +280,7 @@
 				return $out;
 			}
 
-			while ($row = mysql_fetch_assoc($res))
+			while ($row = mysqli_fetch_assoc($res))
 			{
 				$out[] = $row;
 			}
@@ -444,7 +444,7 @@
 
 			$filled = array();
 
-			$fres = mysql_query("SELECT id, times_filled
+			$fres = mysqli_query(db::getInstance()->connection, "SELECT id, times_filled
 			                     FROM calls
 			                     WHERE id IN (" . $idList . ")");
 
@@ -453,7 +453,7 @@
 				return $out;
 			}
 
-			while ($row = mysql_fetch_object($fres))
+			while ($row = mysqli_fetch_object($fres))
 			{
 				if ((int) $row->times_filled === 1)
 				{
@@ -473,7 +473,7 @@
 			      counting them would leave the badge and the push chasing the
 			      boss for a row the form will not let them fill. */
 
-			$cres = mysql_query("SELECT ccm.callID AS callID, ccm.userID AS userID,
+			$cres = mysqli_query(db::getInstance()->connection, "SELECT ccm.callID AS callID, ccm.userID AS userID,
 			                            ccm.`on`   AS on_time, ccm.`off` AS off_time
 			                     FROM call_crew_map ccm
 			                     INNER JOIN calls c ON c.id = ccm.callID
@@ -490,7 +490,7 @@
 				return $out;
 			}
 
-			while ($row = mysql_fetch_object($cres))
+			while ($row = mysqli_fetch_object($cres))
 			{
 				$cid = (int) $row->callID;
 				$uid = (int) $row->userID;
@@ -542,7 +542,7 @@
 
 			$done = array();
 
-			$sres = mysql_query("SELECT s.callID AS callID, s.userID AS userID
+			$sres = mysqli_query(db::getInstance()->connection, "SELECT s.callID AS callID, s.userID AS userID
 			                     FROM call_time_submissions s
 			                     INNER JOIN calls c ON c.id = s.callID
 			                     WHERE s.callID IN (" . $idList . ")
@@ -554,7 +554,7 @@
 				return $out;
 			}
 
-			while ($row = mysql_fetch_object($sres))
+			while ($row = mysqli_fetch_object($sres))
 			{
 				$cid = (int) $row->callID;
 				$uid = (int) $row->userID;
@@ -704,7 +704,7 @@
 
 			$idList = implode(',', array_map('intval', array_keys($ids)));
 
-			$res = mysql_query("SELECT s.callID AS callID, s.userID AS userID
+			$res = mysqli_query(db::getInstance()->connection, "SELECT s.callID AS callID, s.userID AS userID
 			                    FROM call_time_submissions s
 			                    INNER JOIN calls c ON c.id = s.callID
 			                    WHERE s.callID IN (" . $idList . ")
@@ -714,13 +714,13 @@
 			if ($res === false)
 			{
 				return array('ok'    => false,
-				             'error' => 'submission lookup failed: ' . mysql_error(),
+				             'error' => 'submission lookup failed: ' . mysqli_error(db::getInstance()->connection),
 				             'by_call' => array());
 			}
 
 			$seen = array();   /* callID -> userID -> true, so a correction counts once */
 
-			while ($row = mysql_fetch_object($res))
+			while ($row = mysqli_fetch_object($res))
 			{
 				$cid = (int) $row->callID;
 				$uid = (int) $row->userID;
@@ -780,8 +780,8 @@
 
 			if ($has === null)
 			{
-				$r   = mysql_query("SHOW COLUMNS FROM call_time_submissions LIKE 'source'");
-				$has = ($r !== false && mysql_num_rows($r) > 0);
+				$r   = mysqli_query(db::getInstance()->connection, "SHOW COLUMNS FROM call_time_submissions LIKE 'source'");
+				$has = ($r !== false && mysqli_num_rows($r) > 0);
 			}
 
 			return $has;
@@ -802,8 +802,8 @@
 
 			if ($has === null)
 			{
-				$r   = mysql_query("SHOW COLUMNS FROM call_time_submissions LIKE 'no_show'");
-				$has = ($r !== false && mysql_num_rows($r) > 0);
+				$r   = mysqli_query(db::getInstance()->connection, "SHOW COLUMNS FROM call_time_submissions LIKE 'no_show'");
+				$has = ($r !== false && mysqli_num_rows($r) > 0);
 			}
 
 			return $has;
@@ -938,7 +938,7 @@
 				}
 				else
 				{
-					$ures = mysql_query("SELECT id FROM users WHERE ein = " . $ein . " LIMIT 1");
+					$ures = mysqli_query(db::getInstance()->connection, "SELECT id FROM users WHERE ein = " . $ein . " LIMIT 1");
 
 					/*
 					/* A FAILED LOOKUP IS A 500, NOT "no such EIN". Reporting a
@@ -954,11 +954,11 @@
 							'errors' => $errors,
 							'clean'  => null,
 							'fatal'  => array(500, 'Internal Server Error',
-							                  'EIN lookup failed: ' . mysql_error(), array('row' => $i))
+							                  'EIN lookup failed: ' . mysqli_error(db::getInstance()->connection), array('row' => $i))
 						);
 					}
 
-					$urow = mysql_fetch_object($ures);
+					$urow = mysqli_fetch_object($ures);
 
 					if (!$urow)
 					{
@@ -1242,7 +1242,7 @@
 
 		function goat_void_submission($submissionID)
 		{
-			mysql_query("UPDATE call_time_submissions
+			mysqli_query(db::getInstance()->connection, "UPDATE call_time_submissions
 			             SET voided = 1
 			             WHERE id = " . (int) $submissionID);
 		}
@@ -1363,13 +1363,13 @@
 			          0" . $srcVal . $nsVal . "
 			        )";
 
-			if (mysql_query($sql) === false)
+			if (mysqli_query(db::getInstance()->connection, $sql) === false)
 			{
-				$fail['error'] = 'submission insert failed: ' . mysql_error();
+				$fail['error'] = 'submission insert failed: ' . mysqli_error(db::getInstance()->connection);
 				return $fail;
 			}
 
-			$subID = (int) mysql_insert_id();
+			$subID = (int) mysqli_insert_id(db::getInstance()->connection);
 
 			if ($subID <= 0)
 			{
@@ -1407,7 +1407,7 @@
 				           " . $seq . "
 				         )";
 
-				if (mysql_query($bsql) === false)
+				if (mysqli_query(db::getInstance()->connection, $bsql) === false)
 				{
 					/*
 					/* mysql_error() is read AFTER the void, as it always was in
@@ -1420,7 +1420,7 @@
 					*/
 
 					goat_void_submission($subID);
-					$fail['error'] = 'break insert failed, submission voided: ' . mysql_error();
+					$fail['error'] = 'break insert failed, submission voided: ' . mysqli_error(db::getInstance()->connection);
 					$fail['extra'] = array('row' => $c['index'], 'submission_id' => $subID);
 					return $fail;
 				}
@@ -1428,7 +1428,7 @@
 				$seq++;
 			}
 
-			$bres = mysql_query("SELECT COUNT(*) AS n FROM call_time_submission_breaks
+			$bres = mysqli_query(db::getInstance()->connection, "SELECT COUNT(*) AS n FROM call_time_submission_breaks
 			                     WHERE submission_id = " . $subID);
 
 			if ($bres === false)
@@ -1439,7 +1439,7 @@
 				return $fail;
 			}
 
-			$brow   = mysql_fetch_object($bres);
+			$brow   = mysqli_fetch_object($bres);
 			$actual = $brow ? (int) $brow->n : -1;
 
 			if ($actual !== $expected)
@@ -1495,7 +1495,7 @@
 				return $out;
 			}
 
-			$res = mysql_query("SELECT s.*
+			$res = mysqli_query(db::getInstance()->connection, "SELECT s.*
 			                    FROM call_time_submissions s
 			                    INNER JOIN calls c ON c.id = s.callID
 			                    WHERE s.callID IN (" . implode(',', array_keys($ids)) . ")
@@ -1508,7 +1508,7 @@
 				return $out;
 			}
 
-			while ($row = mysql_fetch_assoc($res))
+			while ($row = mysqli_fetch_assoc($res))
 			{
 				$out[(int) $row['callID']] = $row;   /* ascending: the last one wins */
 			}
@@ -1580,7 +1580,7 @@
 			/* be read at different moments.
 			*/
 
-			$res = mysql_query("SELECT s.id AS id, s.callID AS callID, s.userID AS userID,
+			$res = mysqli_query(db::getInstance()->connection, "SELECT s.id AS id, s.callID AS callID, s.userID AS userID,
 			                           s.no_show AS no_show, s.submitted_by AS submitted_by,
 			                           s.submitted_at AS submitted_at, s.note AS note,
 			                           ccm.status AS ccm_status
@@ -1597,13 +1597,13 @@
 			if ($res === false)
 			{
 				return array('ok'      => false,
-				             'error'   => 'no-show lookup failed: ' . mysql_error(),
+				             'error'   => 'no-show lookup failed: ' . mysqli_error(db::getInstance()->connection),
 				             'by_call' => array());
 			}
 
 			$live = array();   /* callID -> userID -> row */
 
-			while ($row = mysql_fetch_assoc($res))
+			while ($row = mysqli_fetch_assoc($res))
 			{
 				$cid = (int) $row['callID'];
 				$uid = (int) $row['userID'];
@@ -1656,12 +1656,12 @@
 
 			if (count($reporter) > 0)
 			{
-				$nres = mysql_query("SELECT id, firstname, lastname FROM users
+				$nres = mysqli_query(db::getInstance()->connection, "SELECT id, firstname, lastname FROM users
 				                     WHERE id IN (" . implode(',', array_map('intval', array_keys($reporter))) . ")");
 
 				if ($nres !== false)
 				{
-					while ($n = mysql_fetch_object($nres))
+					while ($n = mysqli_fetch_object($nres))
 					{
 						$first = html_entity_decode((string) $n->firstname, ENT_QUOTES);
 						$last  = html_entity_decode((string) $n->lastname,  ENT_QUOTES);

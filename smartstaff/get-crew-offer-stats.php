@@ -280,17 +280,17 @@
 		GROUP BY ccm.userID, u.ein, u.firstname, u.lastname
 	";
 
-	$res1 = mysql_query($sql1);
+	$res1 = mysqli_query(db::getInstance()->connection, $sql1);
 
 	if ($res1 === false)
 	{
 		http_response_code(500);
-		die('{"error":"stats query failed: ' . addslashes(mysql_error()) . '"}');
+		die('{"error":"stats query failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 	}
 
 	$crew = array();
 
-	while ($row = mysql_fetch_object($res1))
+	while ($row = mysqli_fetch_object($res1))
 	{
 		$uid = (int) $row->user_id;
 
@@ -348,7 +348,7 @@
 		);
 	}
 
-	mysql_free_result($res1);
+	mysqli_free_result($res1);
 
 	/*
 	/* PASS 2 — didnt_respond / pending. Needs the calls join for the start
@@ -404,15 +404,15 @@
 		GROUP BY ccm.userID
 	";
 
-	$res2 = mysql_query($sql2);
+	$res2 = mysqli_query(db::getInstance()->connection, $sql2);
 
 	if ($res2 === false)
 	{
 		http_response_code(500);
-		die('{"error":"pending query failed: ' . addslashes(mysql_error()) . '"}');
+		die('{"error":"pending query failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 	}
 
-	while ($row = mysql_fetch_object($res2))
+	while ($row = mysqli_fetch_object($res2))
 	{
 		$uid = (int) $row->user_id;
 
@@ -427,7 +427,7 @@
 		$crew[$uid]['withdrawn']     = (int) $row->withdrawn;
 	}
 
-	mysql_free_result($res2);
+	mysqli_free_result($res2);
 
 	/*
 	/* response_rate — responded / (responded + didnt_respond).

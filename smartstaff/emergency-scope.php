@@ -187,7 +187,7 @@
 		$windowOpen  = strtotime('today') - (GOAT_EMERGENCY_TAIL_DAYS * 86400);
 		$windowClose = strtotime('today') + (GOAT_EMERGENCY_LEAD_DAYS * 86400);
 
-		$res = mysql_query("SELECT ccm.callID AS n
+		$res = mysqli_query(db::getInstance()->connection, "SELECT ccm.callID AS n
 		                    FROM call_crew_map ccm
 		                    INNER JOIN calls c ON c.id = ccm.callID
 		                    WHERE ccm.userID   = " . $subjectUserID . "
@@ -202,7 +202,7 @@
 			return goat_emergency_decision(false, 'denied', 0);
 		}
 
-		while ($row = mysql_fetch_object($res))
+		while ($row = mysqli_fetch_object($res))
 		{
 			$callID = (int) $row->n;
 

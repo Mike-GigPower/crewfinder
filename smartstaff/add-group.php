@@ -30,24 +30,24 @@
 		die('{"error":"group name required"}');
 	}
 
-	$esc = mysql_real_escape_string($name);
+	$esc = mysqli_real_escape_string(db::getInstance()->connection, $name);
 
 	/* refuse a duplicate (case-insensitive) -- return the existing row instead */
-	$dup = mysql_query("SELECT id FROM crew_groups WHERE LOWER(group_name) = LOWER('" . $esc . "') LIMIT 1");
-	if ($dup !== false && mysql_num_rows($dup) > 0)
+	$dup = mysqli_query(db::getInstance()->connection, "SELECT id FROM crew_groups WHERE LOWER(group_name) = LOWER('" . $esc . "') LIMIT 1");
+	if ($dup !== false && mysqli_num_rows($dup) > 0)
 	{
-		$row = mysql_fetch_object($dup);
+		$row = mysqli_fetch_object($dup);
 		echo json_encode(array('ok' => true, 'id' => (int) $row->id, 'name' => $name, 'existed' => true));
 		exit;
 	}
 
-	mysql_query("INSERT INTO crew_groups (group_name) VALUES ('" . $esc . "')");
-	if (mysql_error() !== '')
+	mysqli_query(db::getInstance()->connection, "INSERT INTO crew_groups (group_name) VALUES ('" . $esc . "')");
+	if (mysqli_error(db::getInstance()->connection) !== '')
 	{
 		http_response_code(500);
-		die('{"error":"insert failed: ' . addslashes(mysql_error()) . '"}');
+		die('{"error":"insert failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 	}
 
-	echo json_encode(array('ok' => true, 'id' => (int) mysql_insert_id(), 'name' => $name));
+	echo json_encode(array('ok' => true, 'id' => (int) mysqli_insert_id(db::getInstance()->connection), 'name' => $name));
 
 ?>

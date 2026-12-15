@@ -237,13 +237,13 @@
 				return $seen[$userID];
 			}
 
-			$res = mysql_query('SELECT usergroupID FROM users WHERE id = ' . $userID . ' LIMIT 1');
+			$res = mysqli_query(db::getInstance()->connection, 'SELECT usergroupID FROM users WHERE id = ' . $userID . ' LIMIT 1');
 
 			$ok = false;
 
-			if ($res !== false && mysql_num_rows($res) > 0)
+			if ($res !== false && mysqli_num_rows($res) > 0)
 			{
-				$row = mysql_fetch_object($res);
+				$row = mysqli_fetch_object($res);
 				$ok  = ((int) $row->usergroupID === 3);
 			}
 

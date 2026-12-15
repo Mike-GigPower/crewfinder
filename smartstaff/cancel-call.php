@@ -134,7 +134,7 @@
 	*/
 	function q($str)
 	{
-		return "'" . mysql_real_escape_string((string) $str) . "'";
+		return "'" . mysqli_real_escape_string(db::getInstance()->connection, (string) $str) . "'";
 	}
 
 	/* ---- admin gate ----
@@ -337,12 +337,12 @@
 	{
 		$out = array();
 
-		$chk = mysql_query("SHOW TABLES LIKE 'call_feeds'");
+		$chk = mysqli_query(db::getInstance()->connection, "SHOW TABLES LIKE 'call_feeds'");
 
-		if ($chk === false || mysql_num_rows($chk) == 0)
+		if ($chk === false || mysqli_num_rows($chk) == 0)
 			return $out;
 
-		$res = mysql_query(
+		$res = mysqli_query(db::getInstance()->connection, 
 			"SELECT c.id AS id, c.call_name AS call_name,
 			        (SELECT COUNT(*) FROM call_crew_map m
 			          WHERE m.callID = c.id AND m.status = 5) AS confirmed
@@ -355,7 +355,7 @@
 		if ($res === false)
 			return $out;
 
-		while ($row = mysql_fetch_object($res))
+		while ($row = mysqli_fetch_object($res))
 		{
 			$out[] = array(
 				'call_id'   => (int) $row->id,
@@ -384,7 +384,7 @@
 	/* ---- the roster, read BEFORE anything is written ---- */
 
 	$crew = array();
-	$res  = mysql_query(
+	$res  = mysqli_query(db::getInstance()->connection, 
 		'SELECT crewmapID, userID, status, prev_status, `on` AS on_time, `off` AS off_time
 		   FROM call_crew_map WHERE callID=' . $callID
 	);
@@ -392,10 +392,10 @@
 	if ($res === false)
 	{
 		send_status(500, 'Internal Server Error');
-		die('{"error":"roster read failed: ' . addslashes(mysql_error()) . '"}');
+		die('{"error":"roster read failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 	}
 
-	while ($row = mysql_fetch_object($res))
+	while ($row = mysqli_fetch_object($res))
 	{
 		$crew[] = $row;
 	}
@@ -459,10 +459,10 @@
 				'status <> 9 AND callID=' . $callID . ' AND userID=' . $userID
 			);
 
-			if (mysql_error())
+			if (mysqli_error(db::getInstance()->connection))
 			{
 				send_status(500, 'Internal Server Error');
-				die('{"error":"crew status write failed: ' . addslashes(mysql_error()) . '"}');
+				die('{"error":"crew status write failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 			}
 
 			$changed = true;
@@ -500,14 +500,14 @@
 			*/
 
 			$hadCal = 0;
-			$calRes = mysql_query(
+			$calRes = mysqli_query(db::getInstance()->connection, 
 				'SELECT COUNT(*) AS n FROM calendars WHERE `call` = ' . $callID .
 				' AND `user` = ' . $userID
 			);
 
 			if ($calRes !== false)
 			{
-				$calRow = mysql_fetch_object($calRes);
+				$calRow = mysqli_fetch_object($calRes);
 				$hadCal = $calRow ? (int) $calRow->n : 0;
 			}
 
@@ -529,8 +529,8 @@
 				'status = 9 AND callID=' . $callID . ' AND userID=' . $userID
 			);
 
-			if (mysql_error())
-				goat_json_error(500, 'crew decision write failed: ' . mysql_error());
+			if (mysqli_error(db::getInstance()->connection))
+				goat_json_error(500, 'crew decision write failed: ' . mysqli_error(db::getInstance()->connection));
 		}
 
 		/*
@@ -634,10 +634,10 @@
 
 	$db->update('calls', $callSet, 'id=' . $callID);
 
-	if (mysql_error())
+	if (mysqli_error(db::getInstance()->connection))
 	{
 		send_status(500, 'Internal Server Error');
-		die('{"error":"call cancel write failed: ' . addslashes(mysql_error()) . '"}');
+		die('{"error":"call cancel write failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 	}
 
 	/* ---- respond ----

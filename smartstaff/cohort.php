@@ -45,21 +45,21 @@
 			if ($userID <= 0)
 				return 'crew';
 
-			$res = mysql_query("SELECT usergroupID FROM users WHERE id = $userID LIMIT 1");
-			if ($res === false || mysql_num_rows($res) == 0)
+			$res = mysqli_query(db::getInstance()->connection, "SELECT usergroupID FROM users WHERE id = $userID LIMIT 1");
+			if ($res === false || mysqli_num_rows($res) == 0)
 				return 'crew';
 
-			$row = mysql_fetch_object($res);
+			$row = mysqli_fetch_object($res);
 			if ((int) $row->usergroupID == 1)
 				return 'admin';
 
 			/* cohort column: leadership/operations only; default crew.
 			/* Tolerates the column being absent (query fails -> stays crew). */
 			$cohort = 'crew';
-			$cres = mysql_query("SELECT cohort FROM users WHERE id = $userID LIMIT 1");
-			if ($cres !== false && mysql_num_rows($cres) > 0)
+			$cres = mysqli_query(db::getInstance()->connection, "SELECT cohort FROM users WHERE id = $userID LIMIT 1");
+			if ($cres !== false && mysqli_num_rows($cres) > 0)
 			{
-				$crow = mysql_fetch_object($cres);
+				$crow = mysqli_fetch_object($cres);
 				if (isset($crow->cohort))
 				{
 					$c = strtolower(trim($crow->cohort));
@@ -305,10 +305,10 @@
 
 			if ($has === null)
 			{
-				$r1  = mysql_query("SHOW COLUMNS FROM call_crew_map LIKE 'cancel_pay'");
-				$r2  = mysql_query("SHOW COLUMNS FROM calls LIKE 'cancel_times_confirmed_at'");
-				$has = ($r1 !== false && mysql_num_rows($r1) > 0 &&
-				        $r2 !== false && mysql_num_rows($r2) > 0);
+				$r1  = mysqli_query(db::getInstance()->connection, "SHOW COLUMNS FROM call_crew_map LIKE 'cancel_pay'");
+				$r2  = mysqli_query(db::getInstance()->connection, "SHOW COLUMNS FROM calls LIKE 'cancel_times_confirmed_at'");
+				$has = ($r1 !== false && mysqli_num_rows($r1) > 0 &&
+				        $r2 !== false && mysqli_num_rows($r2) > 0);
 			}
 
 			return $has;
@@ -383,10 +383,10 @@
 		*/
 		function goat_cancel_prefill_row($callID, $userID, $win)
 		{
-			$on  = mysql_real_escape_string($win['on']);
-			$off = mysql_real_escape_string($win['off']);
+			$on  = mysqli_real_escape_string(db::getInstance()->connection, $win['on']);
+			$off = mysqli_real_escape_string(db::getInstance()->connection, $win['off']);
 
-			$ok = mysql_query(
+			$ok = mysqli_query(db::getInstance()->connection, 
 				"UPDATE call_crew_map
 				    SET `on` = '" . $on . "', `off` = '" . $off . "',
 				        `break` = '00:00:00', `break_night` = '00:00:00'
@@ -397,12 +397,12 @@
 				    AND `off` = '00:00:00'"
 			);
 
-			$err = mysql_error();
+			$err = mysqli_error(db::getInstance()->connection);
 
 			if ($ok === false || $err !== '')
 				return ($err !== '') ? $err : 'pre-fill write failed';
 
-			return (mysql_affected_rows() > 0);
+			return (mysqli_affected_rows(db::getInstance()->connection) > 0);
 		}
 	}
 

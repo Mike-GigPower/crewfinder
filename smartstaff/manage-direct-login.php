@@ -31,18 +31,18 @@
     if ($action === 'get')
     {
         $out = array('enabled' => false, 'updated_by' => null, 'updated_at' => null);
-        $res = mysql_query("SELECT setting_value, updated_by, updated_at FROM goat_settings WHERE setting_key = 'direct_login_block' LIMIT 1");
-        if ($res !== false && mysql_num_rows($res) > 0)
+        $res = mysqli_query(db::getInstance()->connection, "SELECT setting_value, updated_by, updated_at FROM goat_settings WHERE setting_key = 'direct_login_block' LIMIT 1");
+        if ($res !== false && mysqli_num_rows($res) > 0)
         {
-            $row = mysql_fetch_object($res);
+            $row = mysqli_fetch_object($res);
             $out['enabled']    = (trim($row->setting_value) === '1');
             $out['updated_at'] = $row->updated_at;
             if ((int) $row->updated_by > 0)
             {
-                $ures = mysql_query("SELECT firstname, lastname FROM users WHERE id = " . (int) $row->updated_by . " LIMIT 1");
-                if ($ures !== false && mysql_num_rows($ures) > 0)
+                $ures = mysqli_query(db::getInstance()->connection, "SELECT firstname, lastname FROM users WHERE id = " . (int) $row->updated_by . " LIMIT 1");
+                if ($ures !== false && mysqli_num_rows($ures) > 0)
                 {
-                    $u = mysql_fetch_object($ures);
+                    $u = mysqli_fetch_object($ures);
                     $out['updated_by'] = trim($u->firstname . ' ' . $u->lastname);
                 }
             }
@@ -62,13 +62,13 @@
         $uid = (int) $_SESSION[SITE_KEY]['userID'];
 
         $sql = "INSERT INTO goat_settings (setting_key, setting_value, updated_by, updated_at) "
-             . "VALUES ('direct_login_block', '" . mysql_real_escape_string($val) . "', " . $uid . ", NOW()) "
+             . "VALUES ('direct_login_block', '" . mysqli_real_escape_string(db::getInstance()->connection, $val) . "', " . $uid . ", NOW()) "
              . "ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value), "
              . "updated_by = VALUES(updated_by), updated_at = VALUES(updated_at)";
-        $ok = mysql_query($sql);
-        if ($ok === false || mysql_error() !== '')
+        $ok = mysqli_query(db::getInstance()->connection, $sql);
+        if ($ok === false || mysqli_error(db::getInstance()->connection) !== '')
         {
-            goat_json_error(500, 'write failed: ' . mysql_error());
+            goat_json_error(500, 'write failed: ' . mysqli_error(db::getInstance()->connection));
         }
         echo json_encode(array('enabled' => ($val === '1')));
         exit;
@@ -99,10 +99,10 @@
              . "  LIMIT 1) AS added_by_name "
              . "FROM goat_direct_login_exempt e "
              . "ORDER BY expired ASC, name ASC, e.ein ASC";
-        $res = mysql_query($sql);
+        $res = mysqli_query(db::getInstance()->connection, $sql);
         if ($res !== false)
         {
-            while ($row = mysql_fetch_object($res))
+            while ($row = mysqli_fetch_object($res))
             {
                 $out['exempt'][] = array(
                     'ein'           => (int) $row->ein,
@@ -147,13 +147,13 @@
         $days = (int) $daysRaw;
 
         /* note is optional; truncate to 255 chars BEFORE escaping. */
-        $note = isset($_POST['note']) ? mysql_real_escape_string(substr($_POST['note'], 0, 255)) : '';
+        $note = isset($_POST['note']) ? mysqli_real_escape_string(db::getInstance()->connection, substr($_POST['note'], 0, 255)) : '';
 
         /* The EIN must belong to a real crew record (usergroupID = 3). This    */
         /* stops a typo seeding a phantom EIN, and means an admin cannot be     */
         /* added — which is correct, admins are never blocked by the guard.     */
-        $chk = mysql_query("SELECT id FROM users WHERE ein = " . $ein . " AND usergroupID = 3 LIMIT 1");
-        if ($chk === false || mysql_num_rows($chk) === 0)
+        $chk = mysqli_query(db::getInstance()->connection, "SELECT id FROM users WHERE ein = " . $ein . " AND usergroupID = 3 LIMIT 1");
+        if ($chk === false || mysqli_num_rows($chk) === 0)
         {
             send_status(404, 'Not found');
             die('{"error":"no crew record with that EIN"}');
@@ -182,19 +182,19 @@
              . "expires_at = VALUES(expires_at), "
              . "added_by = VALUES(added_by), "
              . "added_at = VALUES(added_at)";
-        $ok = mysql_query($sql);
-        if ($ok === false || mysql_error() !== '')
+        $ok = mysqli_query(db::getInstance()->connection, $sql);
+        if ($ok === false || mysqli_error(db::getInstance()->connection) !== '')
         {
-            goat_json_error(500, 'write failed: ' . mysql_error());
+            goat_json_error(500, 'write failed: ' . mysqli_error(db::getInstance()->connection));
         }
 
         /* Re-select the stored row to report the actual expires_at rather than  */
         /* recomputing it in PHP.                                                 */
         $stored = null;
-        $sres = mysql_query("SELECT expires_at FROM goat_direct_login_exempt WHERE ein = " . $ein . " LIMIT 1");
-        if ($sres !== false && mysql_num_rows($sres) > 0)
+        $sres = mysqli_query(db::getInstance()->connection, "SELECT expires_at FROM goat_direct_login_exempt WHERE ein = " . $ein . " LIMIT 1");
+        if ($sres !== false && mysqli_num_rows($sres) > 0)
         {
-            $srow = mysql_fetch_object($sres);
+            $srow = mysqli_fetch_object($sres);
             $stored = $srow->expires_at;
         }
 
@@ -220,10 +220,10 @@
             die('{"error":"missing or invalid ein"}');
         }
 
-        $ok = mysql_query("DELETE FROM goat_direct_login_exempt WHERE ein = " . $ein);
-        if ($ok === false || mysql_error() !== '')
+        $ok = mysqli_query(db::getInstance()->connection, "DELETE FROM goat_direct_login_exempt WHERE ein = " . $ein);
+        if ($ok === false || mysqli_error(db::getInstance()->connection) !== '')
         {
-            goat_json_error(500, 'write failed: ' . mysql_error());
+            goat_json_error(500, 'write failed: ' . mysqli_error(db::getInstance()->connection));
         }
 
         echo json_encode(array('ok' => true, 'action' => 'remove-exempt', 'ein' => $ein));

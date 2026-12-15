@@ -107,7 +107,7 @@
 
 	if ($action === 'undo')
 	{
-		mysql_query(
+		mysqli_query(db::getInstance()->connection, 
 			'DELETE FROM call_clash_ack' .
 			' WHERE userID='   . $userID .
 			' AND callID_a='   . $lo .
@@ -115,15 +115,15 @@
 			' AND rule_no='    . $rule
 		);
 
-		if (mysql_error())
+		if (mysqli_error(db::getInstance()->connection))
 		{
 			send_status(500, 'Internal Server Error');
-			die('{"error":"undo failed: ' . addslashes(mysql_error()) . '"}');
+			die('{"error":"undo failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 		}
 
 		echo json_encode(array(
 			'ok'      => true,
-			'removed' => (mysql_affected_rows() > 0)
+			'removed' => (mysqli_affected_rows(db::getInstance()->connection) > 0)
 		));
 		exit;
 	}
@@ -145,7 +145,7 @@
 	$rowLo = null;
 	$rowHi = null;
 
-	$resLo = mysql_query(
+	$resLo = mysqli_query(db::getInstance()->connection, 
 		'SELECT cal.start AS start_dt, cal.end AS end_dt FROM calendars cal' .
 		' WHERE cal.type = 2 AND cal.user = ' . $userID .
 		' AND cal.call = ' . $lo . ' LIMIT 1'
@@ -153,12 +153,12 @@
 	if ($resLo === false)
 	{
 		send_status(500, 'Internal Server Error');
-		die('{"error":"calendar lookup failed: ' . addslashes(mysql_error()) . '"}');
+		die('{"error":"calendar lookup failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 	}
-	if (mysql_num_rows($resLo) > 0)
-		$rowLo = mysql_fetch_object($resLo);
+	if (mysqli_num_rows($resLo) > 0)
+		$rowLo = mysqli_fetch_object($resLo);
 
-	$resHi = mysql_query(
+	$resHi = mysqli_query(db::getInstance()->connection, 
 		'SELECT cal.start AS start_dt, cal.end AS end_dt FROM calendars cal' .
 		' WHERE cal.type = 2 AND cal.user = ' . $userID .
 		' AND cal.call = ' . $hi . ' LIMIT 1'
@@ -166,10 +166,10 @@
 	if ($resHi === false)
 	{
 		send_status(500, 'Internal Server Error');
-		die('{"error":"calendar lookup failed: ' . addslashes(mysql_error()) . '"}');
+		die('{"error":"calendar lookup failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 	}
-	if (mysql_num_rows($resHi) > 0)
-		$rowHi = mysql_fetch_object($resHi);
+	if (mysqli_num_rows($resHi) > 0)
+		$rowHi = mysqli_fetch_object($resHi);
 
 	if (!$rowLo || !$rowHi)
 	{
@@ -216,7 +216,7 @@
 	/* the client is never told an acked_at a second off what actually landed. */
 	$now = time();
 
-	mysql_query(
+	mysqli_query(db::getInstance()->connection, 
 		'DELETE FROM call_clash_ack' .
 		' WHERE userID='   . $userID .
 		' AND callID_a='   . $lo .
@@ -224,7 +224,7 @@
 		' AND rule_no='    . $rule
 	);
 
-	mysql_query(
+	mysqli_query(db::getInstance()->connection, 
 		'INSERT INTO call_clash_ack' .
 		' (userID, callID_a, callID_b, rule_no, fingerprint, acked_at, acked_by, note)' .
 		' VALUES (' .
@@ -239,10 +239,10 @@
 		')'
 	);
 
-	if (mysql_error())
+	if (mysqli_error(db::getInstance()->connection))
 	{
 		send_status(500, 'Internal Server Error');
-		die('{"error":"ack failed: ' . addslashes(mysql_error()) . '"}');
+		die('{"error":"ack failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 	}
 
 	echo json_encode(array(

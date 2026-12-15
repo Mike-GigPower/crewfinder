@@ -185,7 +185,7 @@
 		/* give. A listing that showed rows the resolver ignores would send ops
 		/* looking for a fault that is not there. */
 
-		$res   = mysql_query("SELECT s.id, s.boss_call, s.child_call,
+		$res   = mysqli_query(db::getInstance()->connection, "SELECT s.id, s.boss_call, s.child_call,
 		                             cb.call_name AS boss_call_name,
 		                             cc.call_name AS child_call_name,
 		                             s.created, s.created_by
@@ -199,7 +199,7 @@
 
 		if ($res !== false)
 		{
-			while ($row = mysql_fetch_object($res))
+			while ($row = mysqli_fetch_object($res))
 			{
 				$edges[] = array(
 					'id'              => (int) $row->id,
@@ -279,20 +279,20 @@
 		/* all calls must exist and share one booking */
 
 		$all = array_merge(array($boss), $children);
-		$res = mysql_query("SELECT id, bookingID, call_name
+		$res = mysqli_query(db::getInstance()->connection, "SELECT id, bookingID, call_name
 		                    FROM calls WHERE id IN (" . implode(',', $all) . ")");
 
 		if ($res === false)
 		{
 			send_status(500, 'Internal Server Error');
-			die('{"error":"calls lookup failed: ' . addslashes(mysql_error()) . '"}');
+			die('{"error":"calls lookup failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 		}
 
 		$info      = array();
 		$bookingID = null;
 		$errors    = array();
 
-		while ($row = mysql_fetch_object($res))
+		while ($row = mysqli_fetch_object($res))
 		{
 			$info[(int) $row->id] = $row;
 
@@ -369,17 +369,17 @@
 
 		$bossCancelled = false;
 
-		$bcres = mysql_query("SELECT " . goat_sg_cancelled_sql('c') . " AS cancelled_at
+		$bcres = mysqli_query(db::getInstance()->connection, "SELECT " . goat_sg_cancelled_sql('c') . " AS cancelled_at
 		                      FROM calls c WHERE c.id = " . (int) $boss . " LIMIT 1");
 
 		if ($bcres === false)
 		{
 			send_status(500, 'Internal Server Error');
-			echo json_encode(array('error' => 'boss call lookup failed: ' . mysql_error()));
+			echo json_encode(array('error' => 'boss call lookup failed: ' . mysqli_error(db::getInstance()->connection)));
 			die();
 		}
 
-		$bcrow = mysql_fetch_object($bcres);
+		$bcrow = mysqli_fetch_object($bcres);
 
 		if ($bcrow && $bcrow->cancelled_at !== null && (int) $bcrow->cancelled_at > 0)
 		{
@@ -424,7 +424,7 @@
 		/* it trains ops to click through the interstitial that also carries the
 		/* reassignment warning. */
 
-		$cres = mysql_query("SELECT ccm.crewmapID FROM call_crew_map ccm
+		$cres = mysqli_query(db::getInstance()->connection, "SELECT ccm.crewmapID FROM call_crew_map ccm
 		                     WHERE ccm.callID = " . $boss . "
 		                       AND ccm.status = 5
 		                     LIMIT 1");
@@ -432,10 +432,10 @@
 		if ($cres === false)
 		{
 			send_status(500, 'Internal Server Error');
-			die('{"error":"confirmed-crew lookup failed: ' . addslashes(mysql_error()) . '"}');
+			die('{"error":"confirmed-crew lookup failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 		}
 
-		if (!mysql_fetch_object($cres))
+		if (!mysqli_fetch_object($cres))
 		{
 			$warnings[] = array(
 				'type'      => 'no_confirmed_boss',
@@ -450,7 +450,7 @@
 		/* dangling edge raises no warning naming a call that no longer exists —
 		/* the upsert below overwrites it either way. */
 
-		$rres = mysql_query("SELECT s.child_call, s.boss_call, cb.call_name AS boss_call_name
+		$rres = mysqli_query(db::getInstance()->connection, "SELECT s.child_call, s.boss_call, cb.call_name AS boss_call_name
 		                     FROM call_supervision s
 		                     INNER JOIN calls cb ON cb.id = s.boss_call
 		                     WHERE s.child_call IN (" . implode(',', $children) . ")
@@ -458,7 +458,7 @@
 
 		if ($rres !== false)
 		{
-			while ($rrow = mysql_fetch_object($rres))
+			while ($rrow = mysqli_fetch_object($rres))
 			{
 				$c = (int) $rrow->child_call;
 
@@ -518,7 +518,7 @@
 
 		foreach ($children as $c)
 		{
-			mysql_query("INSERT INTO call_supervision
+			mysqli_query(db::getInstance()->connection, "INSERT INTO call_supervision
 			             (booking_id, boss_call, child_call, created, created_by" . ($auto ? ", `auto`" : "") . ")
 			             VALUES (" . $bookingID . ", " . $boss . ", " . $c . ",
 			                     " . $now . ", " . $actor . ($auto ? ", 0" : "") . ")
@@ -529,10 +529,10 @@
 			               created_by = VALUES(created_by)" . ($auto ? ",
 			               `auto`     = VALUES(`auto`)" : ""));
 
-			if (mysql_error())
+			if (mysqli_error(db::getInstance()->connection))
 			{
 				send_status(500, 'Internal Server Error');
-				die('{"error":"supervision insert failed: ' . addslashes(mysql_error()) . '"}');
+				die('{"error":"supervision insert failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 			}
 
 			$set[] = $c;
@@ -551,11 +551,11 @@
 
 		if (goat_sg_have_no_crew_boss())
 		{
-			mysql_query("DELETE FROM call_no_crew_boss WHERE callID IN (" . implode(',', $set) . ")");
+			mysqli_query(db::getInstance()->connection, "DELETE FROM call_no_crew_boss WHERE callID IN (" . implode(',', $set) . ")");
 
-			if (mysql_error())
+			if (mysqli_error(db::getInstance()->connection))
 			{
-				$markerError = 'No Crew Boss marker not cleared: ' . mysql_error();
+				$markerError = 'No Crew Boss marker not cleared: ' . mysqli_error(db::getInstance()->connection);
 			}
 		}
 
@@ -579,11 +579,11 @@
 		/* two or more Team Leads (slice G). Names come from `calls`. */
 
 		$cinfo = array();
-		$cnres = mysql_query("SELECT id, call_name FROM calls WHERE id IN (" . implode(',', $children) . ")");
+		$cnres = mysqli_query(db::getInstance()->connection, "SELECT id, call_name FROM calls WHERE id IN (" . implode(',', $children) . ")");
 
 		if ($cnres !== false)
 		{
-			while ($cn = mysql_fetch_object($cnres))
+			while ($cn = mysqli_fetch_object($cnres))
 			{
 				$cinfo[(int) $cn->id] = $cn;
 			}
@@ -595,13 +595,13 @@
 		/* for that child to be unsupervised and it is. Ids are already
 		/* (int)-cast by the parsing above. */
 
-		mysql_query("DELETE FROM call_supervision
+		mysqli_query(db::getInstance()->connection, "DELETE FROM call_supervision
 		             WHERE child_call IN (" . implode(',', $children) . ")");
 
-		if (mysql_error())
+		if (mysqli_error(db::getInstance()->connection))
 		{
 			send_status(500, 'Internal Server Error');
-			die('{"error":"supervision delete failed: ' . addslashes(mysql_error()) . '"}');
+			die('{"error":"supervision delete failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 		}
 
 		/*
@@ -624,18 +624,18 @@
 
 		if (goat_sg_have_no_crew_boss())
 		{
-			$bres = mysql_query("SELECT id, bookingID AS booking_id FROM calls
+			$bres = mysqli_query(db::getInstance()->connection, "SELECT id, bookingID AS booking_id FROM calls
 			                     WHERE id IN (" . implode(',', $children) . ")");
 
 			if ($bres === false)
 			{
-				$markerError = 'No Crew Boss check failed: ' . mysql_error();
+				$markerError = 'No Crew Boss check failed: ' . mysqli_error(db::getInstance()->connection);
 			}
 			else
 			{
 				$byBooking = array();
 
-				while ($brow = mysql_fetch_object($bres))
+				while ($brow = mysqli_fetch_object($bres))
 				{
 					$byBooking[(int) $brow->booking_id][] = (int) $brow->id;
 				}
@@ -659,15 +659,15 @@
 							continue;
 						}
 
-						mysql_query("INSERT INTO call_no_crew_boss (callID, set_by, set_at)
+						mysqli_query(db::getInstance()->connection, "INSERT INTO call_no_crew_boss (callID, set_by, set_at)
 						             VALUES (" . $kid . ", " . $actor . ", " . $now . ")
 						             ON DUPLICATE KEY UPDATE
 						               set_by = VALUES(set_by),
 						               set_at = VALUES(set_at)");
 
-						if (mysql_error())
+						if (mysqli_error(db::getInstance()->connection))
 						{
-							$markerError = 'No Crew Boss marker not saved for call ' . $kid . ': ' . mysql_error();
+							$markerError = 'No Crew Boss marker not saved for call ' . $kid . ': ' . mysqli_error(db::getInstance()->connection);
 							continue;
 						}
 

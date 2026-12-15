@@ -38,8 +38,8 @@
 		goat_json_error(403, 'Admin only');
 	}
 
-	$dbres = mysql_query("SELECT DATABASE() AS d");
-	$dbrow = ($dbres === false) ? false : mysql_fetch_object($dbres);
+	$dbres = mysqli_query(db::getInstance()->connection, "SELECT DATABASE() AS d");
+	$dbrow = ($dbres === false) ? false : mysqli_fetch_object($dbres);
 
 	if (!$dbrow || (string) $dbrow->d !== 'smartst_test')
 	{

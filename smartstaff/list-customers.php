@@ -25,13 +25,13 @@
 
 	$customers = array();
 	$sql = "SELECT id, customer_name, active FROM customers ORDER BY customer_name ASC";
-	$res = mysql_query($sql);
+	$res = mysqli_query(db::getInstance()->connection, $sql);
 	if ($res === false)
 	{
 		http_response_code(500);
-		die('{"error":"customers query failed: ' . addslashes(mysql_error()) . '"}');
+		die('{"error":"customers query failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 	}
-	while ($row = mysql_fetch_object($res))
+	while ($row = mysqli_fetch_object($res))
 	{
 		$customers[] = array(
 			'id'     => (int) $row->id,

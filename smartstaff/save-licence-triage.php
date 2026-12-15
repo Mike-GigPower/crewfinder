@@ -58,19 +58,19 @@
 		die('{"ok":false,"error":"missing id"}');
 	}
 
-	$res = mysql_query(
+	$res = mysqli_query(db::getInstance()->connection, 
 		"SELECT `user`, `type`, pdf_file, has_image, date_certified, date_expiry, venue
 		 FROM user_licenses
 		 WHERE id = " . $id . " LIMIT 1"
 	);
 
-	if ($res === false || mysql_num_rows($res) === 0)
+	if ($res === false || mysqli_num_rows($res) === 0)
 	{
 		http_response_code(404);
 		die('{"ok":false,"error":"not found"}');
 	}
 
-	$rowObj = mysql_fetch_object($res);
+	$rowObj = mysqli_fetch_object($res);
 
 	$venue = $rowObj->venue;
 	if (!($venue === null || $venue === '' || $venue === '0' || $venue === 0))
@@ -141,7 +141,7 @@
 	    && preg_match('/^\d{4}-\d{2}-\d{2}$/', trim($_POST['date_expiry'])))
 	{
 		$hasExpiry = true;
-		$expirySql = "'" . mysql_real_escape_string(trim($_POST['date_expiry'])) . "'";
+		$expirySql = "'" . mysqli_real_escape_string(db::getInstance()->connection, trim($_POST['date_expiry'])) . "'";
 	}
 
 	/*
@@ -156,7 +156,7 @@
 	    && preg_match('/^\d{4}-\d{2}-\d{2}$/', trim($_POST['date_certified'])))
 	{
 		$hasCert     = true;
-		$certPostSql = "'" . mysql_real_escape_string(trim($_POST['date_certified'])) . "'";
+		$certPostSql = "'" . mysqli_real_escape_string(db::getInstance()->connection, trim($_POST['date_certified'])) . "'";
 	}
 
 	/*
@@ -166,11 +166,11 @@
 
 	if (count($codes) === 0)
 	{
-		mysql_query(
+		mysqli_query(db::getInstance()->connection, 
 			"UPDATE user_licenses SET type_triaged = 2 WHERE id = " . $id
 		);
 
-		if (mysql_error() !== '')
+		if (mysqli_error(db::getInstance()->connection) !== '')
 		{
 			http_response_code(500);
 			die('{"ok":false,"error":"update failed"}');
@@ -190,17 +190,17 @@
 	/* new dates if they were supplied. `type` stays as the original raw string — it
 	/* is the audit trail of what the card literally said. */
 
-	$firstEsc  = mysql_real_escape_string($codes[0]);
+	$firstEsc  = mysqli_real_escape_string(db::getInstance()->connection, $codes[0]);
 	$setExpiry = $hasExpiry ? (", date_expiry = " . $expirySql) : '';
 	$setCert   = $hasCert ? (", date_certified = " . $certPostSql) : '';
 
-	mysql_query(
+	mysqli_query(db::getInstance()->connection, 
 		"UPDATE user_licenses
 		 SET type_canonical = '" . $firstEsc . "', type_triaged = 1" . $setExpiry . $setCert . "
 		 WHERE id = " . $id
 	);
 
-	if (mysql_error() !== '')
+	if (mysqli_error(db::getInstance()->connection) !== '')
 	{
 		http_response_code(500);
 		die('{"ok":false,"error":"update failed"}');
@@ -215,18 +215,18 @@
 	/* rather than only the one updated in place. */
 
 	$user     = (int) $rowObj->user;
-	$typeEsc  = mysql_real_escape_string($rowObj->type);
+	$typeEsc  = mysqli_real_escape_string(db::getInstance()->connection, $rowObj->type);
 	$hasImage = (int) $rowObj->has_image;
 
 	$pdfSql = 'NULL';
 	if ($rowObj->pdf_file !== null && $rowObj->pdf_file !== '')
-		$pdfSql = "'" . mysql_real_escape_string($rowObj->pdf_file) . "'";
+		$pdfSql = "'" . mysqli_real_escape_string(db::getInstance()->connection, $rowObj->pdf_file) . "'";
 
 	$certSql = 'NULL';
 	if ($hasCert)
 		$certSql = $certPostSql;
 	else if ($rowObj->date_certified !== null && $rowObj->date_certified !== '0000-00-00')
-		$certSql = "'" . mysql_real_escape_string($rowObj->date_certified) . "'";
+		$certSql = "'" . mysqli_real_escape_string(db::getInstance()->connection, $rowObj->date_certified) . "'";
 
 	if ($hasExpiry)
 	{
@@ -234,7 +234,7 @@
 	}
 	else if ($rowObj->date_expiry !== null && $rowObj->date_expiry !== '0000-00-00')
 	{
-		$copyExpirySql = "'" . mysql_real_escape_string($rowObj->date_expiry) . "'";
+		$copyExpirySql = "'" . mysqli_real_escape_string(db::getInstance()->connection, $rowObj->date_expiry) . "'";
 	}
 	else
 	{
@@ -246,22 +246,22 @@
 	$i = 1;
 	while ($i < count($codes))
 	{
-		$codeEsc = mysql_real_escape_string($codes[$i]);
+		$codeEsc = mysqli_real_escape_string(db::getInstance()->connection, $codes[$i]);
 
-		mysql_query(
+		mysqli_query(db::getInstance()->connection, 
 			"INSERT INTO user_licenses
 			 (`user`, `type`, type_canonical, type_triaged, pdf_file, has_image, date_certified, date_expiry)
 			 VALUES (" . $user . ", '" . $typeEsc . "', '" . $codeEsc . "', 1, "
 			 . $pdfSql . ", " . $hasImage . ", " . $certSql . ", " . $copyExpirySql . ")"
 		);
 
-		if (mysql_error() !== '')
+		if (mysqli_error(db::getInstance()->connection) !== '')
 		{
 			http_response_code(500);
 			die('{"ok":false,"error":"insert failed"}');
 		}
 
-		$inserted[] = (int) mysql_insert_id();
+		$inserted[] = (int) mysqli_insert_id(db::getInstance()->connection);
 
 		$i = $i + 1;
 	}

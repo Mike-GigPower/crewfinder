@@ -85,12 +85,12 @@
 		ORDER BY calls.start_date ASC, calls.start_time ASC
 	";
 
-	$res = mysql_query($sql);
+	$res = mysqli_query(db::getInstance()->connection, $sql);
 
 	if ($res === false)
 	{
 		http_response_code(500);
-		die('{"error":"offers query failed: ' . addslashes(mysql_error()) . '"}');
+		die('{"error":"offers query failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 	}
 
 	/* Melbourne "now" for the started-check. time() is an absolute epoch, and
@@ -111,7 +111,7 @@
 	$startedGroups = array();
 	$startedCalls  = array();
 
-	while ($row = mysql_fetch_object($res))
+	while ($row = mysqli_fetch_object($res))
 	{
 		$dateStr    = date('Y-m-d', (int) $row->start_date);
 
@@ -166,14 +166,14 @@
 
 	$calloutCalls = array();
 
-	$cres = mysql_query("SELECT cm.callID
+	$cres = mysqli_query(db::getInstance()->connection, "SELECT cm.callID
 	                     FROM call_callout_member cm
 	                     INNER JOIN call_callout co ON co.id = cm.callout_id AND co.closed_at IS NULL
 	                     WHERE cm.userID = " . (int) $userID);
 
 	if ($cres !== false)
 	{
-		while ($crow = mysql_fetch_object($cres))
+		while ($crow = mysqli_fetch_object($cres))
 		{
 			$calloutCalls[(int) $crow->callID] = true;
 		}

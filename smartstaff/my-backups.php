@@ -99,17 +99,17 @@
 		ORDER BY calls.start_date ASC, calls.start_time ASC
 	";
 
-	$res = mysql_query($sql);
+	$res = mysqli_query(db::getInstance()->connection, $sql);
 
 	if ($res === false)
 	{
 		http_response_code(500);
-		die('{"error":"backups query failed: ' . addslashes(mysql_error()) . '"}');
+		die('{"error":"backups query failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 	}
 
 	$backups = array();
 
-	while ($row = mysql_fetch_object($res))
+	while ($row = mysqli_fetch_object($res))
 	{
 		$dateStr    = date('Y-m-d', (int) $row->start_date);
 		$startUnix  = strtotime($dateStr . ' ' . $row->start_time);

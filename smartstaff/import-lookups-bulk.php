@@ -63,13 +63,13 @@
 	        FROM customers
 	        WHERE active = 1
 	        ORDER BY customer_name ASC";
-	$res = mysql_query($sql);
+	$res = mysqli_query(db::getInstance()->connection, $sql);
 	if ($res === false)
 	{
 		http_response_code(500);
-		die('{"error":"customers query failed: ' . addslashes(mysql_error()) . '"}');
+		die('{"error":"customers query failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 	}
-	while ($row = mysql_fetch_object($res))
+	while ($row = mysqli_fetch_object($res))
 	{
 		$customers[] = array(
 			'id'       => (int) $row->id,
@@ -90,13 +90,13 @@
 	        FROM venues
 	        WHERE active = 1
 	        ORDER BY venue ASC";
-	$res = mysql_query($sql);
+	$res = mysqli_query(db::getInstance()->connection, $sql);
 	if ($res === false)
 	{
 		http_response_code(500);
-		die('{"error":"venues query failed: ' . addslashes(mysql_error()) . '"}');
+		die('{"error":"venues query failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 	}
-	while ($row = mysql_fetch_object($res))
+	while ($row = mysqli_fetch_object($res))
 	{
 		$venues[] = array(
 			'id'            => (int) $row->id,
@@ -116,13 +116,13 @@
 	        FROM users
 	        WHERE usergroupID = 4 AND active = '1'
 	        ORDER BY lastname ASC, firstname ASC";
-	$res = mysql_query($sql);
+	$res = mysqli_query(db::getInstance()->connection, $sql);
 	if ($res === false)
 	{
 		http_response_code(500);
-		die('{"error":"contacts query failed: ' . addslashes(mysql_error()) . '"}');
+		die('{"error":"contacts query failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 	}
-	while ($row = mysql_fetch_object($res))
+	while ($row = mysqli_fetch_object($res))
 	{
 		/* "Lastname, Firstname" — matches the old /contacts scrape and the
 		/* "Last, First" form that fuzzy_match already token-sorts against. */
@@ -148,13 +148,13 @@
 
 	$customer_map = array();
 	$sql = "SELECT customerID, userID, `default` FROM customer_map";
-	$res = mysql_query($sql);
+	$res = mysqli_query(db::getInstance()->connection, $sql);
 	if ($res === false)
 	{
 		http_response_code(500);
-		die('{"error":"customer_map query failed: ' . addslashes(mysql_error()) . '"}');
+		die('{"error":"customer_map query failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 	}
-	while ($row = mysql_fetch_object($res))
+	while ($row = mysqli_fetch_object($res))
 	{
 		$customer_map[] = array(
 			'customer_id' => (int) $row->customerID,

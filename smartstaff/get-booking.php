@@ -64,14 +64,14 @@
 	        WHERE b.id = " . $bookingID . "
 	        LIMIT 1";
 
-	$res = mysql_query($sql);
+	$res = mysqli_query(db::getInstance()->connection, $sql);
 	if ($res === false)
 	{
 		http_response_code(500);
-		die('{"error":"booking query failed: ' . addslashes(mysql_error()) . '"}');
+		die('{"error":"booking query failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 	}
 
-	$b = mysql_fetch_object($res);
+	$b = mysqli_fetch_object($res);
 	if (!$b)
 	{
 		http_response_code(404);
@@ -117,8 +117,8 @@
 
 		if ($has === null)
 		{
-			$r   = mysql_query("SHOW COLUMNS FROM calls LIKE 'cancelled_at'");
-			$has = ($r !== false && mysql_num_rows($r) > 0);
+			$r   = mysqli_query(db::getInstance()->connection, "SHOW COLUMNS FROM calls LIKE 'cancelled_at'");
+			$has = ($r !== false && mysqli_num_rows($r) > 0);
 		}
 
 		return $has;
@@ -130,8 +130,8 @@
 
 		if ($has === null)
 		{
-			$r   = mysql_query("SHOW COLUMNS FROM call_crew_map LIKE 'prev_status'");
-			$has = ($r !== false && mysql_num_rows($r) > 0);
+			$r   = mysqli_query(db::getInstance()->connection, "SHOW COLUMNS FROM call_crew_map LIKE 'prev_status'");
+			$has = ($r !== false && mysqli_num_rows($r) > 0);
 		}
 
 		return $has;
@@ -153,8 +153,8 @@
 
 		if ($has === null)
 		{
-			$r   = mysql_query("SHOW TABLES LIKE 'call_standby_leave'");
-			$has = ($r !== false && mysql_num_rows($r) > 0);
+			$r   = mysqli_query(db::getInstance()->connection, "SHOW TABLES LIKE 'call_standby_leave'");
+			$has = ($r !== false && mysqli_num_rows($r) > 0);
 		}
 
 		return $has;
@@ -185,12 +185,12 @@
 
 	$modeSel = goat_feeds_have_mode() ? 'mode' : "'locked' AS mode";
 
-	$fres = mysql_query("SELECT source_call, target_call, " . $modeSel . "
+	$fres = mysqli_query(db::getInstance()->connection, "SELECT source_call, target_call, " . $modeSel . "
 	                     FROM call_feeds WHERE booking_id = " . $bookingID);
 
 	if ($fres !== false)
 	{
-		while ($frow = mysql_fetch_object($fres))
+		while ($frow = mysqli_fetch_object($fres))
 		{
 			$s = (int) $frow->source_call;
 			$t = (int) $frow->target_call;
@@ -265,7 +265,7 @@
 
 	$autoSel = goat_sg_have_supervision_auto() ? ", s.`auto` AS auto" : ", 0 AS auto";
 
-	$sres = mysql_query("SELECT s.boss_call, s.child_call" . $autoSel . "
+	$sres = mysqli_query(db::getInstance()->connection, "SELECT s.boss_call, s.child_call" . $autoSel . "
 	                     FROM call_supervision s
 	                     INNER JOIN calls cb ON cb.id = s.boss_call
 	                     INNER JOIN calls cc ON cc.id = s.child_call
@@ -274,7 +274,7 @@
 
 	if ($sres !== false)
 	{
-		while ($srow = mysql_fetch_object($sres))
+		while ($srow = mysqli_fetch_object($sres))
 		{
 			$bc = (int) $srow->boss_call;
 			$cc = (int) $srow->child_call;
@@ -303,20 +303,20 @@
 
 	if (goat_sg_have_no_crew_boss())
 	{
-		$mres = mysql_query("SELECT n.callID AS call_id, n.set_by AS set_by, n.set_at AS set_at
+		$mres = mysqli_query(db::getInstance()->connection, "SELECT n.callID AS call_id, n.set_by AS set_by, n.set_at AS set_at
 		                     FROM call_no_crew_boss n
 		                     INNER JOIN calls c ON c.id = n.callID
 		                     WHERE c.bookingID = " . $bookingID);
 
 		if ($mres === false)
 		{
-			error_log('get-booking: no-crew-boss lookup failed: ' . mysql_error());
+			error_log('get-booking: no-crew-boss lookup failed: ' . mysqli_error(db::getInstance()->connection));
 		}
 		else
 		{
 			$setBy = array();
 
-			while ($mrow = mysql_fetch_object($mres))
+			while ($mrow = mysqli_fetch_object($mres))
 			{
 				$markOf[(int) $mrow->call_id] = array('set_by' => (int) $mrow->set_by, 'set_at' => (int) $mrow->set_at);
 				$setBy[] = (int) $mrow->set_by;
@@ -390,7 +390,7 @@
 	$calloutOf     = array();
 	$calloutMember = array();
 
-	$cores = mysql_query("SELECT co.id, co.callID, co.opened_at, co.places,
+	$cores = mysqli_query(db::getInstance()->connection, "SELECT co.id, co.callID, co.opened_at, co.places,
 	                             COUNT(cm.id)                                       AS asked,
 	                             COUNT(CASE WHEN cm.outcome = 'confirmed' THEN 1 END) AS confirmed,
 	                             COUNT(CASE WHEN cm.outcome = 'declined'  THEN 1 END) AS declined,
@@ -403,7 +403,7 @@
 
 	if ($cores !== false)
 	{
-		while ($co = mysql_fetch_object($cores))
+		while ($co = mysqli_fetch_object($cores))
 		{
 			$calloutOf[(int) $co->callID] = array(
 				'id'        => (int) $co->id,
@@ -417,14 +417,14 @@
 		}
 	}
 
-	$cmres = mysql_query("SELECT cm.callID, cm.userID
+	$cmres = mysqli_query(db::getInstance()->connection, "SELECT cm.callID, cm.userID
 	                      FROM call_callout_member cm
 	                      INNER JOIN call_callout co ON co.id = cm.callout_id AND co.closed_at IS NULL
 	                      INNER JOIN calls c ON c.id = cm.callID AND c.bookingID = " . $bookingID);
 
 	if ($cmres !== false)
 	{
-		while ($cm = mysql_fetch_object($cmres))
+		while ($cm = mysqli_fetch_object($cmres))
 		{
 			$calloutMember[(int) $cm->callID][(int) $cm->userID] = true;
 		}
@@ -515,19 +515,19 @@
 	$avUsers = array();   /* userID -> true, for the checked rows */
 	$avDays  = array();   /* calls.start_date -> true, calls with a checked row */
 
-	$avRes = mysql_query("SELECT id, start_date, start_time, est_length
+	$avRes = mysqli_query(db::getInstance()->connection, "SELECT id, start_date, start_time, est_length
 	                      FROM calls WHERE bookingID = " . $bookingID);
 
 	if ($avRes === false)
 	{
-		error_log('get-booking: busy lookup failed: ' . mysql_error());
+		error_log('get-booking: busy lookup failed: ' . mysqli_error(db::getInstance()->connection));
 		error_log('get-booking: unavail lookup failed: (calls not read)');
 		$busyKnown    = false;
 		$unavailKnown = false;
 	}
 	else
 	{
-		while ($avRow = mysql_fetch_object($avRes))
+		while ($avRow = mysqli_fetch_object($avRes))
 		{
 			$avW = goat_clash_window($avRow);
 			$avCalls[(int) $avRow->id] = array($avW[0], $avW[1], (int) $avRow->start_date);
@@ -536,20 +536,20 @@
 
 	if ($busyKnown && count($avCalls))
 	{
-		$avRes = mysql_query("SELECT callID, userID FROM call_crew_map
+		$avRes = mysqli_query(db::getInstance()->connection, "SELECT callID, userID FROM call_crew_map
 		                      WHERE callID IN (" . implode(',', array_keys($avCalls)) . ")
 		                        AND status IN (0, 1, 6, 10, 13)");
 
 		if ($avRes === false)
 		{
-			error_log('get-booking: busy lookup failed: ' . mysql_error());
+			error_log('get-booking: busy lookup failed: ' . mysqli_error(db::getInstance()->connection));
 			error_log('get-booking: unavail lookup failed: (checked rows not read)');
 			$busyKnown    = false;
 			$unavailKnown = false;
 		}
 		else
 		{
-			while ($avRow = mysql_fetch_object($avRes))
+			while ($avRow = mysqli_fetch_object($avRes))
 			{
 				$avCid = (int) $avRow->callID;
 				$avUid = (int) $avRow->userID;
@@ -604,7 +604,7 @@
 
 		/* ---- 3. confirmed elsewhere ---- */
 
-		$avRes = mysql_query("SELECT o.userID AS user_id,
+		$avRes = mysqli_query(db::getInstance()->connection, "SELECT o.userID AS user_id,
 		                             oc.id AS call_id, oc.bookingID AS booking_id, oc.call_name, ob.name AS booking_name,
 		                             oc.start_date, oc.start_time, oc.est_length
 		                      FROM calls oc
@@ -614,14 +614,14 @@
 
 		if ($avRes === false)
 		{
-			error_log('get-booking: busy lookup failed: ' . mysql_error());
+			error_log('get-booking: busy lookup failed: ' . mysqli_error(db::getInstance()->connection));
 			$busyKnown = false;
 		}
 		else
 		{
 			$avConf = array();   /* userID -> [confirmed shift] */
 
-			while ($avRow = mysql_fetch_object($avRes))
+			while ($avRow = mysqli_fetch_object($avRes))
 			{
 				$avUid = (int) $avRow->user_id;
 
@@ -671,7 +671,7 @@
 
 		/* ---- 4. unavailable ---- */
 
-		$avRes = mysql_query("SELECT cal.id AS cal_id, cal.user AS user_id,
+		$avRes = mysqli_query(db::getInstance()->connection, "SELECT cal.id AS cal_id, cal.user AS user_id,
 		                             cal.start AS u_start, cal.end AS u_end, cal.title AS u_title
 		                      FROM calendars cal
 		                      WHERE cal.type = 1
@@ -680,14 +680,14 @@
 
 		if ($avRes === false)
 		{
-			error_log('get-booking: unavail lookup failed: ' . mysql_error());
+			error_log('get-booking: unavail lookup failed: ' . mysqli_error(db::getInstance()->connection));
 			$unavailKnown = false;
 		}
 		else
 		{
 			$avUn = array();   /* userID -> [unavailability] */
 
-			while ($avRow = mysql_fetch_object($avRes))
+			while ($avRow = mysqli_fetch_object($avRes))
 			{
 				$avUid = (int) $avRow->user_id;
 
@@ -754,14 +754,14 @@
 	}
 
 	$calls = array();
-	$cres = mysql_query("SELECT id, call_name, start_date, start_time, est_length, required, notes, link_group" . $callCancelSel . "
+	$cres = mysqli_query(db::getInstance()->connection, "SELECT id, call_name, start_date, start_time, est_length, required, notes, link_group" . $callCancelSel . "
 	                     FROM calls
 	                     WHERE bookingID = " . $bookingID . "
 	                     ORDER BY start_date ASC, start_time ASC");
 
 	if ($cres !== false)
 	{
-		while ($call = mysql_fetch_object($cres))
+		while ($call = mysqli_fetch_object($cres))
 		{
 			$callID    = (int) $call->id;
 			$crew      = array();
@@ -788,7 +788,7 @@
 			                   ON lsx.userID = call_crew_map.userID'
 			        : '';
 
-			$crres = mysql_query("SELECT users.id, users.firstname, users.lastname, users.mobile, users.phone,
+			$crres = mysqli_query(db::getInstance()->connection, "SELECT users.id, users.firstname, users.lastname, users.mobile, users.phone,
 			                             users.ein, users.email,
 			                             call_crew_map.status, call_crew_map.is_call_boss" . $prevSel . $paidSel . ",
 			                             cca.id AS change_ack_id,
@@ -813,7 +813,7 @@
 
 			if ($crres !== false)
 			{
-				while ($cr = mysql_fetch_object($crres))
+				while ($cr = mysqli_fetch_object($crres))
 				{
 					$st        = (int) $cr->status;
 					$statusStr = isset($crewStatusMap[$st]) ? $crewStatusMap[$st] : 'unconfirmed';

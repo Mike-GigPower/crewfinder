@@ -181,11 +181,11 @@
 		ORDER BY c.start_date ASC, c.start_time ASC
 	";
 
-	$result = mysql_query($sql);
+	$result = mysqli_query(db::getInstance()->connection, $sql);
 
 	if ($result === false)
 	{
-		goat_json_error(500, 'query failed: ' . mysql_error());
+		goat_json_error(500, 'query failed: ' . mysqli_error(db::getInstance()->connection));
 	}
 
 	$acks = array();
@@ -203,7 +203,7 @@
 	$c_kind = array('change' => 0, 'promo' => 0);
 	$c_lead = array('under48' => 0, 'from48to168' => 0, 'over168' => 0);
 
-	while ($row = mysql_fetch_object($result))
+	while ($row = mysqli_fetch_object($result))
 	{
 		$status_i = (int) $row->status;
 

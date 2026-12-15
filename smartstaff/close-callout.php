@@ -64,7 +64,7 @@
 	}
 
 	$res = goat_callout_close((int) $open->id, 'ops');
-	$err = mysql_error();   /* before the unlock query clears it */
+	$err = mysqli_error(db::getInstance()->connection);   /* before the unlock query clears it */
 
 	goat_capacity_unlock();
 

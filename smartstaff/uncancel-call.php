@@ -121,7 +121,7 @@
 	*/
 	function q($str)
 	{
-		return "'" . mysql_real_escape_string((string) $str) . "'";
+		return "'" . mysqli_real_escape_string(db::getInstance()->connection, (string) $str) . "'";
 	}
 
 	/* ---- admin gate ----
@@ -253,7 +253,7 @@
 
 	$paidSel = $havePay ? (', ' . goat_ccm_cancel_paid_sql('') . ' AS paid_cancel') : ', 0 AS paid_cancel';
 
-	$res  = mysql_query(
+	$res  = mysqli_query(db::getInstance()->connection, 
 		'SELECT crewmapID, userID, status, prev_status' . $paidSel . '
 		   FROM call_crew_map
 		  WHERE callID = ' . $callID . ' AND status = 9'
@@ -262,10 +262,10 @@
 	if ($res === false)
 	{
 		send_status(500, 'Internal Server Error');
-		die('{"error":"roster read failed: ' . addslashes(mysql_error()) . '"}');
+		die('{"error":"roster read failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 	}
 
-	while ($row = mysql_fetch_object($res))
+	while ($row = mysqli_fetch_object($res))
 	{
 		$crew[] = $row;
 	}
@@ -343,10 +343,10 @@
 		/* -- so the bare word reaches SQL as the keyword, not as the string "NULL".
 		*/
 
-		if (mysql_error())
+		if (mysqli_error(db::getInstance()->connection))
 		{
 			send_status(500, 'Internal Server Error');
-			die('{"error":"crew restore failed: ' . addslashes(mysql_error()) . '"}');
+			die('{"error":"crew restore failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 		}
 
 		/*
@@ -400,10 +400,10 @@
 
 	$db->update('calls', $callSet, 'id=' . $callID);
 
-	if (mysql_error())
+	if (mysqli_error(db::getInstance()->connection))
 	{
 		send_status(500, 'Internal Server Error');
-		die('{"error":"call reinstate write failed: ' . addslashes(mysql_error()) . '"}');
+		die('{"error":"call reinstate write failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 	}
 
 	/* ---- respond ----

@@ -51,7 +51,7 @@
 		{
 			/* bookingID / venueID / venue_name added for goat_offer_warnings
 			/* (DESIGN-accept-warnings §4.1). Existing callers ignore them. */
-			$res = mysql_query("SELECT calls.id, calls.call_name,
+			$res = mysqli_query(db::getInstance()->connection, "SELECT calls.id, calls.call_name,
 			                           calls.start_date, calls.start_time, calls.est_length,
 			                           calls.bookingID AS booking_id,
 			                           bookings.name AS booking_name,
@@ -73,7 +73,7 @@
 
 			$out = array();
 
-			while ($r = mysql_fetch_object($res))
+			while ($r = mysqli_fetch_object($res))
 			{
 				$w = goat_clash_window($r);
 
@@ -115,7 +115,7 @@
 				return array();
 			}
 
-			$res = mysql_query("SELECT id, start_date, start_time, est_length
+			$res = mysqli_query(db::getInstance()->connection, "SELECT id, start_date, start_time, est_length
 			                    FROM calls
 			                    WHERE id IN (" . implode(',', $ids) . ")");
 
@@ -126,7 +126,7 @@
 
 			$hits = array();
 
-			while ($c = mysql_fetch_object($res))
+			while ($c = mysqli_fetch_object($res))
 			{
 				$w = goat_clash_window($c);
 
@@ -230,7 +230,7 @@
 				return array();
 			}
 
-			$res = mysql_query("SELECT calls.id, calls.call_name,
+			$res = mysqli_query(db::getInstance()->connection, "SELECT calls.id, calls.call_name,
 			                           calls.start_date, calls.start_time, calls.est_length,
 			                           calls.bookingID AS booking_id,
 			                           bookings.name AS booking_name,
@@ -248,7 +248,7 @@
 
 			$out = array();
 
-			while ($r = mysql_fetch_object($res))
+			while ($r = mysqli_fetch_object($res))
 			{
 				$w = goat_clash_window($r);
 

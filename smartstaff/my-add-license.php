@@ -77,17 +77,17 @@
 	if (isset($_POST['date_certified'])
 	    && preg_match('/^\d{4}-\d{2}-\d{2}$/', trim($_POST['date_certified'])))
 	{
-		$dateCertifiedSql = "'" . mysql_real_escape_string(trim($_POST['date_certified'])) . "'";
+		$dateCertifiedSql = "'" . mysqli_real_escape_string(db::getInstance()->connection, trim($_POST['date_certified'])) . "'";
 	}
 
 	$dateExpirySql = 'NULL';
 	if (isset($_POST['date_expiry'])
 	    && preg_match('/^\d{4}-\d{2}-\d{2}$/', trim($_POST['date_expiry'])))
 	{
-		$dateExpirySql = "'" . mysql_real_escape_string(trim($_POST['date_expiry'])) . "'";
+		$dateExpirySql = "'" . mysqli_real_escape_string(db::getInstance()->connection, trim($_POST['date_expiry'])) . "'";
 	}
 
-	$typeEsc = mysql_real_escape_string($type);
+	$typeEsc = mysqli_real_escape_string(db::getInstance()->connection, $type);
 
 	/*
 	/* idempotency — one row per (user, licence). If a row already exists, stop here:
@@ -99,7 +99,7 @@
 	/* type-only match would miss and duplicate. Match type_canonical when set; fall
 	/* back to raw type only for still-untriaged rows (type_canonical NULL). */
 
-	$existing = mysql_query(
+	$existing = mysqli_query(db::getInstance()->connection, 
 		"SELECT id FROM user_licenses
 		 WHERE `user` = " . $user . "
 		   AND (type_canonical = '" . $typeEsc . "'
@@ -107,7 +107,7 @@
 		 LIMIT 1"
 	);
 
-	if ($existing !== false && mysql_num_rows($existing) > 0)
+	if ($existing !== false && mysqli_num_rows($existing) > 0)
 	{
 		echo json_encode(array(
 			'ok'      => true,
@@ -164,7 +164,7 @@
 			die('{"ok":false,"error":"file write failed"}');
 		}
 
-		$pdfFileSql = "'" . mysql_real_escape_string($savedName) . "'";
+		$pdfFileSql = "'" . mysqli_real_escape_string(db::getInstance()->connection, $savedName) . "'";
 	}
 
 	/*
@@ -176,7 +176,7 @@
 	/* the 41-code catalogue above, so a crew self-add is already canonical and must
 	/* not enter the triage queue (type_canonical IS NULL / type_triaged = 0). */
 
-	mysql_query(
+	mysqli_query(db::getInstance()->connection, 
 		"INSERT INTO user_licenses (`user`, type, type_canonical, type_triaged, pdf_file, has_image, date_certified, date_expiry)
 		 VALUES (" . $user . ", '" . $typeEsc . "', '" . $typeEsc . "', 1, " . $pdfFileSql . ", 0, "
 		 . $dateCertifiedSql . ", " . $dateExpirySql . ")"
@@ -187,7 +187,7 @@
 	/* no-op). On error, delete any file we just wrote so a failed insert never
 	/* leaves an orphan referenced by no row. */
 
-	if (mysql_error() !== '')
+	if (mysqli_error(db::getInstance()->connection) !== '')
 	{
 		if ($savedPath !== null && is_file($savedPath))
 		{
@@ -197,7 +197,7 @@
 		die('{"ok":false,"error":"insert failed"}');
 	}
 
-	$newId = (int) mysql_insert_id();
+	$newId = (int) mysqli_insert_id(db::getInstance()->connection);
 
 	echo json_encode(array(
 		'ok'       => true,

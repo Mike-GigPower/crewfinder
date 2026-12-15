@@ -43,7 +43,7 @@
 		die('{"error":"missing user"}');
 	}
 
-	$res = mysql_query(
+	$res = mysqli_query(db::getInstance()->connection, 
 		"SELECT `id`, `doc_type`, `pdf_file`, `signed_at`, `version`, `created_ts`
 		 FROM `user_documents` WHERE `user` = " . $actingUser . "
 		 ORDER BY `doc_type` ASC"
@@ -57,7 +57,7 @@
 
 	$out = array();
 
-	while ($r = mysql_fetch_object($res))
+	while ($r = mysqli_fetch_object($res))
 	{
 		$out[] = array(
 			'id'         => (int) $r->id,

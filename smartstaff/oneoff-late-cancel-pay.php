@@ -116,7 +116,7 @@
 
 	function olcp_paid_rows($callID)
 	{
-		$res = mysql_query(
+		$res = mysqli_query(db::getInstance()->connection, 
 			"SELECT ccm.userID AS user_id, ccm.`on` AS on_time, ccm.`off` AS off_time,
 			        ccm.cancel_pay AS cancel_pay,
 			        u.firstname AS firstname, u.lastname AS lastname, u.ein AS ein
@@ -129,11 +129,11 @@
 		);
 
 		if ($res === false)
-			return mysql_error();
+			return mysqli_error(db::getInstance()->connection);
 
 		$rows = array();
 
-		while ($r = mysql_fetch_object($res))
+		while ($r = mysqli_fetch_object($res))
 		{
 			$rows[] = $r;
 		}
@@ -158,7 +158,7 @@
 			'crew'          => array()
 		);
 
-		$cres = mysql_query(
+		$cres = mysqli_query(db::getInstance()->connection, 
 			"SELECT id, call_name, call_locked, invoiceID, invoice_generated,
 			        payslips_generated, cancelled_at, cancel_pay, cancel_charge,
 			        cancel_times_confirmed_at, start_date, start_time, est_length
@@ -168,13 +168,13 @@
 		if ($cres === false)
 		{
 			$entry['result'] = 'error';
-			$entry['reason'] = 'call read failed: ' . mysql_error();
+			$entry['reason'] = 'call read failed: ' . mysqli_error(db::getInstance()->connection);
 			$out[] = $entry;
 			$fatal = true;
 			break;
 		}
 
-		$call = mysql_fetch_object($cres);
+		$call = mysqli_fetch_object($cres);
 
 		if (!$call)
 		{
@@ -234,16 +234,16 @@
 
 		/* 2. cancel_pay on those rows */
 
-		mysql_query(
+		mysqli_query(db::getInstance()->connection, 
 			"UPDATE call_crew_map SET cancel_pay = 1
 			  WHERE callID = " . (int) $callID . "
 			    AND status = 9 AND prev_status = 5"
 		);
 
-		if (mysql_error() !== '')
+		if (mysqli_error(db::getInstance()->connection) !== '')
 		{
 			$entry['result'] = 'error';
-			$entry['reason'] = 'cancel_pay row write failed: ' . mysql_error();
+			$entry['reason'] = 'cancel_pay row write failed: ' . mysqli_error(db::getInstance()->connection);
 			$out[] = $entry;
 			$fatal = true;
 			break;
@@ -288,12 +288,12 @@
 
 		/* 4. the call flag, LAST */
 
-		mysql_query("UPDATE calls SET cancel_pay = 1 WHERE id = " . (int) $callID);
+		mysqli_query(db::getInstance()->connection, "UPDATE calls SET cancel_pay = 1 WHERE id = " . (int) $callID);
 
-		if (mysql_error() !== '')
+		if (mysqli_error(db::getInstance()->connection) !== '')
 		{
 			$entry['result'] = 'error';
-			$entry['reason'] = 'calls.cancel_pay write failed: ' . mysql_error() . ' -- rows are done; re-running finishes this call';
+			$entry['reason'] = 'calls.cancel_pay write failed: ' . mysqli_error(db::getInstance()->connection) . ' -- rows are done; re-running finishes this call';
 			$out[] = $entry;
 			$fatal = true;
 			break;

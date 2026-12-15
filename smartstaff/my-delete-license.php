@@ -50,7 +50,7 @@
 	/*
 	/* load the row (incl. its owner). */
 
-	$loadRes = mysql_query(
+	$loadRes = mysqli_query(db::getInstance()->connection, 
 		"SELECT id, `user`, type, venue, pdf_file, has_image
 		 FROM user_licenses WHERE id = " . $id . " LIMIT 1"
 	);
@@ -61,13 +61,13 @@
 		die('{"ok":false,"error":"read failed"}');
 	}
 
-	if (mysql_num_rows($loadRes) == 0)
+	if (mysqli_num_rows($loadRes) == 0)
 	{
 		http_response_code(404);
 		die('{"ok":false,"error":"not found"}');
 	}
 
-	$row       = mysql_fetch_object($loadRes);
+	$row       = mysqli_fetch_object($loadRes);
 	$rowUser   = (int) $row->user;
 	$rowType   = $row->type;
 	$rowVenue  = $row->venue;
@@ -96,9 +96,9 @@
 	/* DELETE the row (scoped to id AND owner as belt-and-braces); gate on
 	/* mysql_error(). */
 
-	mysql_query("DELETE FROM user_licenses WHERE id = " . $id . " AND `user` = " . $actingUser);
+	mysqli_query(db::getInstance()->connection, "DELETE FROM user_licenses WHERE id = " . $id . " AND `user` = " . $actingUser);
 
-	if (mysql_error() !== '')
+	if (mysqli_error(db::getInstance()->connection) !== '')
 	{
 		http_response_code(500);
 		die('{"ok":false,"error":"delete failed"}');

@@ -251,15 +251,15 @@
 	        WHERE c.id = " . $callID . "
 	        LIMIT 1";
 
-	$res = mysql_query($sql);
+	$res = mysqli_query(db::getInstance()->connection, $sql);
 
 	if ($res === false)
 	{
 		http_response_code(500);
-		die('{"error":"call query failed: ' . addslashes(mysql_error()) . '"}');
+		die('{"error":"call query failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 	}
 
-	$call = mysql_fetch_object($res);
+	$call = mysqli_fetch_object($res);
 
 	if (!$call)
 	{
@@ -293,7 +293,7 @@
 	/* what keeps that from happening; there is no client-side guard behind it.
 	*/
 
-	$crres = mysql_query("SELECT u.id, u.firstname, u.lastname, u.mobile, u.phone,
+	$crres = mysqli_query(db::getInstance()->connection, "SELECT u.id, u.firstname, u.lastname, u.mobile, u.phone,
 	                             ccm.status, ccm.is_call_boss
 	                      FROM call_crew_map ccm
 	                      LEFT JOIN users u ON u.id = ccm.userID
@@ -305,7 +305,7 @@
 	if ($crres === false)
 	{
 		http_response_code(500);
-		die('{"error":"crew query failed: ' . addslashes(mysql_error()) . '"}');
+		die('{"error":"crew query failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 	}
 
 	/*
@@ -320,7 +320,7 @@
 	$confirmed = 0;
 	$standby   = 0;
 
-	while ($cr = mysql_fetch_object($crres))
+	while ($cr = mysqli_fetch_object($crres))
 	{
 		$st = (int) $cr->status;
 

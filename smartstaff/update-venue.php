@@ -40,15 +40,15 @@
 	}
 
 	/* Confirm the venue exists before writing. */
-	$chk = mysql_query("SELECT id FROM venues WHERE id = " . $id . " LIMIT 1");
+	$chk = mysqli_query(db::getInstance()->connection, "SELECT id FROM venues WHERE id = " . $id . " LIMIT 1");
 
 	if ($chk === false)
 	{
 		http_response_code(500);
-		die('{"error":"lookup failed: ' . addslashes(mysql_error()) . '"}');
+		die('{"error":"lookup failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 	}
 
-	if (mysql_num_rows($chk) == 0)
+	if (mysqli_num_rows($chk) == 0)
 	{
 		http_response_code(404);
 		die('{"error":"venue not found"}');
@@ -65,7 +65,7 @@
 			http_response_code(400);
 			die('{"error":"venue name required"}');
 		}
-		$set[] = "venue = '" . mysql_real_escape_string($venue) . "'";
+		$set[] = "venue = '" . mysqli_real_escape_string(db::getInstance()->connection, $venue) . "'";
 	}
 
 	/* Whitelisted text fields. Quoted as strings so leading zeros survive. */
@@ -74,7 +74,7 @@
 	foreach ($fields as $f)
 	{
 		if (isset($_POST[$f]))
-			$set[] = $f . " = '" . mysql_real_escape_string(trim($_POST[$f])) . "'";
+			$set[] = $f . " = '" . mysqli_real_escape_string(db::getInstance()->connection, trim($_POST[$f])) . "'";
 	}
 
 	/* active: INT flag, only 1 or 0 */
@@ -99,12 +99,12 @@
 
 	$sql = "UPDATE venues SET " . implode(", ", $set) . " WHERE id = " . $id;
 
-	$result = mysql_query($sql);
+	$result = mysqli_query(db::getInstance()->connection, $sql);
 
 	if ($result === false)
 	{
 		http_response_code(500);
-		die('{"error":"update failed: ' . addslashes(mysql_error()) . '"}');
+		die('{"error":"update failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 	}
 
 	echo json_encode(array(

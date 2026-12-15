@@ -193,12 +193,12 @@
 		ORDER BY c.start_date ASC, c.start_time ASC
 	";
 
-	$result = mysql_query($sql);
+	$result = mysqli_query(db::getInstance()->connection, $sql);
 
 	if ($result === false)
 	{
 		http_response_code(500);
-		die('{"error":"query failed: ' . addslashes(mysql_error()) . '"}');
+		die('{"error":"query failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 	}
 
 	$offers = array();
@@ -215,7 +215,7 @@
 	$c_status = array('not_messaged' => 0, 'awaiting' => 0);
 	$c_flags  = array('sms_failed' => 0, 'call_boss' => 0);
 
-	while ($row = mysql_fetch_object($result))
+	while ($row = mysqli_fetch_object($result))
 	{
 		/* start/end built exactly as get-calls-bulk.php builds them, so the two
 		/* endpoints can never disagree about a call's wall-clock time.

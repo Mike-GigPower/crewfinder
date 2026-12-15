@@ -67,20 +67,20 @@
 		die('{"error":"bad doc_type"}');
 	}
 
-	$res = mysql_query(
+	$res = mysqli_query(db::getInstance()->connection, 
 		"SELECT `pdf_file` FROM `user_documents`
 		 WHERE `user` = " . $user . "
-		   AND `doc_type` = '" . mysql_real_escape_string($docType) . "' LIMIT 1"
+		   AND `doc_type` = '" . mysqli_real_escape_string(db::getInstance()->connection, $docType) . "' LIMIT 1"
 	);
 
-	if ($res === false || mysql_num_rows($res) == 0)
+	if ($res === false || mysqli_num_rows($res) == 0)
 	{
 		http_response_code(404);
 		header('Content-Type: application/json');
 		die('{"error":"no document record"}');
 	}
 
-	$row = mysql_fetch_object($res);
+	$row = mysqli_fetch_object($res);
 
 	if ($row->pdf_file === null || $row->pdf_file === '')
 	{

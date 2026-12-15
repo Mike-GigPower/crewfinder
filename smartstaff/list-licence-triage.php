@@ -42,7 +42,7 @@
 	/* 2. read the queue. usergroupID = 3 is crew; active = '1' skips archived
 	/* members so the operator never spends a decision on someone long gone. */
 
-	$res = mysql_query(
+	$res = mysqli_query(db::getInstance()->connection, 
 		"SELECT l.id, l.`user`, l.`type`, l.pdf_file, l.has_image,
 		        l.date_certified, l.date_expiry,
 		        u.ein, u.firstname, u.lastname
@@ -69,7 +69,7 @@
 
 	$rows = array();
 
-	while ($row = mysql_fetch_object($res))
+	while ($row = mysqli_fetch_object($res))
 	{
 		$certified = $row->date_certified;
 		if ($certified === null || $certified === '0000-00-00')

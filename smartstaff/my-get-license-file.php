@@ -42,19 +42,19 @@
 	/*
 	/* load the row (incl. its owner). */
 
-	$res = mysql_query(
+	$res = mysqli_query(db::getInstance()->connection, 
 		"SELECT `user`, pdf_file, has_image, type, venue
 		 FROM user_licenses WHERE id = " . $id . " LIMIT 1"
 	);
 
-	if ($res === false || mysql_num_rows($res) == 0)
+	if ($res === false || mysqli_num_rows($res) == 0)
 	{
 		http_response_code(404);
 		header('Content-Type: application/json');
 		die('{"error":"not found"}');
 	}
 
-	$row = mysql_fetch_object($res);
+	$row = mysqli_fetch_object($res);
 
 	/*
 	/* OWNERSHIP guard — the row must belong to the acting user. 404 (not 403) so

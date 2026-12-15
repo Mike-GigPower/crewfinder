@@ -99,9 +99,9 @@
 
 	function callout_places($callID, $required)
 	{
-		$res = mysql_query('SELECT COUNT(*) FROM call_crew_map WHERE status = 5 AND callID = ' . (int) $callID);
+		$res = mysqli_query(db::getInstance()->connection, 'SELECT COUNT(*) FROM call_crew_map WHERE status = 5 AND callID = ' . (int) $callID);
 
-		return (int) $required - ($res !== false ? (int) mysql_result($res, 0) : 0);
+		return (int) $required - ($res !== false ? (int) mysqli_fetch_row($res)[0] : 0);
 	}
 
 	$places = callout_places($callID, $call->required);
@@ -115,7 +115,7 @@
 
 	$cands = array();   /* userID => name */
 
-	$cres = mysql_query("SELECT m.userID, u.firstname, u.lastname
+	$cres = mysqli_query(db::getInstance()->connection, "SELECT m.userID, u.firstname, u.lastname
 	                     FROM call_crew_map m
 	                     LEFT JOIN users u ON u.id = m.userID
 	                     WHERE m.callID = " . $callID . " AND m.status = 7
@@ -123,7 +123,7 @@
 
 	if ($cres !== false)
 	{
-		while ($crow = mysql_fetch_object($cres))
+		while ($crow = mysqli_fetch_object($cres))
 		{
 			$cands[(int) $crow->userID] = trim(html_entity_decode($crow->firstname . ' ' . $crow->lastname, ENT_QUOTES));
 		}
@@ -139,23 +139,23 @@
 	{
 		$down = array_map('intval', $down);
 
-		$nres = mysql_query('SELECT id, call_name FROM calls WHERE id IN (' . implode(',', $down) . ')');
+		$nres = mysqli_query(db::getInstance()->connection, 'SELECT id, call_name FROM calls WHERE id IN (' . implode(',', $down) . ')');
 
 		if ($nres !== false)
 		{
-			while ($nrow = mysql_fetch_object($nres))
+			while ($nrow = mysqli_fetch_object($nres))
 			{
 				$downName[(int) $nrow->id] = $nrow->call_name;
 			}
 		}
 
-		$dres = mysql_query('SELECT userID, callID, status FROM call_crew_map
+		$dres = mysqli_query(db::getInstance()->connection, 'SELECT userID, callID, status FROM call_crew_map
 		                     WHERE callID IN (' . implode(',', $down) . ')
 		                       AND userID IN (' . implode(',', array_keys($cands)) . ')');
 
 		if ($dres !== false)
 		{
-			while ($drow = mysql_fetch_object($dres))
+			while ($drow = mysqli_fetch_object($dres))
 			{
 				$downOf[(int) $drow->userID][(int) $drow->callID] = (int) $drow->status;
 			}
@@ -265,12 +265,12 @@
 		'places'    => $db->sc($places)
 	));
 
-	if (mysql_error())
+	if (mysqli_error(db::getInstance()->connection))
 	{
-		goat_json_error(500, 'call-out insert failed: ' . mysql_error());
+		goat_json_error(500, 'call-out insert failed: ' . mysqli_error(db::getInstance()->connection));
 	}
 
-	$calloutID = (int) mysql_insert_id();
+	$calloutID = (int) mysqli_insert_id(db::getInstance()->connection);
 	$out       = array();
 
 	/* Downstream rows first, this call LAST. If a request dies part-way, the
@@ -288,15 +288,15 @@
 			/* WHERE status = 7: a row that moved since it was read is left
 			/* alone, and gets no member row — so a close can never revert it. */
 
-			mysql_query('UPDATE call_crew_map SET status = 1
+			mysqli_query(db::getInstance()->connection, 'UPDATE call_crew_map SET status = 1
 			             WHERE status = 7 AND callID = ' . (int) $rc . ' AND userID = ' . (int) $uid);
 
-			if (mysql_error())
+			if (mysqli_error(db::getInstance()->connection))
 			{
-				goat_json_error(500, 'call-out reset failed: ' . mysql_error());
+				goat_json_error(500, 'call-out reset failed: ' . mysqli_error(db::getInstance()->connection));
 			}
 
-			if (mysql_affected_rows() < 1)
+			if (mysqli_affected_rows(db::getInstance()->connection) < 1)
 			{
 				continue;
 			}
@@ -321,10 +321,10 @@
 		}
 		else if (count($done))
 		{
-			mysql_query('UPDATE call_crew_map SET status = 7
+			mysqli_query(db::getInstance()->connection, 'UPDATE call_crew_map SET status = 7
 			             WHERE status = 1 AND userID = ' . (int) $uid . ' AND callID IN (' . implode(',', $done) . ')');
 
-			mysql_query('DELETE FROM call_callout_member
+			mysqli_query(db::getInstance()->connection, 'DELETE FROM call_callout_member
 			             WHERE callout_id = ' . $calloutID . ' AND userID = ' . (int) $uid);
 		}
 	}

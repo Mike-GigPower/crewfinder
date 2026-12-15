@@ -35,21 +35,21 @@
 	        WHERE id = " . $id . "
 	        LIMIT 1";
 
-	$res = mysql_query($sql);
+	$res = mysqli_query(db::getInstance()->connection, $sql);
 
 	if ($res === false)
 	{
 		http_response_code(500);
-		die('{"error":"query failed: ' . addslashes(mysql_error()) . '"}');
+		die('{"error":"query failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 	}
 
-	if (mysql_num_rows($res) == 0)
+	if (mysqli_num_rows($res) == 0)
 	{
 		http_response_code(404);
 		die('{"error":"venue not found"}');
 	}
 
-	$v = mysql_fetch_object($res);
+	$v = mysqli_fetch_object($res);
 
 	/* venue names are stored raw (not HTML-entity-encoded like users.firstname),
 	/* so they are returned as-is. */

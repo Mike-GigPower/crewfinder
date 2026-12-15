@@ -89,19 +89,19 @@
 
 		/* all ids must exist, share one booking, and be currently unlinked */
 
-		$res = mysql_query("SELECT id, bookingID, link_group FROM calls WHERE id IN (" . $idList . ")");
+		$res = mysqli_query(db::getInstance()->connection, "SELECT id, bookingID, link_group FROM calls WHERE id IN (" . $idList . ")");
 
 		if ($res === false)
 		{
 			send_status(500, 'Internal Server Error');
-			die('{"error":"calls lookup failed: ' . addslashes(mysql_error()) . '"}');
+			die('{"error":"calls lookup failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 		}
 
 		$found     = 0;
 		$bookingID = null;
 		$errors    = array();
 
-		while ($row = mysql_fetch_object($res))
+		while ($row = mysqli_fetch_object($res))
 		{
 			$found++;
 
@@ -136,22 +136,22 @@
 
 		/* mint a fresh group id */
 
-		mysql_query("INSERT INTO call_link_seq (created) VALUES (" . time() . ")");
+		mysqli_query(db::getInstance()->connection, "INSERT INTO call_link_seq (created) VALUES (" . time() . ")");
 
-		if (mysql_error())
+		if (mysqli_error(db::getInstance()->connection))
 		{
 			send_status(500, 'Internal Server Error');
-			die('{"error":"could not create link group: ' . addslashes(mysql_error()) . '"}');
+			die('{"error":"could not create link group: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 		}
 
-		$group = (int) mysql_insert_id();
+		$group = (int) mysqli_insert_id(db::getInstance()->connection);
 
-		mysql_query("UPDATE calls SET link_group = " . $group . " WHERE id IN (" . $idList . ")");
+		mysqli_query(db::getInstance()->connection, "UPDATE calls SET link_group = " . $group . " WHERE id IN (" . $idList . ")");
 
-		if (mysql_error())
+		if (mysqli_error(db::getInstance()->connection))
 		{
 			send_status(500, 'Internal Server Error');
-			die('{"error":"link update failed: ' . addslashes(mysql_error()) . '"}');
+			die('{"error":"link update failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 		}
 
 		echo json_encode(array(
@@ -170,22 +170,22 @@
 		/* remember which groups these calls belonged to, to clean up singletons */
 
 		$affectedGroups = array();
-		$gres = mysql_query("SELECT DISTINCT link_group FROM calls WHERE id IN (" . $idList . ") AND link_group IS NOT NULL");
+		$gres = mysqli_query(db::getInstance()->connection, "SELECT DISTINCT link_group FROM calls WHERE id IN (" . $idList . ") AND link_group IS NOT NULL");
 
 		if ($gres !== false)
 		{
-			while ($g = mysql_fetch_object($gres))
+			while ($g = mysqli_fetch_object($gres))
 			{
 				$affectedGroups[] = (int) $g->link_group;
 			}
 		}
 
-		mysql_query("UPDATE calls SET link_group = NULL WHERE id IN (" . $idList . ")");
+		mysqli_query(db::getInstance()->connection, "UPDATE calls SET link_group = NULL WHERE id IN (" . $idList . ")");
 
-		if (mysql_error())
+		if (mysqli_error(db::getInstance()->connection))
 		{
 			send_status(500, 'Internal Server Error');
-			die('{"error":"unlink update failed: ' . addslashes(mysql_error()) . '"}');
+			die('{"error":"unlink update failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 		}
 
 		/* dissolve any group now left with a single call */
@@ -194,14 +194,14 @@
 
 		foreach ($affectedGroups as $g)
 		{
-			$cres = mysql_query("SELECT COUNT(*) AS n FROM calls WHERE link_group = " . $g);
+			$cres = mysqli_query(db::getInstance()->connection, "SELECT COUNT(*) AS n FROM calls WHERE link_group = " . $g);
 
 			if ($cres !== false)
 			{
-				$crow = mysql_fetch_object($cres);
+				$crow = mysqli_fetch_object($cres);
 				if ($crow && ((int) $crow->n) === 1)
 				{
-					mysql_query("UPDATE calls SET link_group = NULL WHERE link_group = " . $g);
+					mysqli_query(db::getInstance()->connection, "UPDATE calls SET link_group = NULL WHERE link_group = " . $g);
 					$dissolved[] = $g;
 				}
 			}

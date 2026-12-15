@@ -40,8 +40,8 @@
 
 			if ($name === null)
 			{
-				$res  = mysql_query('SELECT DATABASE()');
-				$name = 'goat_capacity_' . preg_replace('/[^a-z0-9_]/i', '', $res !== false ? (string) mysql_result($res, 0) : '');
+				$res  = mysqli_query(db::getInstance()->connection, 'SELECT DATABASE()');
+				$name = 'goat_capacity_' . preg_replace('/[^a-z0-9_]/i', '', $res !== false ? (string) mysqli_fetch_row($res)[0] : '');
 			}
 
 			return $name;
@@ -64,8 +64,8 @@
 
 		function goat_capacity_lock($timeout = 3)
 		{
-			$res = mysql_query("SELECT GET_LOCK('" . mysql_real_escape_string(goat_capacity_lock_name()) . "', " . (int) $timeout . ")");
-			$got = $res !== false ? mysql_result($res, 0) : null;
+			$res = mysqli_query(db::getInstance()->connection, "SELECT GET_LOCK('" . mysqli_real_escape_string(db::getInstance()->connection, goat_capacity_lock_name()) . "', " . (int) $timeout . ")");
+			$got = $res !== false ? mysqli_fetch_row($res)[0] : null;
 
 			if ((string) $got !== '1')
 			{
@@ -89,7 +89,7 @@
 		{
 			if (!empty($GLOBALS['goat_capacity_lock_held']))
 			{
-				mysql_query("SELECT RELEASE_LOCK('" . mysql_real_escape_string(goat_capacity_lock_name()) . "')");
+				mysqli_query(db::getInstance()->connection, "SELECT RELEASE_LOCK('" . mysqli_real_escape_string(db::getInstance()->connection, goat_capacity_lock_name()) . "')");
 				$GLOBALS['goat_capacity_lock_held'] = false;
 			}
 		}
@@ -175,42 +175,42 @@
 			$calloutID = (int) $calloutID;
 			$out       = array('changed' => false, 'reverted' => 0);
 
-			$res = mysql_query('SELECT id FROM call_callout WHERE id=' . $calloutID . ' AND closed_at IS NULL');
+			$res = mysqli_query(db::getInstance()->connection, 'SELECT id FROM call_callout WHERE id=' . $calloutID . ' AND closed_at IS NULL');
 
-			if ($res === false || !mysql_num_rows($res))
+			if ($res === false || !mysqli_num_rows($res))
 			{
 				return $out;   /* unknown or already closed */
 			}
 
-			mysql_query('UPDATE call_crew_map m
+			mysqli_query(db::getInstance()->connection, 'UPDATE call_crew_map m
 			             JOIN call_callout_member cm ON cm.callID = m.callID AND cm.userID = m.userID
 			             SET  m.status = 7
 			             WHERE cm.callout_id = ' . $calloutID . ' AND m.status = 1');
 
-			if (mysql_error())
+			if (mysqli_error(db::getInstance()->connection))
 			{
 				return false;
 			}
 
-			$out['reverted'] = (int) mysql_affected_rows();
+			$out['reverted'] = (int) mysqli_affected_rows(db::getInstance()->connection);
 
-			mysql_query("UPDATE call_callout_member cm
+			mysqli_query(db::getInstance()->connection, "UPDATE call_callout_member cm
 			             JOIN call_crew_map m ON m.callID = cm.callID AND m.userID = cm.userID
 			             SET  cm.outcome = 'reverted'
 			             WHERE cm.callout_id = " . $calloutID . "
 			               AND cm.outcome IS NULL
 			               AND m.status = 7");
 
-			if (mysql_error())
+			if (mysqli_error(db::getInstance()->connection))
 			{
 				return false;
 			}
 
-			mysql_query("UPDATE call_callout
-			             SET closed_at = " . time() . ", close_reason = '" . mysql_real_escape_string($reason) . "'
+			mysqli_query(db::getInstance()->connection, "UPDATE call_callout
+			             SET closed_at = " . time() . ", close_reason = '" . mysqli_real_escape_string(db::getInstance()->connection, $reason) . "'
 			             WHERE id = " . $calloutID . " AND closed_at IS NULL");
 
-			if (mysql_error())
+			if (mysqli_error(db::getInstance()->connection))
 			{
 				return false;
 			}
@@ -237,8 +237,8 @@
 			$callRow  = $db->selectFirst('required', 'calls', 'id=' . $db->sc((int) $callID));
 			$required = $callRow ? (int) $callRow->required : 0;
 
-			$res = mysql_query('SELECT COUNT(*) FROM call_crew_map WHERE status = 5 AND callID = ' . (int) $callID);
-			$confirmed = $res !== false ? (int) mysql_result($res, 0) : 0;
+			$res = mysqli_query(db::getInstance()->connection, 'SELECT COUNT(*) FROM call_crew_map WHERE status = 5 AND callID = ' . (int) $callID);
+			$confirmed = $res !== false ? (int) mysqli_fetch_row($res)[0] : 0;
 
 			return $confirmed >= $required;
 		}
@@ -279,7 +279,7 @@
 				return $closed;
 			}
 
-			$res = mysql_query('SELECT id, callID FROM call_callout
+			$res = mysqli_query(db::getInstance()->connection, 'SELECT id, callID FROM call_callout
 			                    WHERE closed_at IS NULL AND callID IN (' . implode(',', array_keys($ids)) . ')');
 
 			if ($res === false)
@@ -289,7 +289,7 @@
 
 			$open = array();
 
-			while ($row = mysql_fetch_object($res))
+			while ($row = mysqli_fetch_object($res))
 			{
 				$open[] = $row;
 			}
@@ -352,7 +352,7 @@
 				return false;
 			}
 
-			$res = mysql_query("SELECT cc.closed_at, cc.close_reason, cm.outcome
+			$res = mysqli_query(db::getInstance()->connection, "SELECT cc.closed_at, cc.close_reason, cm.outcome
 			                    FROM call_callout_member cm
 			                    JOIN call_callout cc ON cc.id = cm.callout_id
 			                    WHERE cm.userID = " . (int) $userID . "
@@ -365,7 +365,7 @@
 				return false;
 			}
 
-			while ($row = mysql_fetch_object($res))
+			while ($row = mysqli_fetch_object($res))
 			{
 				if ($row->closed_at === null)
 				{

@@ -81,7 +81,7 @@
 	$isVisaWorker = 0;
 	if ($statusRaw === 'citizen_pr' || $statusRaw === 'working_visa')
 	{
-		$statusSql = "'" . mysql_real_escape_string($statusRaw) . "'";
+		$statusSql = "'" . mysqli_real_escape_string(db::getInstance()->connection, $statusRaw) . "'";
 		if ($statusRaw === 'working_visa')
 		{
 			$isVisaWorker = 1;
@@ -98,7 +98,7 @@
 		$v = trim($_POST[$key]);
 		if ($v === '')
 			return 'NULL';
-		return "'" . mysql_real_escape_string(substr($v, 0, $max)) . "'";
+		return "'" . mysqli_real_escape_string(db::getInstance()->connection, substr($v, 0, $max)) . "'";
 	}
 
 	$passportNumberSql  = gp_str_or_null('passport_number', 64);
@@ -115,7 +115,7 @@
 	function gp_date_or_null($key)
 	{
 		if (isset($_POST[$key]) && preg_match('/^\d{4}-\d{2}-\d{2}$/', trim($_POST[$key])))
-			return "'" . mysql_real_escape_string(trim($_POST[$key])) . "'";
+			return "'" . mysqli_real_escape_string(db::getInstance()->connection, trim($_POST[$key])) . "'";
 		return 'NULL';
 	}
 
@@ -132,7 +132,7 @@
 		$raw = trim($_POST['vevo_verified_at']);
 		$raw = str_replace('T', ' ', substr($raw, 0, 19));
 		if (preg_match('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/', $raw))
-			$vevoAtSql = "'" . mysql_real_escape_string($raw) . "'";
+			$vevoAtSql = "'" . mysqli_real_escape_string(db::getInstance()->connection, $raw) . "'";
 	}
 
 	/*
@@ -254,10 +254,10 @@
 	$existId  = 0;
 	$oldPdf   = null;
 	$oldVevo  = null;
-	$existRes = mysql_query("SELECT id, visa_pdf, vevo_pdf FROM user_visa WHERE `user` = " . $user . " LIMIT 1");
-	if ($existRes !== false && mysql_num_rows($existRes) > 0)
+	$existRes = mysqli_query(db::getInstance()->connection, "SELECT id, visa_pdf, vevo_pdf FROM user_visa WHERE `user` = " . $user . " LIMIT 1");
+	if ($existRes !== false && mysqli_num_rows($existRes) > 0)
 	{
-		$erow    = mysql_fetch_object($existRes);
+		$erow    = mysqli_fetch_object($existRes);
 		$existId = (int) $erow->id;
 		$oldPdf  = $erow->visa_pdf;
 		$oldVevo = $erow->vevo_pdf;
@@ -275,16 +275,16 @@
 	$visaPdfInsert = 'NULL';
 	if ($savedName !== null)
 	{
-		$visaPdfAssign = ", visa_pdf = '" . mysql_real_escape_string($savedName) . "'";
-		$visaPdfInsert = "'" . mysql_real_escape_string($savedName) . "'";
+		$visaPdfAssign = ", visa_pdf = '" . mysqli_real_escape_string(db::getInstance()->connection, $savedName) . "'";
+		$visaPdfInsert = "'" . mysqli_real_escape_string(db::getInstance()->connection, $savedName) . "'";
 	}
 
 	$vevoPdfAssign = '';
 	$vevoPdfInsert = 'NULL';
 	if ($vevoName !== null)
 	{
-		$vevoPdfAssign = ", vevo_pdf = '" . mysql_real_escape_string($vevoName) . "'";
-		$vevoPdfInsert = "'" . mysql_real_escape_string($vevoName) . "'";
+		$vevoPdfAssign = ", vevo_pdf = '" . mysqli_real_escape_string(db::getInstance()->connection, $vevoName) . "'";
+		$vevoPdfInsert = "'" . mysqli_real_escape_string(db::getInstance()->connection, $vevoName) . "'";
 	}
 
 	if ($existId === 0 && $patch)
@@ -337,14 +337,14 @@
 		/* unless a new file was uploaded — so the PDF is never cleared by a write
 		/* that did not carry one, in either mode. */
 
-		mysql_query(
+		mysqli_query(db::getInstance()->connection, 
 			"UPDATE user_visa SET " . implode(", ", $set) . $visaPdfAssign . $vevoPdfAssign .
 			" WHERE id = " . $existId
 		);
 	}
 	else
 	{
-		mysql_query(
+		mysqli_query(db::getInstance()->connection, 
 			"INSERT INTO user_visa
 				(`user`, work_eligibility_status, is_visa_worker, passport_number,
 				 passport_country, visa_subclass, visa_grant_number, trn,
@@ -363,7 +363,7 @@
 	/* 10. success gated on mysql_error(). On error, delete a just-written file so a
 	/* failed write never leaves an orphan. */
 
-	if (mysql_error() !== '')
+	if (mysqli_error(db::getInstance()->connection) !== '')
 	{
 		if ($savedPath !== null && is_file($savedPath))
 		{
@@ -377,7 +377,7 @@
 		die('{"ok":false,"error":"write failed"}');
 	}
 
-	$rowId = ($existId > 0) ? $existId : (int) mysql_insert_id();
+	$rowId = ($existId > 0) ? $existId : (int) mysqli_insert_id(db::getInstance()->connection);
 
 	/*
 	/* 11. a new PDF replaced an old one -> unlink the superseded file (only after a
@@ -407,7 +407,7 @@
 
 	if (!$patch || isset($_POST['work_eligibility_status']))
 	{
-		mysql_query("UPDATE users SET is_visa_worker = " . $isVisaWorker . " WHERE id = " . $user);
+		mysqli_query(db::getInstance()->connection, "UPDATE users SET is_visa_worker = " . $isVisaWorker . " WHERE id = " . $user);
 	}
 
 	/*

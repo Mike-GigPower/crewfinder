@@ -36,14 +36,14 @@
 		die('{"error":"bad filename"}');
 	}
 
-	$fileEsc = mysql_real_escape_string($file);
+	$fileEsc = mysqli_real_escape_string(db::getInstance()->connection, $file);
 
-	$res = mysql_query(
+	$res = mysqli_query(db::getInstance()->connection, 
 		"SELECT 1 FROM crew_venue_induction
 		 WHERE crew_id = " . $crewID . " AND file = '" . $fileEsc . "' LIMIT 1"
 	);
 
-	if ($res === false || mysql_num_rows($res) == 0)
+	if ($res === false || mysqli_num_rows($res) == 0)
 	{
 		http_response_code(403);
 		header('Content-Type: application/json');

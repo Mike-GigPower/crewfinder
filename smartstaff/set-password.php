@@ -47,8 +47,8 @@
 	/* Confirm the target row exists and is active BEFORE writing. A bogus userID
 	/* would otherwise UPDATE zero rows and still look like success.
 	*/
-	$chk = mysql_query("SELECT id FROM users WHERE id = " . (int) $userID . " AND active = '1' LIMIT 1");
-	if ($chk === false || mysql_num_rows($chk) == 0)
+	$chk = mysqli_query(db::getInstance()->connection, "SELECT id FROM users WHERE id = " . (int) $userID . " AND active = '1' LIMIT 1");
+	if ($chk === false || mysqli_num_rows($chk) == 0)
 	{
 		http_response_code(404);
 		die('{"error":"user not found or inactive"}');
@@ -67,18 +67,18 @@
 	/*   . ", loginAttempts = 0 "
 	*/
 	$sql = "UPDATE users SET "
-	     . "password = '" . mysql_real_escape_string($hash) . "', "
-	     . "salt = '"     . mysql_real_escape_string($salt) . "' "
+	     . "password = '" . mysqli_real_escape_string(db::getInstance()->connection, $hash) . "', "
+	     . "salt = '"     . mysqli_real_escape_string(db::getInstance()->connection, $salt) . "' "
 	     . "WHERE id = "  . (int) $userID;
 
-	$result = mysql_query($sql);
+	$result = mysqli_query(db::getInstance()->connection, $sql);
 
 	/* Gate on the query result / mysql_error(), NEVER affected_rows — a no-op
 	/* (new password equals current) returns 0 rows and would misread as failure. */
 	if ($result === false)
 	{
 		http_response_code(500);
-		die('{"error":"update failed: ' . addslashes(mysql_error()) . '"}');
+		die('{"error":"update failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 	}
 
 	echo json_encode(array(

@@ -44,21 +44,21 @@
 
 	/* Confirm the target is a crew record (usergroupID 3). This tool must not
 	/* be used to edit admin / operator login accounts. */
-	$chk = mysql_query("SELECT usergroupID, ein FROM users WHERE id = " . $id . " LIMIT 1");
+	$chk = mysqli_query(db::getInstance()->connection, "SELECT usergroupID, ein FROM users WHERE id = " . $id . " LIMIT 1");
 
 	if ($chk === false)
 	{
 		http_response_code(500);
-		die('{"error":"lookup failed: ' . addslashes(mysql_error()) . '"}');
+		die('{"error":"lookup failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 	}
 
-	if (mysql_num_rows($chk) == 0)
+	if (mysqli_num_rows($chk) == 0)
 	{
 		http_response_code(404);
 		die('{"error":"crew member not found"}');
 	}
 
-	$chkrow = mysql_fetch_object($chk);
+	$chkrow = mysqli_fetch_object($chk);
 
 	if ((int) $chkrow->usergroupID !== 3)
 	{
@@ -77,7 +77,7 @@
 	foreach ($fields as $f)
 	{
 		if (isset($_POST[$f]))
-			$set[] = $f . " = '" . mysql_real_escape_string(trim($_POST[$f])) . "'";
+			$set[] = $f . " = '" . mysqli_real_escape_string(db::getInstance()->connection, trim($_POST[$f])) . "'";
 	}
 
 	/* dob: stored as a unix timestamp; the form sends YYYY-MM-DD (or blank).
@@ -118,8 +118,8 @@
 		$pw   = trim($_POST['password']);
 		$salt = sha1(uniqid(mt_rand(), true));
 		$hash = sha1($pw . $salt);
-		$set[] = "salt = '" . mysql_real_escape_string($salt) . "'";
-		$set[] = "password = '" . mysql_real_escape_string($hash) . "'";
+		$set[] = "salt = '" . mysqli_real_escape_string(db::getInstance()->connection, $salt) . "'";
+		$set[] = "password = '" . mysqli_real_escape_string(db::getInstance()->connection, $hash) . "'";
 	}
 
 	/* username_to_ein=1: set the login name back to this person's OWN EIN, read
@@ -141,22 +141,22 @@
 			die('{"error":"no EIN on record"}');
 		}
 
-		$clash = mysql_query("SELECT id FROM users WHERE username = '" . mysql_real_escape_string((string) $ein)
+		$clash = mysqli_query(db::getInstance()->connection, "SELECT id FROM users WHERE username = '" . mysqli_real_escape_string(db::getInstance()->connection, (string) $ein)
 		                     . "' AND id <> " . $id . " LIMIT 1");
 
 		if ($clash === false)
 		{
 			http_response_code(500);
-			die('{"error":"username check failed: ' . addslashes(mysql_error()) . '"}');
+			die('{"error":"username check failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 		}
 
-		if (mysql_num_rows($clash) > 0)
+		if (mysqli_num_rows($clash) > 0)
 		{
 			http_response_code(409);
 			die('{"error":"another user already has username ' . $ein . '"}');
 		}
 
-		$set[] = "username = '" . mysql_real_escape_string((string) $ein) . "'";
+		$set[] = "username = '" . mysqli_real_escape_string(db::getInstance()->connection, (string) $ein) . "'";
 	}
 
 	if (empty($set) && !isset($_POST['groups']))
@@ -169,14 +169,14 @@
 	{
 		$sql = "UPDATE users SET " . implode(", ", $set) . " WHERE id = " . $id;
 
-		$result = mysql_query($sql);
+		$result = mysqli_query(db::getInstance()->connection, $sql);
 
 		/* Gate on result / mysql_error(), NEVER affected_rows (returns 0 on a
 		/* no-op save where the submitted values equal what is already stored). */
 		if ($result === false)
 		{
 			http_response_code(500);
-			die('{"error":"update failed: ' . addslashes(mysql_error()) . '"}');
+			die('{"error":"update failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 		}
 	}
 
@@ -194,19 +194,19 @@
 		$valid = array();
 		if (!empty($want))
 		{
-			$vres = mysql_query("SELECT id FROM crew_groups");
+			$vres = mysqli_query(db::getInstance()->connection, "SELECT id FROM crew_groups");
 			if ($vres !== false)
 			{
-				while ($v = mysql_fetch_object($vres))
+				while ($v = mysqli_fetch_object($vres))
 					if (isset($want[(int) $v->id])) $valid[] = (int) $v->id;
 			}
 		}
 
-		mysql_query("DELETE FROM crew_groups_map WHERE userID = " . $id);
-		if (mysql_error() !== '')
+		mysqli_query(db::getInstance()->connection, "DELETE FROM crew_groups_map WHERE userID = " . $id);
+		if (mysqli_error(db::getInstance()->connection) !== '')
 		{
 			http_response_code(500);
-			die('{"error":"group clear failed: ' . addslashes(mysql_error()) . '"}');
+			die('{"error":"group clear failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 		}
 
 		if (!empty($valid))
@@ -214,11 +214,11 @@
 			$rows = array();
 			foreach ($valid as $gid)
 				$rows[] = "(" . $id . ", " . $gid . ")";
-			mysql_query("INSERT INTO crew_groups_map (userID, groupID) VALUES " . implode(", ", $rows));
-			if (mysql_error() !== '')
+			mysqli_query(db::getInstance()->connection, "INSERT INTO crew_groups_map (userID, groupID) VALUES " . implode(", ", $rows));
+			if (mysqli_error(db::getInstance()->connection) !== '')
 			{
 				http_response_code(500);
-				die('{"error":"group insert failed: ' . addslashes(mysql_error()) . '"}');
+				die('{"error":"group insert failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 			}
 		}
 	}

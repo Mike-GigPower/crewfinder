@@ -88,12 +88,12 @@
 	               ON cov.catalogue_id = c.id
 	        ORDER BY c.sort_order ASC, c.id ASC, cov.venue_id ASC";
 
-	$res = mysql_query($sql);
+	$res = mysqli_query(db::getInstance()->connection, $sql);
 
 	if ($res === false)
 	{
 		http_response_code(500);
-		die('{"error":"induction catalogue query failed: ' . addslashes(mysql_error()) . '"}');
+		die('{"error":"induction catalogue query failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 	}
 
 	/*
@@ -105,7 +105,7 @@
 
 	$byId = array();
 
-	while ($row = mysql_fetch_object($res))
+	while ($row = mysqli_fetch_object($res))
 	{
 		$id = (int) $row->id;
 

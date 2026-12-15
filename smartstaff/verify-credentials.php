@@ -46,7 +46,7 @@
 	        WHERE ein = $ein_esc
 	        LIMIT 1";
 
-	$res = mysql_query($sql);
+	$res = mysqli_query(db::getInstance()->connection, $sql);
 
 	if ($res === false)
 	{
@@ -54,13 +54,13 @@
 		die('{"error":"lookup failed"}');
 	}
 
-	if (mysql_num_rows($res) == 0)
+	if (mysqli_num_rows($res) == 0)
 	{
 		http_response_code(401);
 		die('{"error":"Invalid credentials"}');
 	}
 
-	$u = mysql_fetch_object($res);
+	$u = mysqli_fetch_object($res);
 
 	/*
 	/* SmartStaff scheme (class.user.php): sha1(password . salt) must equal the

@@ -172,7 +172,7 @@
 
 	/* ---- GATE 1 — confirmed on the call. A failed lookup is a 500. ---- */
 
-	$cres = mysql_query("SELECT 1 AS n FROM call_crew_map
+	$cres = mysqli_query(db::getInstance()->connection, "SELECT 1 AS n FROM call_crew_map
 	                     WHERE callID = " . $callID . "
 	                       AND userID = " . (int) $actor . "
 	                       AND status = 5
@@ -180,17 +180,17 @@
 
 	if ($cres === false)
 	{
-		smt_fail(500, 'Internal Server Error', 'confirmed lookup failed: ' . mysql_error(), array());
+		smt_fail(500, 'Internal Server Error', 'confirmed lookup failed: ' . mysqli_error(db::getInstance()->connection), array());
 	}
 
-	if (!mysql_fetch_object($cres))
+	if (!mysqli_fetch_object($cres))
 	{
 		smt_refuse();
 	}
 
 	/* ---- GATE 2 — not an unanswered promotion ---- */
 
-	$pres = mysql_query("SELECT 1 AS n FROM call_promo_ack
+	$pres = mysqli_query(db::getInstance()->connection, "SELECT 1 AS n FROM call_promo_ack
 	                     WHERE callID = " . $callID . "
 	                       AND userID = " . (int) $actor . "
 	                       AND acked_at IS NULL
@@ -198,10 +198,10 @@
 
 	if ($pres === false)
 	{
-		smt_fail(500, 'Internal Server Error', 'promotion lookup failed: ' . mysql_error(), array());
+		smt_fail(500, 'Internal Server Error', 'promotion lookup failed: ' . mysqli_error(db::getInstance()->connection), array());
 	}
 
-	if (mysql_fetch_object($pres))
+	if (mysqli_fetch_object($pres))
 	{
 		smt_refuse();
 	}
@@ -222,15 +222,15 @@
 
 	/* ---- GATE 4 — the call has started ---- */
 
-	$kres = mysql_query("SELECT start_date, start_time, est_length, times_filled
+	$kres = mysqli_query(db::getInstance()->connection, "SELECT start_date, start_time, est_length, times_filled
 	                     FROM calls WHERE id = " . $callID . " LIMIT 1");
 
 	if ($kres === false)
 	{
-		smt_fail(500, 'Internal Server Error', 'call lookup failed: ' . mysql_error(), array());
+		smt_fail(500, 'Internal Server Error', 'call lookup failed: ' . mysqli_error(db::getInstance()->connection), array());
 	}
 
-	$call = mysql_fetch_object($kres);
+	$call = mysqli_fetch_object($kres);
 
 	if (!$call)
 	{

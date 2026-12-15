@@ -39,7 +39,7 @@
 		die('{"error":"user required"}');
 	}
 
-	$res = mysql_query(
+	$res = mysqli_query(db::getInstance()->connection, 
 		"SELECT `id`, `user`, `work_eligibility_status`, `is_visa_worker`,
 		        `passport_number`, `passport_country`, `visa_subclass`, `vevo_pdf`,
 		        `visa_grant_number`, `trn`, `visa_grant_date`, `visa_expiry`,
@@ -51,16 +51,16 @@
 	if ($res === false)
 	{
 		http_response_code(500);
-		die('{"error":"query failed: ' . addslashes(mysql_error()) . '"}');
+		die('{"error":"query failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 	}
 
-	if (mysql_num_rows($res) == 0)
+	if (mysqli_num_rows($res) == 0)
 	{
 		echo '{"ok":true,"visa":null}';
 		exit;
 	}
 
-	$r = mysql_fetch_object($res);
+	$r = mysqli_fetch_object($res);
 
 	/*
 	/* Numerics are cast — mysql_* returns every value as a string, and an uncast

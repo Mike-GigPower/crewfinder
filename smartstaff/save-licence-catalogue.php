@@ -275,7 +275,7 @@
 			die('{"error":"preview requires an existing id"}');
 		}
 
-		$codeEsc = mysql_real_escape_string($stored['code']);
+		$codeEsc = mysqli_real_escape_string(db::getInstance()->connection, $stored['code']);
 
 		/*
 		/* Every row of this code held by ACTIVE CREW, never inductions. The
@@ -292,12 +292,12 @@
 		          AND (l.venue IS NULL OR l.venue = 0 OR l.venue = '')
 		          AND l.`type` != 'Induction Certificate'";
 
-		$res = mysql_query($sql);
+		$res = mysqli_query(db::getInstance()->connection, $sql);
 
 		if ($res === false)
 		{
 			http_response_code(500);
-			die('{"error":"preview query failed: ' . addslashes(mysql_error()) . '"}');
+			die('{"error":"preview query failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 		}
 
 		$now = time();
@@ -328,7 +328,7 @@
 
 		$chasedOld = array();
 
-		while ($row = mysql_fetch_object($res))
+		while ($row = mysqli_fetch_object($res))
 		{
 			$uid = (int) $row->user_id;
 
@@ -436,17 +436,17 @@
 			die('{"error":"code must be 1-64 characters, letters and digits only"}');
 		}
 
-		$codeEsc = mysql_real_escape_string($code);
+		$codeEsc = mysqli_real_escape_string(db::getInstance()->connection, $code);
 
-		$dup = mysql_query("SELECT id FROM `licence_catalogue` WHERE `code` = '" . $codeEsc . "' LIMIT 1");
+		$dup = mysqli_query(db::getInstance()->connection, "SELECT id FROM `licence_catalogue` WHERE `code` = '" . $codeEsc . "' LIMIT 1");
 
 		if ($dup === false)
 		{
 			http_response_code(500);
-			die('{"error":"code check failed: ' . addslashes(mysql_error()) . '"}');
+			die('{"error":"code check failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 		}
 
-		if (mysql_num_rows($dup) > 0)
+		if (mysqli_num_rows($dup) > 0)
 		{
 			http_response_code(409);
 			die('{"error":"code in use"}');
@@ -465,7 +465,7 @@
 			die('{"error":"name required"}');
 		}
 
-		$set[] = "`name` = '" . mysql_real_escape_string($name) . "'";
+		$set[] = "`name` = '" . mysqli_real_escape_string(db::getInstance()->connection, $name) . "'";
 	}
 	else if ($isInsert)
 	{
@@ -504,7 +504,7 @@
 			die('{"error":"group must be one of the existing groups"}');
 		}
 
-		$set[] = "`grp` = '" . mysql_real_escape_string($grp) . "'";
+		$set[] = "`grp` = '" . mysqli_real_escape_string(db::getInstance()->connection, $grp) . "'";
 	}
 
 	/*
@@ -529,7 +529,7 @@
 		}
 		else
 		{
-			$set[] = "`expiry_mode` = '" . mysql_real_escape_string($propMode) . "'";
+			$set[] = "`expiry_mode` = '" . mysqli_real_escape_string(db::getInstance()->connection, $propMode) . "'";
 			$set[] = "`validity_months` = NULL";
 			$set[] = "`require_certified` = " . ($propReqCert ? 1 : 0);
 		}
@@ -542,7 +542,7 @@
 		$set[] = "`sort_order` = " . (int) $_POST['sort_order'];
 
 	if (isset($_POST['notes']))
-		$set[] = "`notes` = '" . mysql_real_escape_string(trim($_POST['notes'])) . "'";
+		$set[] = "`notes` = '" . mysqli_real_escape_string(db::getInstance()->connection, trim($_POST['notes'])) . "'";
 
 	if (empty($set))
 	{
@@ -552,24 +552,24 @@
 
 	if ($isInsert)
 	{
-		mysql_query("INSERT INTO `licence_catalogue` SET " . implode(", ", $set));
+		mysqli_query(db::getInstance()->connection, "INSERT INTO `licence_catalogue` SET " . implode(", ", $set));
 
-		if (mysql_error() !== '')
+		if (mysqli_error(db::getInstance()->connection) !== '')
 		{
 			http_response_code(500);
-			die('{"error":"insert failed: ' . addslashes(mysql_error()) . '"}');
+			die('{"error":"insert failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 		}
 
-		$id = (int) mysql_insert_id();
+		$id = (int) mysqli_insert_id(db::getInstance()->connection);
 	}
 	else
 	{
-		mysql_query("UPDATE `licence_catalogue` SET " . implode(", ", $set) . " WHERE `id` = " . $id);
+		mysqli_query(db::getInstance()->connection, "UPDATE `licence_catalogue` SET " . implode(", ", $set) . " WHERE `id` = " . $id);
 
-		if (mysql_error() !== '')
+		if (mysqli_error(db::getInstance()->connection) !== '')
 		{
 			http_response_code(500);
-			die('{"error":"update failed: ' . addslashes(mysql_error()) . '"}');
+			die('{"error":"update failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 		}
 	}
 

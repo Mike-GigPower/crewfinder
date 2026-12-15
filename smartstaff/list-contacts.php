@@ -36,13 +36,13 @@
 	        LEFT JOIN customers c ON c.id = cm.customerID
 	        WHERE u.usergroupID = 4
 	        ORDER BY u.lastname ASC, u.firstname ASC";
-	$res = mysql_query($sql);
+	$res = mysqli_query(db::getInstance()->connection, $sql);
 	if ($res === false)
 	{
 		http_response_code(500);
-		die('{"error":"contacts query failed: ' . addslashes(mysql_error()) . '"}');
+		die('{"error":"contacts query failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 	}
-	while ($row = mysql_fetch_object($res))
+	while ($row = mysqli_fetch_object($res))
 	{
 		$name = trim(html_entity_decode($row->firstname, ENT_QUOTES) . ' ' . html_entity_decode($row->lastname, ENT_QUOTES));
 		$contacts[] = array(

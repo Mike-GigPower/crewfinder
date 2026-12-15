@@ -71,12 +71,12 @@
 		ORDER BY c.start_date DESC, c.start_time DESC
 	";
 
-	$res = mysql_query($sql);
+	$res = mysqli_query(db::getInstance()->connection, $sql);
 
 	if ($res === false)
 	{
 		http_response_code(500);
-		die('{"error":"query failed: ' . addslashes(mysql_error()) . '"}');
+		die('{"error":"query failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 	}
 
 	$labels = array(
@@ -99,7 +99,7 @@
 
 	$shifts = array();
 
-	while ($row = mysql_fetch_object($res))
+	while ($row = mysqli_fetch_object($res))
 	{
 		$date_i  = (int) $row->start_date;
 		$time_hm = substr($row->start_time, 0, 5);

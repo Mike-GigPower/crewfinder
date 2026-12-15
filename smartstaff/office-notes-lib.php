@@ -141,13 +141,13 @@
 				return $seen[$userID];
 			}
 
-			$res = mysql_query('SELECT usergroupID FROM users WHERE id = ' . $userID . ' LIMIT 1');
+			$res = mysqli_query(db::getInstance()->connection, 'SELECT usergroupID FROM users WHERE id = ' . $userID . ' LIMIT 1');
 
 			$ok = false;
 
-			if ($res !== false && mysql_num_rows($res) > 0)
+			if ($res !== false && mysqli_num_rows($res) > 0)
 			{
-				$row = mysql_fetch_object($res);
+				$row = mysqli_fetch_object($res);
 				$ok  = ((int) $row->usergroupID === 3);
 			}
 
@@ -198,7 +198,7 @@
 
 			foreach (array_chunk(array_keys($in), 500) as $chunk)
 			{
-				$res = mysql_query('SELECT id FROM users
+				$res = mysqli_query(db::getInstance()->connection, 'SELECT id FROM users
 				                     WHERE id IN (' . implode(',', $chunk) . ')
 				                       AND usergroupID = 3');
 
@@ -208,7 +208,7 @@
 					continue;
 				}
 
-				while ($row = mysql_fetch_object($res))
+				while ($row = mysqli_fetch_object($res))
 				{
 					$out[] = (int) $row->id;
 				}

@@ -59,8 +59,8 @@
 	*/
 
 	$haveCancelled = false;
-	$ccr = mysql_query("SHOW COLUMNS FROM calls LIKE 'cancelled_at'");
-	if ($ccr !== false && mysql_num_rows($ccr) > 0)
+	$ccr = mysqli_query(db::getInstance()->connection, "SHOW COLUMNS FROM calls LIKE 'cancelled_at'");
+	if ($ccr !== false && mysqli_num_rows($ccr) > 0)
 		$haveCancelled = true;
 
 	$havePay = goat_ccm_have_cancel_pay();

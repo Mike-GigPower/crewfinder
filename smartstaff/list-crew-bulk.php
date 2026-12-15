@@ -75,11 +75,11 @@
 		ORDER BY c.sort_order ASC, v.venue ASC
 	";
 
-	$policy_result = mysql_query($sql_policy);
+	$policy_result = mysqli_query(db::getInstance()->connection, $sql_policy);
 
 	if ($policy_result !== false)
 	{
-		while ($row = mysql_fetch_object($policy_result))
+		while ($row = mysqli_fetch_object($policy_result))
 		{
 			/*
 			/* INNER JOIN on venues is deliberate: covers.venue_id carries no FK
@@ -137,12 +137,12 @@
 		ORDER BY u.lastname ASC, u.firstname ASC
 	";
 
-	$crew_result = mysql_query($sql_crew);
+	$crew_result = mysqli_query(db::getInstance()->connection, $sql_crew);
 
 	if ($crew_result === false)
 	{
 		http_response_code(500);
-		die('{"error":"crew query failed: ' . addslashes(mysql_error()) . '"}');
+		die('{"error":"crew query failed: ' . addslashes(mysqli_error(db::getInstance()->connection)) . '"}');
 	}
 
 	$crew_by_id = array();
@@ -172,7 +172,7 @@
 
 	$notes_ok = in_array(goat_user_cohort(), array('admin', 'operations'), true);
 
-	while ($row = mysql_fetch_object($crew_result))
+	while ($row = mysqli_fetch_object($crew_result))
 	{
 		/* "Lastname, Firstname" — matches what the scraper currently returns */
 		$display_name = trim($row->lastname);
@@ -239,10 +239,10 @@
 		ORDER BY g.group_name ASC
 	";
 
-	$group_result = mysql_query($sql_groups);
+	$group_result = mysqli_query(db::getInstance()->connection, $sql_groups);
 	if ($group_result !== false)
 	{
-		while ($row = mysql_fetch_object($group_result))
+		while ($row = mysqli_fetch_object($group_result))
 		{
 			$uid = (int) $row->user_id;
 			if (isset($crew_by_id[$uid]))
@@ -272,10 +272,10 @@
 		WHERE i.crew_id IN ($crew_ids_csv)
 	";
 
-	$ind_result = mysql_query($sql_inductions);
+	$ind_result = mysqli_query(db::getInstance()->connection, $sql_inductions);
 	if ($ind_result !== false)
 	{
-		while ($row = mysql_fetch_object($ind_result))
+		while ($row = mysqli_fetch_object($ind_result))
 		{
 			$uid = (int) $row->user_id;
 			if (isset($crew_by_id[$uid]))
@@ -321,10 +321,10 @@
 		GROUP BY ccm.userID
 	";
 
-	$stats_result = mysql_query($sql_stats);
+	$stats_result = mysqli_query(db::getInstance()->connection, $sql_stats);
 	if ($stats_result !== false)
 	{
-		while ($row = mysql_fetch_object($stats_result))
+		while ($row = mysqli_fetch_object($stats_result))
 		{
 			$uid = (int) $row->user_id;
 			if (isset($crew_by_id[$uid]))
@@ -380,13 +380,13 @@
 		  AND l.`type` != 'Induction Certificate'
 	";
 
-	$lic_result = mysql_query($sql_licences);
+	$lic_result = mysqli_query(db::getInstance()->connection, $sql_licences);
 
 	if ($lic_result !== false)
 	{
 		$licences_ok = true;
 
-		while ($row = mysql_fetch_object($lic_result))
+		while ($row = mysqli_fetch_object($lic_result))
 		{
 			$uid = (int) $row->user_id;
 
