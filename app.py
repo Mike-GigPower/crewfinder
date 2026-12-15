@@ -280,7 +280,7 @@ if not os.environ.get("ANTHROPIC_API_KEY"):
 
 # ─── SMARTSTAFF SESSION ───────────────────────────────────────────────────────
 
-APP_VERSION    = "5.140.0"
+APP_VERSION    = "5.141.0"
 VERSION_URL    = "https://raw.githubusercontent.com/Mike-GigPower/crewfinder/main/version.json"
 
 # ─── CREW HUB PUSH (offer notifications) ──────────────────────────────────────
@@ -5570,6 +5570,25 @@ def _au_phone_fields(d):
     return out
 
 
+# NOT the same job as au_phone_local / _PHONE_FIELDS above: those FORMAT a number
+# for storage (and _PHONE_FIELDS includes emergency_phone, which the lookup
+# excludes, D2). This one MATCHES — phone lookup (DESIGN-phone-lookup-v0_1.md D4).
+def normalise_phone(s):
+    """The phone-lookup matching key, or '' if s cannot be one.
+
+    Digits only; exactly 8 digits is a Melbourne landline saved without its area
+    code, so '3' goes in front (addendum 1 §E: '9376 9500' -> '393769500', the
+    same key as '03 9376 9500'); otherwise the last 9 digits; fewer than 9 -> ''.
+
+    The twin of lp_norm_sql() in smartstaff/lookup-phone.php and normalisePhone()
+    in templates/index.html. TYPED input must have at least 9 digits before it
+    gets here (phone_lookup checks) — the 8-digit rule is for stored numbers only."""
+    d = re.sub(r"\D", "", str(s if s is not None else ""))
+    if len(d) == 8:
+        return "3" + d
+    return d[-9:] if len(d) >= 9 else ""
+
+
 def ss_create_contact(ss, customer_id, data):
     """Quick-add a contact via SmartStaff contact/add (customerID rides in the
     query string). add-contact.php maps the new user to the customer via
@@ -7282,6 +7301,144 @@ def api_lookup_id(n):
     out, err = ss_lookup_id(ss, n)
     if err:
         return jsonify({"error": err}), 502
+    return jsonify(out)
+
+
+# ── PHONE LOOKUP (5.141.0) ───────────────────────────────────────────────────
+# DESIGN-phone-lookup-v0_1.md + BRIEF-phone-lookup.md (+ addendum 1). Who does
+# this number belong to: crew, contacts, customers and office staff from
+# SmartStaff (lookup-phone.php), applicants from the recruitment feed. One core,
+# phone_lookup(), behind the route and Ask the GOAT's lookup_phone tool.
+
+PHONE_LOOKUP_COHORTS = ("admin", "operations")      # D3
+_PHONE_KIND_ORDER = {"crew": 0, "contact": 1, "customer": 2, "applicant": 3, "staff": 4}
+
+
+def ss_lookup_phone(ss, n):
+    """lookup-phone.php -> (matches list, None) or (None, err). Never caches.
+    Works without a request context (Ask the GOAT's generate())."""
+    if not ss:
+        return None, "Not logged in"
+    try:
+        resp = ss.get(f"{BASE_URL}/ajax/crew/lookup-phone.php", params={"n": n}, timeout=15)
+    except Exception as e:
+        return None, f"request failed: {e}"
+    try:
+        out = json.loads(resp.text or "{}")
+    except Exception:
+        return None, f"HTTP {resp.status_code}: {(resp.text or '')[:200]}"
+    if not isinstance(out, dict) or out.get("error") or not isinstance(out.get("matches"), list):
+        return None, (isinstance(out, dict) and out.get("error")) or f"HTTP {resp.status_code}"
+    return out["matches"], None
+
+
+def _applicants_by_phone(n):
+    """Applicant matches for key n from the recruitment feed -> (list, None) or
+    (None, err). Matched here in Python with normalise_phone (the feed cannot run
+    the SQL normaliser). is_test rows are skipped. A truncated feed (X-Total-Count
+    above X-Returned-Count, ROW_LIMIT 2000) is an error, not a silent miss."""
+    if not GOAT_RECRUITMENT_KEY:
+        return None, "Recruitment key not configured"
+    try:
+        r = http.get(RECRUITMENT_CANDIDATES_URL,
+                     headers={"X-Goat-Service-Key": GOAT_RECRUITMENT_KEY}, timeout=15)
+    except Exception as e:
+        return None, f"request failed: {e}"
+    if r.status_code != 200:
+        return None, f"HTTP {r.status_code}"
+    try:
+        body = r.json()
+    except Exception:
+        return None, "bad response"
+    rows = body.get("candidates") if isinstance(body, dict) else body
+    if not isinstance(rows, list):
+        return None, "bad response"
+    try:
+        total = int(r.headers.get("X-Total-Count") or len(rows))
+    except (TypeError, ValueError):
+        total = len(rows)
+    if total > len(rows):
+        return None, f"feed truncated ({len(rows)} of {total})"
+    out = []
+    for c in rows:
+        if not isinstance(c, dict) or c.get("is_test"):
+            continue
+        if normalise_phone(c.get("phone")) != n:
+            continue
+        status = str(c.get("status") or "")
+        out.append({
+            "kind":      "applicant",
+            "id":        str(c.get("id") or ""),
+            "name":      str(c.get("name") or "").strip(),
+            "reference": str(c.get("reference") or ""),
+            "stage":     status,
+            "converted": status == RECRUITMENT_CONVERTED_STATUS,
+            "field":     "phone",
+            "active":    status not in ("withdrawn", "not_suitable"),
+        })
+    return out, None
+
+
+def _phone_sort_key(m):
+    if m.get("kind") == "applicant":
+        surname = (m.get("name") or "").split()[-1:] or [""]
+        surname = surname[0]
+    elif m.get("kind") == "customer":
+        surname = m.get("name") or ""
+    else:
+        surname = m.get("lastname") or m.get("name") or ""
+    return (_PHONE_KIND_ORDER.get(m.get("kind"), 9),
+            0 if m.get("active") else 1,
+            _html_unescape(str(surname)).lower())
+
+
+def phone_lookup(ss, raw):
+    """The one phone-lookup core -> (result, None) or (None, (err, http_status)).
+
+    result = {"n": <last 9>, "typed": raw, "matches": [...], "partial": [...]}.
+    SmartStaff and the applicant feed run in parallel. One failing leaves the
+    other's matches plus partial: ["smartstaff"] or ["applicants"]; both failing
+    is an error, never an empty list. No caching (numbers change)."""
+    digits = re.sub(r"\D", "", str(raw or ""))
+    if len(digits) < 9:
+        return None, ("need at least 9 digits", 400)
+    n = normalise_phone(digits)
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=2) as ex:
+        f_ss = ex.submit(ss_lookup_phone, ss, n)
+        f_ap = ex.submit(_applicants_by_phone, n)
+        ss_matches, ss_err = f_ss.result()
+        ap_matches, ap_err = f_ap.result()
+    partial = []
+    if ss_err:
+        print(f"[lookup-phone] smartstaff failed: {ss_err}")
+        partial.append("smartstaff")
+    if ap_err:
+        print(f"[lookup-phone] applicants failed: {ap_err}")
+        partial.append("applicants")
+    if ss_err and ap_err:
+        return None, (f"SmartStaff: {ss_err}; applicants: {ap_err}", 502)
+    # The PHP already excludes Casper (5227); this is belt and braces. Customer ids
+    # are a different table, so only people rows are checked against it.
+    matches = [m for m in (ss_matches or []) if isinstance(m, dict)
+               and not (m.get("kind") != "customer"
+                        and int(m.get("id") or 0) in PLACEHOLDER_USER_IDS)]
+    matches += ap_matches or []
+    matches.sort(key=_phone_sort_key)
+    return {"n": n, "typed": str(raw or "").strip(), "matches": matches, "partial": partial}, None
+
+
+@app.route("/api/lookup-phone")
+@require_cohort(*PHONE_LOOKUP_COHORTS)
+def api_lookup_phone():
+    """Phone lookup (5.141.0): crew, contacts, customers, staff and applicants
+    holding this number. Admin + operations (D3)."""
+    ss = get_ss_session()
+    if not ss:
+        return jsonify({"error": "Not logged in"}), 401
+    out, err = phone_lookup(ss, request.args.get("n", ""))
+    if err:
+        return jsonify({"error": err[0]}), err[1]
     return jsonify(out)
 
 @app.route("/api/booking/<booking_id>")
@@ -17559,6 +17716,17 @@ GOAT_TOOLS = [
             },
             "required": ["id"]
         }
+    },
+    {
+        "name": "lookup_phone",
+        "description": "Find who a phone number belongs to: crew, booking contacts, customers and applicants. Whole numbers only (at least 9 digits); no partial search.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "number": {"type": "string", "description": "The phone number as given, any format, e.g. 0412 574 104 or +61 3 9376 9500"}
+            },
+            "required": ["number"]
+        }
     }
 ]
 
@@ -17583,6 +17751,7 @@ GOAT_TOOLS = [
 # prompt, and changing it is not this release's business.
 GOAT_TOOL_COHORTS = {
     "get_crew_notes": ("admin", "operations"),
+    "lookup_phone":   PHONE_LOOKUP_COHORTS,      # D3: not leadership, not crew
 }
 
 
@@ -17641,8 +17810,15 @@ OPENING RECORDS (open_record — admin only, enforced server-side): when the ope
 
 Keep responses concise but warm. Occasional GOAT pun or dry humour is encouraged — never at the expense of being useful."""
 
-def goat_system():
-    return GOAT_SYSTEM + ("\n\nGLOSSARY — abbreviations common in call names/descriptions; "
+# Only cohorts offered lookup_phone are told about it. With the paragraph in
+# everyone's prompt, a leadership login's GOAT called the tool it had read
+# about (smoke test, 15 Dec 2026); the server refused, but it should not try.
+GOAT_SYSTEM_PHONE = """PHONE NUMBERS (lookup_phone — admin and operations only): when the operator asks who a number belongs to, who called or rang from a number, or whose number something is, call lookup_phone with the number as given. It needs the whole number (at least 9 digits); if they give fewer, say a whole number is needed rather than guessing. Name each match with its kind (crew, contact with its customer, customer, applicant, staff) and the field it matched. One number can belong to several records; name them all. An applicant marked converted is also crew. If the result is partial, say which source couldn't be searched. If nothing matches, say no crew, contact, customer or applicant has that number. The drawer shows the matches with Open buttons where this login may open them; never say you opened anything."""
+
+
+def goat_system(cohort=None):
+    phone = ("\n\n" + GOAT_SYSTEM_PHONE) if cohort in PHONE_LOOKUP_COHORTS else ""
+    return GOAT_SYSTEM + phone + ("\n\nGLOSSARY — abbreviations common in call names/descriptions; "
         "treat the expansion as the same thing (e.g. a \"VX call\" is a video call, and "
         "\"video\" crew are the right fit):\n") + _glossary_text()
 
@@ -18969,6 +19145,29 @@ def execute_goat_tool(tool_name, tool_input, ss, cohort, plan_ctx=None):
         except Exception as e:
             return f"Error checking call licences: {e}"
 
+    elif tool_name == "lookup_phone":
+        # ADMIN + OPERATIONS (D3). Not offered to other cohorts at all
+        # (GOAT_TOOL_COHORTS); refused here as well, as get_crew_notes is.
+        if cohort not in PHONE_LOOKUP_COHORTS:
+            return ("That's above your access level — phone lookup is for admin and operations. "
+                    "Relay this as given; it is not a SmartStaff setting.")
+        try:
+            out, err = phone_lookup(ss, tool_input.get("number"))
+            if err:
+                if err[1] == 400:
+                    return _json.dumps({"found": False, "error": "need the whole number (at least 9 digits)"})
+                return f"Error looking up that number: {err[0]}"
+            # phone_matches is both what the model reads and the drawer payload
+            # (api_goat turns it into a 'phone_matches' event, addendum 1 §C).
+            return _json.dumps({
+                "found": bool(out["matches"]),
+                "phone_matches": out,
+                "note": ("The drawer lists these matches with Open buttons where this login may "
+                         "open them. You have not opened anything."),
+            })
+        except Exception as e:
+            return f"Error looking up that number: {e}"
+
     elif tool_name == "open_record":
         # ADMIN-ONLY, like the call dialog the button opens.
         if cohort != "admin":
@@ -19291,7 +19490,7 @@ def api_goat():
                 response = client.messages.create(
                     model      = "claude-haiku-4-5-20251001",
                     max_tokens = 1024,
-                    system     = goat_system(),
+                    system     = goat_system(cohort),
                     # Cohort-filtered: office notes are not offered to a cohort
                     # that may not read them (addendum A3). `cohort` was captured
                     # in the route while the request context was still live.
@@ -19342,6 +19541,8 @@ def api_goat():
                             yield f"data: {_json.dumps({'type':'plan_ready','payload':parsed['open_in_finder']})}\n\n"
                         if parsed.get("open_dialog"):
                             yield f"data: {_json.dumps({'type':'open_dialog','payload':parsed['open_dialog']})}\n\n"
+                        if tc.name == "lookup_phone" and isinstance(parsed.get("phone_matches"), dict):
+                            yield f"data: {_json.dumps({'type':'phone_matches','payload':parsed['phone_matches']})}\n\n"
                     except Exception:
                         pass
 

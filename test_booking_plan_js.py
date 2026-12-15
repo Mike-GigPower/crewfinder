@@ -254,7 +254,7 @@ function finaliseGoatStreamingMessage(){}
 function showGoatTyping(){ return 1; }
 function removeGoatTyping(){}
 function showGoatToolBadge(){}
-function renderGoatOpenCard(){} function renderGoatPlanCard(){}
+function renderGoatOpenCard(){} function renderGoatPlanCard(){} function renderGoatPhoneCard(){}
 function renderGoatReadBackCard(p){ cards.push(p.id); }
 var chunks = ['data: {"type":"tool_start","tool":"plan_staffing"}\n',
               'data: {"type":"plan_read_back","payload":{"id":"rb9","text":"RB"}}\n',

@@ -56,6 +56,8 @@ Beside your name in the top bar: **👤 My Status** (your own shifts and availab
 ## Keyboard
 
 - **⌘K** opens the command palette. Type a few letters of any view and press Enter. It knows what people actually type, so "cf" finds Crew Finder, "utilisation" finds Utilization however you spell it, and "manual" or "changelog" find Docs.
+- **Who does this number belong to?** Type a phone number into ⌘K, in any format (`0412 574 104`, `0412574104`, `+61 412 574 104`), and a **Who is …?** row appears at the top. Press Enter to search crew, booking contacts, customers and applicants. Every match is listed with the field it matched, such as mobile, phone or work phone, and inactive records are included but dimmed. Press Enter again to open the first match. A landline saved without its area code, such as `9376 9500`, is found when you type it with `03`. Admin and operations can use this; operations logins can open applicants but not crew, contact or customer records. Manage Contacts and Manage Customers do the same lookup when you type a number into their search box and press Enter.
+- **Whole numbers only.** ⌘K and the Manage boxes need the whole number, at least 9 digits. Anything shorter in ⌘K is treated as a call or booking number. The crew pages (Records, Utilization and Inductions) still find someone from part of a number, such as `574 104`, and a whole number now finds them however it was saved.
 - **⧉ New window** opens the view you are on in a separate browser window. Useful for watching the Schedule on one screen while you work in another.
 - **Esc** closes whatever is open — a dialog, the palette, an expanded crew row.
 - In Docs, **/** jumps to the search box.

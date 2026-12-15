@@ -9929,6 +9929,16 @@ function renderRecruit(){
   recruitSyncHeaderCheck();   // reflect current selection in the header tick
   recruitUpdateBatchBar();    // show/hide the batch action bar
   recruitRenderCrossPileHint();
+  // Phone lookup asked for one applicant's row to be opened (recruitOpenCandidate).
+  if(_recruitOpenId){
+    const idx = _recruitVisibleIds.indexOf(_recruitOpenId);
+    _recruitOpenId = null;
+    if(idx >= 0){
+      recruitToggleRow(idx);
+      const row = document.getElementById('recruit-row-' + idx);
+      if(row && row.scrollIntoView) row.scrollIntoView({block:'center'});
+    }
+  }
 }
 
 // Expand one applicant's detail row and collapse any other that was open.
@@ -20528,7 +20538,7 @@ function _renderCrewList(){
     if(needle
        && (c.name||'').toLowerCase().indexOf(needle) < 0
        && String(c.ein||'').indexOf(needle) < 0
-       && (c.phone||'').toLowerCase().indexOf(needle) < 0) return false;
+       && !crewPhoneMatchesQuery(c.phone, needle)) return false;
     if(crewFilter.group && !((c.groups||[]).includes(crewFilter.group))) return false;
     if((crewFilter.minStars||0) && (Number(c.rating)||0) < crewFilter.minStars) return false;
     if(noContract && c.contract !== null) return false;
@@ -20692,7 +20702,7 @@ function _custListControls(){
   return '<button class="btn-logout" style="border-color:var(--accent);color:var(--accent);width:100%;margin-bottom:10px" onclick="openAddEntity(\'customer\', true)">+ New customer</button>'
     + '<div id="cust-list-flash"></div>'
     + '<div style="display:flex;gap:8px;align-items:center;padding:8px 0;border-bottom:1px solid var(--border);margin-bottom:8px">'
-    + '<input id="cust-list-search" oninput="_renderCustomerList()" placeholder="Search customers…" style="'+EF_INPUT_STYLE+';flex:1">'
+    + '<input id="cust-list-search" oninput="_renderCustomerList()" onkeydown="phoneManageKeydown(event,\'cust-list-search\',_renderCustomerList)" placeholder="Search customers or a phone number…" style="'+EF_INPUT_STYLE+';flex:1">'
     + seg('Active', true)
     + seg('Inactive', false)
     + '</div>'
@@ -20743,6 +20753,16 @@ function _renderCustomerList(){
     } else {
       flash.innerHTML = '';
     }
+  }
+
+  // Phone lookup (5.141.0, addendum 1 §D): a 9+ digit query is a phone number,
+  // looked up on Enter only (phoneManageKeydown). Shorter queries stay a name search.
+  var phBlock = phoneManageBlock('cust-list-search', q.trim(), 'customer');
+  if(phBlock !== null){
+    if(cnt) cnt.textContent = '';
+    var phTarget = document.getElementById('cust-list-rows');
+    if(phTarget) phTarget.innerHTML = phBlock;
+    return;
   }
 
   var html = rows.length
@@ -22158,7 +22178,7 @@ function _contactListControls(){
   return '<button class="btn-logout" style="border-color:var(--accent);color:var(--accent);width:100%;margin-bottom:10px" onclick="adminAddContact()">+ New contact</button>'
     + '<div id="contact-list-flash"></div>'
     + '<div style="display:flex;gap:8px;align-items:center;padding:8px 0;border-bottom:1px solid var(--border);margin-bottom:8px">'
-    + '<input id="contact-list-search" oninput="_renderContactList()" placeholder="Search name or customer…" style="'+EF_INPUT_STYLE+';flex:1">'
+    + '<input id="contact-list-search" oninput="_renderContactList()" onkeydown="phoneManageKeydown(event,\'contact-list-search\',_renderContactList)" placeholder="Search name, customer or a phone number…" style="'+EF_INPUT_STYLE+';flex:1">'
     + seg('Active', true)
     + seg('Inactive', false)
     + '</div>'
@@ -22212,6 +22232,16 @@ function _renderContactList(){
     } else {
       flash.innerHTML = '';
     }
+  }
+
+  // Phone lookup (5.141.0, addendum 1 §D): a 9+ digit query is a phone number,
+  // looked up on Enter only (phoneManageKeydown). Shorter queries stay a name search.
+  var phBlock = phoneManageBlock('contact-list-search', q.trim(), 'contact');
+  if(phBlock !== null){
+    if(cnt) cnt.textContent = '';
+    var phTarget = document.getElementById('contact-list-rows');
+    if(phTarget) phTarget.innerHTML = phBlock;
+    return;
   }
 
   var html = rows.length
@@ -24457,10 +24487,12 @@ function openPalette(){
   const inp = document.getElementById('cmd-palette-input');
   if(inp){
     inp.value = '';
-    inp.placeholder = obiAllowed() ? 'Jump to\u2026 or type a call / booking number' : 'Jump to\u2026';
+    inp.placeholder = obiAllowed() ? 'Jump to\u2026 or type a call/booking number or phone number'
+      : phoneAllowed() ? 'Jump to\u2026 or type a phone number' : 'Jump to\u2026';
   }
   _paletteSel = 0;
   _obiState = null;
+  _phState = null;
   renderPalette();
   if(inp) setTimeout(()=>inp.focus(), 20);
 }
@@ -24478,7 +24510,9 @@ function renderPalette(){
     (r.label + ' ' + r.group + ' ' + r.aliases.join(' ')).toLowerCase().includes(q)
   ) : all;
   // Open-by-number (5.85.0, admin only): a number gets its own rows on top.
-  _paletteRows = obiPaletteRows(q).concat(_paletteRows);
+  // Phone lookup (5.141.0, admin + operations): 9+ digits. obiNumber stops at 8
+  // digits, so the two never show together (addendum 1 §B).
+  _paletteRows = phonePaletteRows((inp ? inp.value : '').trim()).concat(obiPaletteRows(q), _paletteRows);
   if(_paletteSel >= _paletteRows.length) _paletteSel = Math.max(0, _paletteRows.length - 1);
   const list = document.getElementById('cmd-palette-list');
   if(!list) return;
@@ -24509,6 +24543,7 @@ function paletteChoose(i){
   const r = _paletteRows[i];
   if(!r) return;
   if(r.obi){ obiPaletteChoose(r); return; }
+  if(r.ph){ phonePaletteChoose(r); return; }
   closePalette();
   switchTab(r.key);
 }
@@ -24528,10 +24563,11 @@ let _obiState = null;   // {n, status:'loading'|'done'|'error', choices:[], erro
 
 function obiAllowed(){ return window._cohort === 'admin'; }
 
-/** "38965" / "#38965" -> "38965"; anything else -> null. */
+/** "38965" / "#38965" -> "38965"; anything else -> null. 1-8 digits only: 9 or
+    more is a phone number (addendum 1 §B; ids are ~5 digits). */
 function obiNumber(q){
   const m = String(q || '').trim().replace(/^#/, '');
-  return /^\d{1,9}$/.test(m) ? String(parseInt(m, 10)) : null;
+  return /^\d{1,8}$/.test(m) ? String(parseInt(m, 10)) : null;
 }
 
 /** 'YYYY-MM-DD' -> 'Sun 25 Oct 2026'. Built from the parts, never new Date(iso),
@@ -24647,6 +24683,220 @@ function obiSearchHint(input, idq, hit){
   el.textContent = 'Not in this list \u2014 look up #' + n;
   el.onclick = function(){ obiGo(n); };
 }
+
+// \u2500\u2500 PHONE LOOKUP (5.141.0) \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500
+// DESIGN-phone-lookup-v0_1.md, BRIEF-phone-lookup.md + addendum 1. Who does this
+// number belong to: crew, contacts, customers, applicants, office staff. One
+// fetch (lookupPhone), one row text (phoneMatchLabel), one open rule
+// (phoneCanOpen / phoneOpen), one renderer (renderPhoneMatches) \u2014 shared by the
+// \u2318K palette, the Manage Contacts / Customers boxes and Ask the GOAT's drawer, so
+// all three show the same rows and open the same things. The palette lays the
+// rows out as its own keyboard-selectable rows but takes text and rules from
+// here.
+//
+// Fires only on Enter (never per keystroke), and only for 9+ typed digits.
+
+const PHONE_KIND_LABELS = {crew:'Crew', contact:'Contact', customer:'Customer', applicant:'Applicant', staff:'Staff'};
+const PHONE_FIELD_LABELS = {mobile:'mobile', phone:'phone', phone_work:'work phone'};
+
+/** The matching key, twin of normalise_phone() in app.py and lp_norm_sql() in
+    lookup-phone.php: digits only; exactly 8 digits = a Melbourne landline saved
+    without its area code ('3' in front, addendum 1 \u00a7E); else the last 9; fewer
+    than 9 -> ''. TYPED input must be checked with phoneTypedDigits() first. */
+function normalisePhone(s){
+  const d = String(s == null ? '' : s).replace(/\D/g, '');
+  if(d.length === 8) return '3' + d;
+  return d.length >= 9 ? d.slice(-9) : '';
+}
+/** True when typed text has enough digits to be looked up (9+, D4). */
+function phoneTypedDigits(q){ return String(q == null ? '' : q).replace(/\D/g, '').length >= 9; }
+
+function phoneAllowed(){ return window._cohort === 'admin' || window._cohort === 'operations'; }   // D3
+
+/** Addendum 1 \u00a7A: admin opens every kind; operations opens applicants only;
+    staff never. Decided from the cohort the page already knows, never by
+    probing an editor route for a 403. */
+function phoneCanOpen(m){
+  if(!m) return false;
+  if(m.kind === 'applicant') return phoneAllowed();
+  if(m.kind === 'crew' || m.kind === 'contact' || m.kind === 'customer') return window._cohort === 'admin';
+  return false;
+}
+
+/** {n, typed, matches, partial} from /api/lookup-phone, or throws. */
+async function lookupPhone(raw){
+  const r = await fetch('/api/lookup-phone?n=' + encodeURIComponent(String(raw || '')));
+  let d = null;
+  try{ d = await r.json(); }catch(e){}
+  if(!r.ok || !d || d.error) throw new Error((d && d.error) || ('HTTP ' + r.status));
+  if(!Array.isArray(d.matches)) d.matches = [];
+  if(!Array.isArray(d.partial)) d.partial = [];
+  return d;
+}
+
+/** 'Crew \u00b7 Camilleri, Emil \u00b7 EIN 3315 \u00b7 mobile' and friends. Plain text: the
+    caller escapes. Names arrive entity-encoded from SmartStaff. */
+function phoneMatchLabel(m){
+  const bits = [PHONE_KIND_LABELS[m.kind] || m.kind, decodeEntities(m.name || '')];
+  if(m.kind === 'crew' && m.ein) bits.push('EIN ' + m.ein);
+  if(m.kind === 'contact'){
+    const cs = (m.customers || []).map(c => decodeEntities(c.name || '')).filter(Boolean);
+    bits.push(cs.length ? cs.join(', ') : 'no customer');
+  }
+  if(m.kind === 'applicant'){
+    bits.push((RECRUIT_STATUS_LABELS[m.stage] || m.stage || 'Applicant') + (m.converted ? ' (converted)' : ''));
+  }
+  if(m.kind === 'crew' || m.kind === 'contact' || m.kind === 'customer'){
+    const fs = (m.fields && m.fields.length ? m.fields : [m.field]).filter(Boolean);
+    if(fs.length) bits.push(fs.map(f => PHONE_FIELD_LABELS[f] || f).join(', '));
+  }
+  if(m.active === false) bits.push('inactive');
+  return bits.join(' \u00b7 ');
+}
+
+/** One line per source that could not be searched; '' when complete. */
+function phonePartialText(partial){
+  return (partial || []).map(p => p === 'applicants' ? 'Applicants couldn\u2019t be searched.'
+    : p === 'smartstaff' ? 'Crew, contacts and customers couldn\u2019t be searched.'
+    : (p + ' couldn\u2019t be searched.')).join(' ');
+}
+function phoneNoneText(typed, kinds, partial){
+  // Name only the kinds that were actually searched: with the applicant feed
+  // down, "no applicant has" would be a claim nobody checked. '' when none were.
+  const skipped = { smartstaff:['crew','contact','customer'], applicants:['applicant'] };
+  const gone = [].concat.apply([], (partial || []).map(p => skipped[p] || []));
+  const ks = (kinds && kinds.length ? kinds : ['crew','contact','customer','applicant'])
+    .filter(k => gone.indexOf(k) < 0);
+  if(!ks.length) return '';
+  const who = ks.length === 1 ? ks[0] : ks.slice(0, -1).join(', ') + ' or ' + ks[ks.length - 1];
+  return 'No ' + who + ' has ' + (fmtPhone(typed) || typed);
+}
+
+/** Open one match (\u00a75.4). A row phoneCanOpen refuses does nothing. */
+function phoneOpen(m){
+  if(!phoneCanOpen(m)) return;
+  if(paletteIsOpen()) closePalette();
+  if(m.kind === 'crew') openCrewEdit(String(m.id));
+  else if(m.kind === 'contact') openContactEdit(String(m.id));
+  else if(m.kind === 'customer') openCustomerEdit(String(m.id));
+  else if(m.kind === 'applicant') recruitOpenCandidate(m);
+}
+
+let _phoneReg = {};      // render id -> the match list its Open buttons index
+let _phoneRegSeq = 0;
+function phoneOpenReg(rid, i){
+  const list = _phoneReg[rid];
+  if(list) phoneOpen(list[i]);
+}
+
+/** The shared renderer: HTML for a lookup result. opts.kinds narrows to those
+    kinds (the Manage boxes); opts.note is a line shown above the rows. */
+function renderPhoneMatches(res, opts){
+  opts = opts || {};
+  const all = (res && res.matches) || [];
+  const list = opts.kinds ? all.filter(m => opts.kinds.indexOf(m.kind) >= 0) : all;
+  const rid = 'ph' + (++_phoneRegSeq);
+  _phoneReg[rid] = list;
+  const line = (txt, extra) => '<div style="font-size:11px;color:var(--muted);padding:4px 0' + (extra || '') + '">' + escapeHtml(txt) + '</div>';
+  let html = '';
+  if(opts.note) html += line(opts.note);
+  const part = phonePartialText(res && res.partial);
+  if(part) html += line(part, ';color:var(--accent)');
+  if(!list.length){
+    const none = phoneNoneText((res && res.typed) || (res && res.n) || '', opts.kinds, res && res.partial);
+    if(none) html += line(none);
+    return html;
+  }
+  html += list.map((m, i) => {
+    const can = phoneCanOpen(m);
+    return '<div class="ph-row" style="display:flex;align-items:center;gap:10px;padding:7px 0;border-bottom:1px solid var(--border)'
+      + (m.active === false ? ';opacity:.55' : '') + '">'
+      + '<span style="flex:1;font-size:12px;color:var(--text)">' + escapeHtml(phoneMatchLabel(m)) + '</span>'
+      + (can ? '<button type="button" class="btn" onclick="phoneOpenReg(\'' + rid + '\',' + i + ')">Open</button>' : '')
+      + '</div>';
+  }).join('');
+  return html;
+}
+
+// \u2318K: the phone row. One lookup at a time, keyed by the typed text.
+let _phState = null;    // {q, status:'loading'|'done'|'error', res, error}
+
+/** Rows the palette shows for query q (empty unless 9+ digits and allowed). */
+function phonePaletteRows(q){
+  if(!phoneAllowed() || !phoneTypedDigits(q)) return [];
+  const g = 'Phone';
+  const shown = fmtPhone(q) || q;
+  const st = (_phState && _phState.q === q) ? _phState : null;
+  if(!st) return [{ph:'lookup', q, group:g, label:'Who is ' + shown + '?'}];
+  if(st.status === 'loading') return [{ph:'inert', inert:true, q, group:g, label:'Looking up ' + shown + '\u2026'}];
+  if(st.status === 'error') return [{ph:'lookup', q, group:g, label:'Lookup failed (' + st.error + ') \u2014 Enter to retry'}];
+  const rows = [];
+  const part = phonePartialText(st.res.partial);
+  if(part) rows.push({ph:'inert', inert:true, q, group:g, label:part});
+  const none = st.res.matches.length ? '' : phoneNoneText(q, null, st.res.partial);
+  if(none) rows.push({ph:'inert', inert:true, q, group:g, label:none});
+  st.res.matches.forEach(m => {
+    const can = phoneCanOpen(m);
+    rows.push({ph: can ? 'open' : 'inert', inert: !can, q, m, group:g, label:phoneMatchLabel(m)});
+  });
+  return rows;
+}
+
+async function phonePaletteChoose(r){
+  if(r.ph === 'open'){ phoneOpen(r.m); return; }
+  if(r.ph !== 'lookup') return;
+  const q = r.q;
+  _phState = {q, status:'loading'};
+  _paletteSel = 0; renderPalette();
+  try{
+    const res = await lookupPhone(q);
+    if(!_phState || _phState.q !== q) return;              // typed something else meanwhile
+    _phState = {q, status:'done', res};
+    // First openable match pre-selected, so a second Enter opens it.
+    const rows = phonePaletteRows(q);
+    const first = rows.findIndex(x => x.ph === 'open');
+    _paletteSel = first >= 0 ? first : 0;
+  }catch(e){
+    if(!_phState || _phState.q !== q) return;
+    _phState = {q, status:'error', error:e.message};
+    _paletteSel = 0;
+  }
+  if(paletteIsOpen()) renderPalette();
+}
+
+// Manage Contacts / Customers (addendum 1 \u00a7D): 9+ digits looks up on Enter only.
+let _phManage = {};     // box id -> {q, status, res, error}
+
+/** The block a Manage list shows for a 9+ digit query, or null for a name query. */
+function phoneManageBlock(boxId, q, kind){
+  if(!phoneTypedDigits(q)) return null;
+  const st = _phManage[boxId];
+  const hint = t => '<div style="color:var(--muted);font-size:12px;padding:8px 0">' + escapeHtml(t) + '</div>';
+  if(!st || st.q !== q) return hint('Press Enter to look up this number');
+  if(st.status === 'loading') return hint('Looking up ' + (fmtPhone(q) || q) + '\u2026');
+  if(st.status === 'error') return hint('Lookup failed (' + st.error + '). Press Enter to retry.');
+  return renderPhoneMatches(st.res, {kinds:[kind], note:'Matched by phone number'});
+}
+
+async function phoneManageKeydown(e, boxId, rerender){
+  if(e.key !== 'Enter') return;
+  const box = document.getElementById(boxId);
+  const q = box ? box.value.trim() : '';
+  if(!phoneTypedDigits(q)) return;
+  e.preventDefault();
+  _phManage[boxId] = {q, status:'loading'};
+  rerender();
+  try{
+    const res = await lookupPhone(q);
+    if(!_phManage[boxId] || _phManage[boxId].q !== q) return;
+    _phManage[boxId] = {q, status:'done', res};
+  }catch(err){
+    if(!_phManage[boxId] || _phManage[boxId].q !== q) return;
+    _phManage[boxId] = {q, status:'error', error:err.message};
+  }
+  if(document.getElementById(boxId)) rerender();
+}
+
 function paletteKeydown(e){
   if(e.key === 'ArrowDown'){
     e.preventDefault();
@@ -35723,7 +35973,19 @@ function crewMatchesQuery(c, needle){
   return (c.name||'').toLowerCase().indexOf(needle) >= 0
       || decodeEntities(c.name||'').toLowerCase().indexOf(needle) >= 0
       || String(c.ein||'').indexOf(needle) >= 0
-      || String(c.phone||'').toLowerCase().indexOf(needle) >= 0;
+      || crewPhoneMatchesQuery(c.phone, needle);
+}
+
+// Phone part of the crew search (5.141.0, BRIEF-phone-lookup Step 1a). A query
+// with 9+ digits is a whole phone number and matches on the shared key, so
+// 0412574104 finds a mobile stored as 0412 574 104 (or +61..., or without its
+// zero). Shorter queries keep the old substring test on the stored text.
+function crewPhoneMatchesQuery(phone, needle){
+  if(phoneTypedDigits(needle)){
+    const k = normalisePhone(phone);
+    return !!k && k === normalisePhone(String(needle).replace(/\D/g, ''));
+  }
+  return String(phone||'').toLowerCase().indexOf(needle) >= 0;
 }
 
 // MIN star is shared like the search and the group: set it on one view and the
@@ -36182,6 +36444,7 @@ async function goatSend(){
       // open_record and plan cards wait for the answer, so the button sits
       // UNDER it as the GOAT says (5.85.0 test: it was landing above).
       const openCards = [];
+      const phoneCards = [];   // lookup_phone results (5.141.0)
       const planCards = [];
       const readBackCards = [];
       // A read-back turn has no GOAT text: the server sends what goes into
@@ -36218,6 +36481,9 @@ async function goatSend(){
             else if(ev.type === 'open_dialog'){
               openCards.push(ev.payload);
             }
+            else if(ev.type === 'phone_matches'){
+              phoneCards.push(ev.payload);
+            }
             else if(ev.type === 'text'){
               if(!msgEl){
                 msgEl = appendGoatStreamingMessage();
@@ -36230,6 +36496,7 @@ async function goatSend(){
               if(msgEl) finaliseGoatStreamingMessage(msgEl, full);
               if(full || historyText) _goatHistory.push({role:'assistant', content: full || historyText});
               openCards.splice(0).forEach(renderGoatOpenCard);
+              phoneCards.splice(0).forEach(renderGoatPhoneCard);
               planCards.splice(0).forEach(renderGoatPlanCard);
               readBackCards.splice(0).forEach(renderGoatReadBackCard);
             }
@@ -36241,6 +36508,7 @@ async function goatSend(){
       }
       // A stream that ended without 'done' still gets its buttons.
       openCards.splice(0).forEach(renderGoatOpenCard);
+      phoneCards.splice(0).forEach(renderGoatPhoneCard);
       planCards.splice(0).forEach(renderGoatPlanCard);
       readBackCards.splice(0).forEach(renderGoatReadBackCard);
     }
@@ -36450,6 +36718,23 @@ function renderGoatPlanCard(payload){
 // open_record card (5.85.0): one button per match. Clicking is the only thing
 // that opens anything -- the GOAT never does it itself.
 const _goatOpenChoices = {};
+// Ask the GOAT's lookup_phone result (5.141.0, addendum 1 §C): the same rows and
+// open rules as ⌘K and the Manage boxes, via renderPhoneMatches. Nothing opens
+// by itself; Open buttons appear only on rows this login may open (§A).
+function renderGoatPhoneCard(payload){
+  if(!payload) return;
+  const wrap = document.getElementById('goat-messages');
+  if(!wrap) return;
+  const el = document.createElement('div');
+  el.className = 'gm gm-goat';
+  el.innerHTML = `
+    <div class="gm-label">GOAT</div>
+    <div class="gm-bubble" style="background:rgba(212,175,55,0.06);border-left-color:rgba(212,175,55,0.6)">
+      ${renderPhoneMatches(payload)}</div>`;
+  wrap.appendChild(el);
+  wrap.scrollTop = wrap.scrollHeight;
+}
+
 function renderGoatOpenCard(payload){
   const choices = obiChoices(payload);
   if(!choices.length) return;
@@ -38225,6 +38510,28 @@ function opsOpenRecruitWaiting(lane, focus){
   _recruitSelected.clear();
   _recruitWaitingFocus = (focus && focus.dim && focus.seg) ? { dim: focus.dim, seg: focus.seg } : null;
   switchTab('recruitment');            // loadRecruitment() refetches, keeps pile + focus
+}
+
+// Phone lookup (5.141.0): open one applicant from a lookup row. The All pile,
+// searched by reference (unique) or else name, with that applicant's row opened
+// once the list renders (_recruitOpenId, consumed in renderRecruit). Session and
+// Needs attention are reset, as opsOpenRecruitWaiting does, so nothing hides it.
+let _recruitOpenId = null;
+function recruitOpenCandidate(m){
+  if(!m || !m.id) return;
+  _recruitSession = '';
+  _recruitAttentionOnly = false;
+  _recruitWaitingFocus = null;
+  _recruitSelected.clear();
+  _recruitFilter = 'all';
+  const q = String(m.reference || m.name || '').trim();
+  const s = document.getElementById('recruit-search');
+  if(s) s.value = q;
+  _recruitSearch = q.toLowerCase();
+  _recruitOpenId = String(m.id);
+  const em = document.getElementById('entity-modal');
+  if(em && em.style.display === 'flex' && typeof closeEntityModal === 'function') closeEntityModal();
+  switchTab('recruitment');            // loadRecruitment() refetches, then renderRecruit opens the row
 }
 
 function renderOpsOffers(lane){

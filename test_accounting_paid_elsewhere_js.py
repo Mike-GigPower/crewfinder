@@ -22,7 +22,8 @@ FUNCS = H.extract(
     "paySafe", "payMoney", "payHours", "payInt", "payLineDate", "payTotals",
     "payStripHtml", "payCallText", "payPersonMatches", "payPeopleHtml",
     "payLinesHtml", "payFlagsHtml", "payPaidHereHtml", "payPaidElsewhereChip",
-    "crewMatchesQuery", "peName", "peWhen", "peHtml", "peFormHtml",
+    "crewMatchesQuery", "crewPhoneMatchesQuery", "phoneTypedDigits", "normalisePhone",
+    "peName", "peWhen", "peHtml", "peFormHtml",
     "pePickedHtml", "peHitsHtml",
 ) if H.NODE else ""
 

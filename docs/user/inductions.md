@@ -28,11 +28,11 @@ The footer counts resources, expired and incomplete. **It does not count expirin
 
 ### Narrowing it down
 
-- **Name** — searches crew names only.
+- **Name** — searches crew name, EIN or phone number.
 - **Group** — chips built from the groups the loaded crew actually hold.
 - **▼ Venues** — pick which columns you want, with **All** and **None**. The badge reads `All`, `None`, or `6/21`.
 
-The name and group filters are **shared with Utilization and Records**. Narrow to a set of people once, then look at them through whichever lens you need. Note that Records also matches on EIN and phone, while Inductions matches names only — so a search that worked on Records may look broken here.
+The name and group filters are **shared with Utilization and Records**. Narrow to a set of people once, then look at them through whichever lens you need. All three match the search the same way: name, EIN or phone. Part of a phone number works (`574 104`), and a whole number (9 or more digits) finds someone however their number was saved, so `0412574104` finds `0412 574 104`.
 
 Columns only exist for venues where somebody, somewhere, has a record. A venue nobody has ever been inducted at has no column.
 
