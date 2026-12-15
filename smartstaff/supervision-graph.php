@@ -87,37 +87,17 @@
 
 		include_once('resolve-call-contact.php');
 
-		/*
-		/* goat_sg_mysqli() — the link goat_sg_rows() uses: the shared
-		/* connection from class.db.php (db::getInstance()->connection), which
-		/* sets utf8mb4 on every connection. No second link is opened, so these
-		/* queries read names the same way every other endpoint does, on PHP 5.6
-		/* and on 8.x. Returns null when there is no connection (callers treat
-		/* null as a failed lookup).
-		*/
-
-		function goat_sg_mysqli()
-		{
-			$link = db::getInstance()->connection;
-
-			if (!$link)
-			{
-				error_log('supervision-graph: no shared database connection');
-				return null;
-			}
-
-			return $link;
-		}
-
 		/* All rows of a SELECT as assoc arrays, or false on failure (the error
-		   in $err). Only ever handed SQL whose values are (int)-cast. */
+		   in $err), on the shared connection (db::getInstance()->connection,
+		   utf8mb4 from class.db.php) like every other query in this file.
+		   Only ever handed SQL whose values are (int)-cast. */
 
 		function goat_sg_rows($sql, &$err)
 		{
 			$err  = '';
-			$link = goat_sg_mysqli();
+			$link = db::getInstance()->connection;
 
-			if ($link === null)
+			if (!$link)
 			{
 				$err = 'no database link';
 				return false;
