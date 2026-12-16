@@ -46094,8 +46094,13 @@ function triggerStarburst(){
   flash.innerHTML = 'FULLY CREWED 🐐';
   document.body.appendChild(flash);
   setTimeout(() => flash.remove(), 2500);
-  // Triumphant sound
-  const a = document.getElementById('goat-fanfare');
+  // Triumphant sound: alternates closed.wav / behold-the-roster-is-complete.wav.
+  // The turn is kept in localStorage so it carries across app restarts (the
+  // all-booked edge usually fires at most once a session).
+  let turn = 0;
+  try { turn = localStorage.getItem('goat_fanfare_turn') === '1' ? 1 : 0; } catch(e){}
+  const a = document.getElementById(turn === 1 ? 'goat-fanfare-behold' : 'goat-fanfare');
+  try { localStorage.setItem('goat_fanfare_turn', turn === 1 ? '0' : '1'); } catch(e){}
   if(a){ a.currentTime = 0; a.play().catch(()=>{}); }
 }
 
@@ -49850,6 +49855,7 @@ function healthRevealLog(){
     <audio id="goat-bray" src="/static/goat-bray.mp3" preload="auto"></audio>
     <audio id="cha-ching" src="/static/cha-ching.mp3" preload="auto"></audio>
     <audio id="goat-fanfare" src="/static/closed.wav" preload="auto"></audio>
+    <audio id="goat-fanfare-behold" src="/static/behold-the-roster-is-complete.wav" preload="auto"></audio>
     <audio id="goat-harry" src="/static/harry.mp3" preload="auto"></audio>
     <audio id="goat-shock" src="/static/electric-shock.mp3" preload="auto"></audio>
     <img src="/static/eating-goat.png" alt="🐐"
