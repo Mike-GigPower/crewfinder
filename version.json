@@ -1,6 +1,6 @@
 {
-  "version": "5.141.0",
-  "release_date": "2026-12-15",
-  "dmg_url": "https://github.com/Mike-GigPower/crewfinder/releases/download/v5.141.0/TheGOAT.dmg",
-  "release_notes": "Find out who a phone number belongs to: type it into ⌘K and press Enter to search crew, booking contacts, customers and applicants. Manage Contacts, Manage Customers and Ask the GOAT can look numbers up too."
+  "version": "5.141.1",
+  "release_date": "2026-12-16",
+  "dmg_url": "https://github.com/Mike-GigPower/crewfinder/releases/download/v5.141.1/TheGOAT.dmg",
+  "release_notes": "When every call on the Schedule is fully crewed, THE GOAT now takes turns between two celebration sounds: the familiar closing clip and a new \"Behold, the roster is complete\" announcement."
 }
