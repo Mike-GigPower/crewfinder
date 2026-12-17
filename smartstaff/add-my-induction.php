@@ -64,6 +64,21 @@
 	}
 
 	/*
+	/* A completion date in the future is refused (G27-51, 17 Dec 2026): an
+	/* induction dated ahead reads as valid until a year after that date. The
+	/* day the crew member gave (as parsed, server time) is compared with today
+	/* in Melbourne, so any date up to and including today is accepted. */
+
+	$givenDay = date('Y-m-d', $completeTs);
+	$todayMel = new DateTime('now', new DateTimeZone('Australia/Melbourne'));
+
+	if ($givenDay > $todayMel->format('Y-m-d'))
+	{
+		http_response_code(400);
+		die('{"error":"The completion date is in the future. Please check the date, especially the year."}');
+	}
+
+	/*
 	/* parse venue ids (comma-separated) */
 
 	$venueIds = array();
