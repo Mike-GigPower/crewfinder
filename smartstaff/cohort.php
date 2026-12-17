@@ -108,7 +108,7 @@
 			/*    usergroupID == 1 check. */
 			$key = isset($_SERVER['HTTP_X_GOAT_SERVICE_KEY'])
 			     ? $_SERVER['HTTP_X_GOAT_SERVICE_KEY'] : '';
-			if (goat_service_key_ok($key))
+			if (goat_service_key_ok($key, 'read_all'))
 				return true;
 
 			return false;
@@ -135,18 +135,45 @@
 		}
 
 		/*
-		/* True if the supplied value matches the Crew API service secret. False
-		/* whenever the key file is absent or either side is empty — the service
-		/* path stays closed unless explicitly enabled.
+		/* True if the supplied value is an accepted service key for $scope.
+		/*
+		/* 1. GOAT_SERVICE_KEY (the original shared key: Crew Hub backend and the
+		/*    desktop GOAT) is accepted for EVERY scope, exactly as before.
+		/* 2. Named keys in $GOAT_NAMED_SERVICE_KEYS (set in goat-service-key.php,
+		/*    never in the repo) are accepted ONLY for the scopes they list. The
+		/*    default scope 'full' is never granted to a named key, so every
+		/*    existing one-argument caller still accepts only the original key.
+		/*    Scopes in use: 'read_all' (goat_can_read_all). G27 slice 0 (0.9),
+		/*    17 Dec 2026: 'web_goat_read' = the web GOAT server, read_all only.
+		/* False whenever no key is configured or the supplied value is empty:
+		/* the service path stays closed unless explicitly enabled.
 		*/
-		function goat_service_key_ok($provided)
+		function goat_service_key_ok($provided, $scope = 'full')
 		{
-			if (!defined('GOAT_SERVICE_KEY'))
+			if (!is_string($provided) || $provided === '')
 				return false;
-			$known = GOAT_SERVICE_KEY;
-			if (!is_string($provided) || $provided === '' || $known === '')
+
+			if (defined('GOAT_SERVICE_KEY') && is_string(GOAT_SERVICE_KEY) && GOAT_SERVICE_KEY !== ''
+			    && goat_hash_equals(GOAT_SERVICE_KEY, $provided))
+				return true;
+
+			if ($scope === 'full')
 				return false;
-			return goat_hash_equals($known, $provided);
+
+			global $GOAT_NAMED_SERVICE_KEYS;
+			if (!isset($GOAT_NAMED_SERVICE_KEYS) || !is_array($GOAT_NAMED_SERVICE_KEYS))
+				return false;
+
+			foreach ($GOAT_NAMED_SERVICE_KEYS as $name => $def)
+			{
+				if (!is_array($def) || !isset($def['key']) || !isset($def['scopes']))
+					continue;
+				if (!is_string($def['key']) || strlen($def['key']) < 32 || !is_array($def['scopes']))
+					continue;
+				if (in_array($scope, $def['scopes'], true) && goat_hash_equals($def['key'], $provided))
+					return true;
+			}
+			return false;
 		}
 
 		/*
