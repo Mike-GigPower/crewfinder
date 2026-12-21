@@ -31764,7 +31764,9 @@ function _tiCheckinCardNotes(c){
   const by = {};
   rest.forEach(function(n){ (by[n.text] = by[n.text] || []).push(decodeEntities(n.name)); });
   const lines = Object.keys(by).map(function(t){
-    return '<div>⚠ '+escapeHtml(t)+' ('+by[t].length+'): '+escapeHtml(by[t].join('; '))+'</div>';
+    /* A note about no one person (a check-in log run, 21 Dec 2026) has no name. */
+    const names = by[t].filter(function(n){ return n; });
+    return '<div>⚠ '+escapeHtml(t)+(names.length ? ' ('+names.length+'): '+escapeHtml(names.join('; ')) : '')+'</div>';
   });
   if(c.checkin_future) lines.unshift('<div>⚠ This call hasn\'t started yet — nothing here should be written.</div>');
   Array.prototype.push.apply(lines, _tiMissingConfirmedLines(c));
