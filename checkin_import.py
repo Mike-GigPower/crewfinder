@@ -180,7 +180,10 @@ def convert_feed(feed):
             "call_id":   c.get("call_id"),
             "id_source": "checkin",
             "call_time": melb_wall(sched).isoformat() if sched else None,
-            "rows":      [convert_row(r) for r in (c.get("rows") or [])],
+            # A person the crew boss marked Declined (21 Dec 2026) has no
+            # times and SmartStaff already has them at 6: nothing to match or
+            # write. attach_flags() names them in the card's notes instead.
+            "rows":      [convert_row(r) for r in (c.get("rows") or []) if not r.get("declined")],
         })
     return {"tabs": tabs, "skipped_tabs": []}
 
@@ -351,9 +354,44 @@ def _span_text(mins):
     return ("%d h %d m" % (h, m)) if m else ("%d h" % h)
 
 
+# THE CHECK-IN LOG'S FLAGS (Crew Hub, 21 Dec 2026; DESIGN-checkin-action-log).
+# Hints about what the operator did, for whoever corrects the times. Only
+# "not_saved" — shown on the phone but refused when sent — can mean the times
+# are wrong, so only it holds the row; the rest are information.
+LOG_WARN_KINDS = ("not_saved",)
+
+
+def log_flags(row):
+    """The row's check-in log flags as review flags ('log: …')."""
+    out = []
+    for f in row.get("log_flags") or []:
+        kind = str(f.get("kind") or "")
+        text = "log: " + str(f.get("text") or kind)
+        out.append(_warn("log_" + kind, text) if kind in LOG_WARN_KINDS else _info("log_" + kind, text))
+    return out
+
+
+def declined_text(d):
+    """'declined (rang in): Transport — Car broke down · 14:45 by Lack, Michael'."""
+    parts = "declined (rang in): " + str(d.get("reason_label") or d.get("reason") or "")
+    if d.get("note"):
+        parts += " — " + str(d.get("note"))
+    at = parse_iso(d.get("at"))
+    if at is not None:
+        parts += " · " + melb_wall(at).strftime("%H:%M")
+    if d.get("by_name"):
+        parts += " by " + str(d.get("by_name"))
+    return parts
+
+
 def row_flags(row, scheduled_start, now):
     """Flags for one feed row. 'warn' rows start unticked in the review; 'info'
     rows stay ticked. scheduled_start / now are aware datetimes (or None)."""
+    # DECLINED BY THE CREW BOSS (21 Dec 2026): they rang in and SmartStaff
+    # already has status 6. Not "rostered, never tapped" and not "no longer on
+    # the roster" — say what happened instead, and nothing else.
+    if row.get("declined"):
+        return [_info("declined", declined_text(row["declined"]))] + log_flags(row)
     out = []
     state = row.get("state")
     paid_on = parse_iso(row.get("paid_on"))
@@ -416,6 +454,7 @@ def row_flags(row, scheduled_start, now):
             tw = melb_wall(tapped_on)
             when = tw.strftime("%H:%M") if not other_day else tw.strftime("%a %d %b %H:%M")
             out.append(_warn("late_tap", "tapped %s, paid from call start" % when))
+    out.extend(log_flags(row))
     return out
 
 
@@ -555,6 +594,11 @@ def attach_flags(preview, feed, now=None, roster_status=None):
             if fl:
                 m["checkin_flags"] = fl
                 m["checkin_hold"] = any(f["level"] == "warn" for f in fl)
+        # Log runs (no one person): "5 scans 21:40–21:46 wrote nothing —
+        # looks like the sheet was left in Sign-on mode".
+        for lr in fc.get("log_runs") or []:
+            notes.append({"name": "", "ein": None, "level": "info", "code": "log_run",
+                          "text": "log: " + str(lr.get("text") or "")})
         card["checkin_notes"] = notes
 
     preview["unknown_call_ids"] = list(feed.get("unknown_call_ids") or [])
