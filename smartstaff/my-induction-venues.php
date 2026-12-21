@@ -6,6 +6,7 @@
 	define('SS_NO_SMARTY', true);
 	include('../../global.php');
 	include('cohort.php');
+	require_once(dirname(__FILE__) . '/induction-expiry-lib.php');   /* the one expiry rule */
 
 	/*
 	/* JSON response */
@@ -19,14 +20,8 @@
 	/* appear too.
 	/*
 	/* Status policy now reads per-venue validity from the induction catalogue
-	/* (venue_induction_catalogue via venue_induction_covers) and uses the unified
-	/* day-based arithmetic shared with THE GOAT and Crew Hub:
-	/*   expiry = complete_date + round(validity_months/12*365) days
-	/*   Expired       now > expiry
-	/*   Expiring Soon within warn_days of expiry
-	/*   Complete      otherwise
-	/*   Incomplete    no completion row
-	/* Venues with no catalogue row fall back to 12 months / 14-day warn.
+	/* (venue_induction_catalogue via venue_induction_covers); the arithmetic and
+	/* the no-catalogue-row defaults live in induction-expiry-lib.php.
 	*/
 
 	$userID = (int) goat_acting_user_id();
@@ -77,24 +72,8 @@
 		}
 		else
 		{
-			$validity = ($row->validity_months !== null) ? (int) $row->validity_months : 12;
-			$warn     = ($row->warn_days !== null) ? (int) $row->warn_days : 14;
-
-			$days   = (int) round($validity / 12.0 * 365);
-			$expiry = (int) $cd + ($days * 86400);
-
-			if ($now > $expiry)
-			{
-				$status = 'Expired';
-			}
-			else if (($expiry - $now) <= ($warn * 86400))
-			{
-				$status = 'Expiring Soon';
-			}
-			else
-			{
-				$status = 'Complete';
-			}
+			$expiry = goat_induction_expiry_ts($cd, goat_induction_months($row->validity_months));
+			$status = goat_induction_status($expiry, goat_induction_warn_days($row->warn_days), $now);
 
 			$completed = date('d M Y', (int) $cd);
 			$ts        = (int) $cd;
