@@ -46,7 +46,14 @@
 	/* PHP 5.x — array(), no ??, no short arrays, tabs. PDO via goat_pdo().
 	*/
 
-	if (goat_user_cohort() !== 'admin')
+	/* Since 21 Dec 2026 also the web GOAT server, by a named service key with
+	/* the read_all scope (web_goat_read) -- Cue Sheet > Probation, read-only.
+	/* The web GOAT gates the page on its own permission (dashboards.view) and
+	/* never sends force=1. A logged-in session still has to be admin. */
+	$goat_key = isset($_SERVER['HTTP_X_GOAT_SERVICE_KEY'])
+	          ? $_SERVER['HTTP_X_GOAT_SERVICE_KEY'] : '';
+
+	if (goat_user_cohort() !== 'admin' && !goat_service_key_ok($goat_key, 'read_all'))
 	{
 		goat_json_error(403, 'Admin only');
 		exit;
