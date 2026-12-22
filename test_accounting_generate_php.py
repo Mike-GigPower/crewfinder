@@ -491,6 +491,23 @@ class ThePredictionMirrorsTheClass(unittest.TestCase):
         self.assertEqual(re.findall(r"\b(?:count|sizeof)\(\$\w+\)", code), [])
         self.assertEqual(len(re.findall(r"if \(! empty\(\$\w+\)\)", code)), 7)
 
+    def test_regenerating_an_invoice_uses_only_its_own_calls(self):
+        """SmartStaff's accounting.php has a Generate button beside every existing
+        invoice. selectFirst('call_list', 'id=...') passed the condition as the
+        TABLE, so the query always failed and the invoice was rebuilt from every
+        locked call on the booking, including another invoice's calls."""
+        code = " ".join(strip_comments(self.klass).split())
+        self.assertIn("selectFirst('call_list', 'invoices', 'id='", code)
+        # sc() would quote the whole list, and MySQL then matches only its first id.
+        self.assertIn("'calls.id IN (' . implode(',', $callIDs) . ')'", code)
+        self.assertNotIn("sc($callList) . ')'", code)
+        self.assertNotIn("$callList = '1'", code)
+        # Its lines are deleted only once its calls are known.
+        self.assertLess(code.index("if (empty($callIDs)) { return;"),
+                        code.index("delete('invoice_lines', 'invoiceID='"))
+        # A closed call not yet invoiced must not be marked as invoiced.
+        self.assertIn("(isset($callIDs) ? ' AND ' . $callList : '')", code)
+
     def test_the_call_list_rule_is_locked_and_uninvoiced(self):
         """l. 366: call_locked = 1 AND invoiceID = 0 — NOT invoice_generated."""
         self.assertIn("call_locked=1 AND invoiceID = 0", self.klass)

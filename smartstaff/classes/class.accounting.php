@@ -410,19 +410,19 @@ class accounting
             );
         } else {
             /*
-            /* clear invoice data before starting */
-            $this->db->delete('invoice_lines', 'invoiceID='. $this->db->sc($invoiceID));
+            /* this invoice's own calls, as integers: sc() quotes the whole list, and MySQL then matches only its first id */
+            $invoiceInfo = $this->db->selectFirst('call_list', 'invoices', 'id='. $this->db->sc($invoiceID) .' AND bookingID='. $this->db->sc($bookingID));
+            $callIDs     = $invoiceInfo ? array_filter(array_map('intval', explode(',', (string) $invoiceInfo->call_list))) : array();
+
+            if (empty($callIDs)) {
+                return;   // no record of its calls: leave the invoice as it is, never charge the whole booking to it
+            }
+
+            $callList = 'calls.id IN (' . implode(',', $callIDs) . ')';
 
             /*
-            /* get list of calls used when invoice was last generated */
-            $invoiceInfo = $this->db->selectFirst('call_list', 'id='. $this->db->sc($invoiceID));
-            $callList    = $invoiceInfo->call_list;
-
-            if (trim($callList) == '') {
-                $callList = '1';
-            } else {
-                $callList = 'calls.id IN (' . $this->db->sc($callList) . ')';
-            }
+            /* clear invoice data before starting (only now that its calls are known) */
+            $this->db->delete('invoice_lines', 'invoiceID='. $this->db->sc($invoiceID));
 
             /*
             /* generate invoice lines */
@@ -604,7 +604,7 @@ class accounting
         $callsUsed = $this->db->select(
             'DISTINCT(accounting.callID) as callID',
             'accounting LEFT JOIN calls ON accounting.callID=calls.id',
-            'calls.call_locked=1 AND calls.invoice_generated=0 AND accounting.bookingID='. $this->db->sc($bookingID)
+            'calls.call_locked=1 AND calls.invoice_generated=0 AND accounting.bookingID='. $this->db->sc($bookingID) . (isset($callIDs) ? ' AND ' . $callList : '')   // re-generate marks only its own calls
         );
 
         if (! empty($callsUsed)) {
