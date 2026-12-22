@@ -2885,6 +2885,7 @@ body.goat-shaking{animation:goatShake .6s cubic-bezier(.36,.07,.19,.97) both}
       </div>
       <div class="crew-filter-row"><div class="crew-filter-chips" id="ind-group-chips"></div><div class="crew-filter-stars"><span class="section-label">MIN ★</span><input type="range" class="fc-stars-slider crew-min-stars" min="0" max="10" value="0" oninput="crewSetMinStars(this.value)"><span class="crew-min-stars-val">0</span></div></div>
       <div class="crew-count-line" id="ind-count"></div>
+      <div class="crew-count-line" id="ind-asat"></div>
       <div class="ind-table-wrap" id="ind-table-wrap">
         <div class="empty-state"><div class="empty-sub">Loading inductions...</div></div>
       </div>
@@ -8085,7 +8086,7 @@ function switchTab(tab){
   // move away stops it, so a tab nobody is looking at never adds load to the
   // thing it is measuring.
   if(tab==='system'){ healthStartPolling(); } else { healthStopPolling(); sysTipHide(true); }
-  if(tab==='induction-checker' && !_indData) loadInductions();
+  if(tab==='induction-checker') loadInductions();
   if(tab==='import'){ loadImportHistory(); initManualBooking(); }
   if(tab==='forecast') initForecast();
   if(tab==='schedule') { initSchedule(); if(!_schedData) loadSchedule(); }
@@ -13715,29 +13716,60 @@ function crewFilterApplyToUI(tab){
   }
 }
 
-let _indData=null, _selectedVenues=new Set();
+let _indData=null, _selectedVenues=new Set(), _indLoadSeq=0;
 
+// Runs every time the tab opens. It used to keep its first answer until Refresh,
+// so an empty or failed read stayed on screen all session. An already-loaded
+// grid stays up while the new answer is fetched; a failed one replaces it.
 async function loadInductions(force=false){
-  if(_indData && !force) return;
-  document.getElementById('ind-table-wrap').innerHTML='<div class="empty-state"><div class="empty-sub">Loading inductions...</div></div>';
-  showOverlay('Loading Inductions...', 'Reading crew induction records');
+  const seq=++_indLoadSeq, first=!_indData;
+  if(first || force){
+    document.getElementById('ind-table-wrap').innerHTML='<div class="empty-state"><div class="empty-sub">Loading inductions...</div></div>';
+    showOverlay('Loading Inductions...', 'Reading crew induction records');
+  }
   try{
-    const resp=await fetch('/api/inductions'), data=await resp.json();
+    const resp=await fetch('/api/inductions', {cache:'no-store'}), data=await resp.json();
+    if(seq!==_indLoadSeq) return;
+    if(!resp.ok || data.unavailable || data.error || !Array.isArray(data.crew) || !Array.isArray(data.venues)){
+      renderInductionsUnavailable(data.error);
+      return;
+    }
+    // Keep the venues someone has picked; "All" stays All when a venue is added.
+    const all=!_indData || _selectedVenues.size===(_indData.venues||[]).length;
+    _selectedVenues=new Set(all ? data.venues : data.venues.filter(v=>_selectedVenues.has(v)));
     _indData=data;
     renderIndGroupChips();
-    _selectedVenues=new Set(data.venues);
     buildVenueChecklist(data.venues);
+    document.getElementById('ind-asat').textContent=inductionsAsAt(data.as_at);
     renderInductionTable();
   }catch(e){
-    document.getElementById('ind-table-wrap').innerHTML='<div class="empty-state"><div class="empty-sub">Error loading inductions</div></div>';
+    if(seq===_indLoadSeq) renderInductionsUnavailable('');
   } finally{
-    hideOverlay();
+    if(first || force) hideOverlay();
   }
+}
+
+// Never an empty or old grid after a failed read: an empty grid reads as
+// "nothing to worry about".
+function renderInductionsUnavailable(why){
+  _indData=null;
+  ['ind-count','ind-asat','ind-summary','ind-group-chips'].forEach(id=>{ document.getElementById(id).textContent=''; });
+  buildVenueChecklist([]);
+  document.getElementById('ind-table-wrap').innerHTML='<div class="empty-state"><div class="empty-sub" style="color:var(--text);font-size:13px;max-width:480px">'
+    + '<b style="color:var(--warn);font-size:16px">\u26a0 Induction data couldn\u2019t be read \u2014 this is not an all-clear.</b><br>'
+    + (why ? escapeHtml(why) + '<br>' : '')
+    + 'Click the Roster badge at the top to read it again, then \u21bb Refresh here.</div></div>';
+}
+
+function inductionsAsAt(iso){
+  const d=iso ? new Date(iso) : null;
+  if(!d || isNaN(d)) return 'Induction records: time of last read not known';
+  return 'Induction records as at ' + d.toLocaleString('en-AU', {weekday:'short', day:'numeric', month:'short', hour:'2-digit', minute:'2-digit', hour12:false});
 }
 
 function buildVenueChecklist(venues){
   document.getElementById('venue-checklist').innerHTML=venues.map(v=>
-    '<label><input type="checkbox" checked onchange="onVenueCheck(this)" data-venue="'+v.replace(/"/g,'&quot;')+'"> '+v+'</label>'
+    '<label><input type="checkbox"'+(_selectedVenues.has(v)?' checked':'')+' onchange="onVenueCheck(this)" data-venue="'+v.replace(/"/g,'&quot;')+'"> '+v+'</label>'
   ).join('');
   updateVenueBadge();
 }
@@ -13906,7 +13938,7 @@ function renderInductionTable(){
       } else {
         const st=vs.status;
         const cls=st==='Complete'?'complete':st==='Expired'?'expired':st==='Expiring Soon'?'expiring':'incomplete';
-        const tip=st==='Complete'?'Valid until '+vs.expiry:st==='Expired'?'Expired '+vs.expiry+' (completed '+vs.completed+')':'Incomplete';
+        const tip=st==='Complete'?'Valid until '+vs.expiry:st==='Expiring Soon'?'Expires soon, '+vs.expiry:st==='Expired'?'Expired '+vs.expiry+' (completed '+vs.completed+')':'Incomplete';
         td.innerHTML='<div class="ind-cell"><div class="ind-dot '+cls+'" title="'+tip+'"></div></div>';
       }
       tr.appendChild(td);
@@ -13996,6 +14028,7 @@ function exportInductionCSV(){
     const vs=c.venue_status[v];
     if(!vs) return '';
     if(vs.status==='Complete') return 'Valid ('+vs.expiry+')';
+    if(vs.status==='Expiring Soon') return 'Expiring soon ('+vs.expiry+')';
     if(vs.status==='Expired') return 'Expired ('+vs.expiry+')';
     return 'Incomplete';
   })]);
@@ -37502,7 +37535,7 @@ const OPS_KIND_LABELS = { change:'Time change not seen', promo:'Promoted off sta
 // reuses lanes 1/3's lead colours/labels exactly. Lane B (inductions_expiring)
 // state: expired (red) vs expiring (amber).
 const OPS_RISK_COLORS  = { none:'var(--accent2)', expired_by:'#f97316', expiring_by:'var(--warn)' };
-const OPS_RISK_LABELS  = { none:'No induction', expired_by:'Expired by then', expiring_by:'Expires before call' };
+const OPS_RISK_LABELS  = { none:'No induction', expired_by:'Expired by then', expiring_by:'Expires soon after' };
 // Lane B dropped its state donut in Amendment 1 (already-expired is excluded by
 // design, leaving only one state to chart) — it now uses the shared lead-time
 // dimension, so there is no OPS_STATE_* palette.

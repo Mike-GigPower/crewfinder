@@ -6,6 +6,7 @@
 	define('SS_NO_SMARTY', true);
 	include('../../global.php');
 	include('cohort.php');
+	require_once(dirname(__FILE__) . '/induction-expiry-lib.php');   /* the one expiry rule */
 
 	/*
 	/* JSON response */
@@ -23,9 +24,8 @@
 	/*                      warn_days of NOW. Anchored to the EXPIRY. Excludes crew
 	/*                      with no induction row — that is lane A's business only.
 	/*
-	/* ONE endpoint because the status arithmetic (expiry = complete_date +
-	/* round(validity_months/12*365) days) must exist ONCE. Two endpoints would be
-	/* two copies of it in PHP — the drift this design exists to prevent.
+	/* The status arithmetic lives in induction-expiry-lib.php, once, shared with
+	/* list-crew-bulk.php, my-induction-venues.php and the catalogue preview.
 	/*
 	/* Validity is resolved by VENUE_ID through venue_induction_covers ->
 	/* venue_induction_catalogue, copied from my-induction-venues.php. A call knows
@@ -269,7 +269,7 @@
 		$call_start = strtotime(date('Y-m-d', $date_i) . ' ' . $time_hm . ':00');
 		if ($call_start === false) $call_start = $date_i + ($hh * 3600) + ($mm * 60);
 
-		$warn = ($row->warn_days !== null) ? (int) $row->warn_days : 14;
+		$warn = goat_induction_warn_days($row->warn_days);
 
 		/* Risk is anchored to the CALL, not to now — deliberately STRONGER than
 		/* induction_status_for_venue (which only asks "valid right now?"). A row is
@@ -281,14 +281,13 @@
 		}
 		else
 		{
-			$validity = ($row->validity_months !== null) ? (int) $row->validity_months : 12;
-			$days     = (int) round($validity / 12.0 * 365);
-			$expiry   = (int) $cd + ($days * 86400);
+			$expiry = goat_induction_expiry_ts($cd, goat_induction_months($row->validity_months));
+			$st     = goat_induction_status($expiry, $warn, $call_start);
 
-			if ($expiry <= $call_start)
+			if ($st === 'Expired')
 				$risk = 'expired_by';                       /* lapsed BY the call */
-			else if ($expiry <= $call_start + ($warn * 86400))
-				$risk = 'expiring_by';                      /* lapses within warn before it */
+			else if ($st === 'Expiring Soon')
+				$risk = 'expiring_by';                      /* valid on the day, lapses within warn AFTER it */
 			else
 				continue;                                   /* compliant on the day — not a row */
 
@@ -420,8 +419,8 @@
 				'venue_label'   => $label,
 				'venue_key'     => $vkey,
 				'complete_date' => $cd,
-				'validity'      => ($row->validity_months !== null) ? (int) $row->validity_months : 12,
-				'warn'          => ($row->warn_days !== null) ? (int) $row->warn_days : 14,
+				'validity'      => goat_induction_months($row->validity_months),
+				'warn'          => goat_induction_warn_days($row->warn_days),
 			);
 		}
 
@@ -441,10 +440,9 @@
 	$per_crew = array();
 	foreach ($grp as $g)
 	{
-		$days   = (int) round($g['validity'] / 12.0 * 365);
-		$expiry = $g['complete_date'] + ($days * 86400);
+		$expiry = goat_induction_expiry_ts($g['complete_date'], $g['validity']);
 
-		if ($expiry <= $now_unix || $expiry > $now_unix + ($g['warn'] * 86400))
+		if (goat_induction_status($expiry, $g['warn'], $now_unix) !== 'Expiring Soon')
 			continue;
 
 		$uid = $g['user_id'];

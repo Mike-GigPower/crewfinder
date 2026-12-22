@@ -1,6 +1,6 @@
 {
-  "version": "5.142.0",
-  "release_date": "2026-12-21",
-  "dmg_url": "https://github.com/Mike-GigPower/crewfinder/releases/download/v5.142.0/TheGOAT.dmg",
-  "release_notes": "Import from check-in now shows when a crew boss marked someone Declined because they rang in, and flags likely check-in mistakes, such as scans in Sign-on mode at the end of a call."
+  "version": "5.142.1",
+  "release_date": "2026-12-22",
+  "dmg_url": "https://github.com/Mike-GigPower/crewfinder/releases/download/v5.142.1/TheGOAT.dmg",
+  "release_notes": "Induction Checker now warns you when the records couldn't be read, instead of showing an empty or old grid. If SmartStaff refuses the connection, the login screen says so and tells you not to reset your password."
 }

@@ -6,6 +6,7 @@
 	define('SS_NO_SMARTY', true);
 	include('../../global.php');
 	include('cohort.php');
+	require_once(dirname(__FILE__) . '/induction-expiry-lib.php');   /* the one expiry rule */
 
 	/*
 	/* JSON response */
@@ -57,12 +58,15 @@
 
 	/* Must match get-induction-catalogue.php and the Phase 1a crew-facing files.
 	/* Phase 2 should move this into goat_settings so it has a single home. */
-	$WARN_DAYS_DEFAULT = 14;
+	$WARN_DAYS_DEFAULT = GOAT_INDUCTION_WARN_DEFAULT;
 
-	$induction_policy = array();
+	$induction_policy    = array();
+	$policy_by_venue_id  = array();   /* venue id -> (months, warn), for section 3 */
+	$induction_policy_ok = false;     /* did the catalogue query run? */
 
 	$sql_policy = "
-		SELECT v.venue AS venue_name,
+		SELECT v.id AS venue_id,
+		       v.venue AS venue_name,
 		       c.code AS code,
 		       c.validity_months AS validity_months,
 		       c.warn_days AS warn_days,
@@ -79,6 +83,8 @@
 
 	if ($policy_result !== false)
 	{
+		$induction_policy_ok = true;
+
 		while ($row = mysqli_fetch_object($policy_result))
 		{
 			/*
@@ -100,13 +106,20 @@
 				'published'           => ((int) $row->published === 1),
 				'validity_changed_at' => $row->validity_changed_at ? $row->validity_changed_at : null
 			);
+
+			$policy_by_venue_id[(int) $row->venue_id] = array(
+				'months' => goat_induction_months($row->validity_months),
+				'warn'   => goat_induction_warn_days($row->warn_days)
+			);
 		}
 	}
 
 	/*
 	/* A failed policy query leaves the block EMPTY rather than 500-ing the whole
-	/* roster: consumers fall back to 12 / warn_days_default and the crew list
-	/* still loads. Same posture as sections 2-4 below.
+	/* roster, so the crew list still loads. induction_policy_ok = false is how a
+	/* consumer tells that from "no catalogue rows": the 12 / warn_days_default
+	/* fallback is right for a venue with no row, and WRONG for a failed query.
+	/* Compliance screens must show an error on false, not dates.
 	/*
 	/* Cast to object on emit: an empty PHP array json_encodes as [] , but this is
 	/* a MAP keyed by venue name and a consumer expecting an object would break on
@@ -212,14 +225,16 @@
 
 	if (count($crew_by_id) == 0)
 	{
-		/* licences_ok true on this path: there are no crew, so no licence data is
+		/* licences_ok (and inductions_ok) true on this path: there are no crew, so no data is
 		/* missing. Emitting false here would tell the consumer the licence query
 		/* had failed and make it refuse a filter it could legitimately run. */
 		echo json_encode(array(
-			'crew'              => array(),
-			'induction_policy'  => (object) $induction_policy,
-			'warn_days_default' => (int) $WARN_DAYS_DEFAULT,
-			'licences_ok'       => true,
+			'crew'                => array(),
+			'induction_policy'    => (object) $induction_policy,
+			'induction_policy_ok' => $induction_policy_ok,
+			'warn_days_default'   => (int) $WARN_DAYS_DEFAULT,
+			'inductions_ok'       => true,
+			'licences_ok'         => true,
 		));
 		return;
 	}
@@ -254,17 +269,26 @@
 	/* 3. inductions
 	/* crew_venue_induction (crew_id, venue_id, complete_date) -> venues (id, venue)
 	/*
-	/* The table has no explicit "status" column; presence of a row means the
-	/* crew member has completed the induction. complete_date is a Unix
-	/* timestamp (int). We surface the date in the same human format the
-	/* scraper used ("DD Mon YYYY") and mark status = "Complete" for every row
-	/* returned. If SmartStaff later distinguishes Expired/Expiring Soon, that
-	/* logic can be layered on (e.g. compare complete_date against an expiry
-	/* policy in `venues` or `settings`).
+	/* complete_date is a Unix timestamp (int), surfaced in the same human format
+	/* the scraper used ("DD Mon YYYY"). status and expiry come from the one rule
+	/* in induction-expiry-lib.php:
+	/*   Complete | Expiring Soon | Expired   expiry is "DD Mon YYYY"
+	/*   Incomplete                           no completion date; expiry null
+	/*   Unknown                              the catalogue query failed, so the
+	/*                                        validity isn't known; expiry null.
+	/*                                        Never "Complete" on a guess.
+	/* A venue with no catalogue row gets the default validity, as before.
+	/*
+	/* inductions_ok = false means this query did not run: every crew member's
+	/* empty map is then "not read", NOT "holds none". Same job as licences_ok.
 	*/
+
+	$inductions_ok = false;
+	$now_unix      = time();   /* one instant for the whole response */
 
 	$sql_inductions = "
 		SELECT i.crew_id AS user_id,
+		       v.id AS venue_id,
 		       v.venue AS venue_name,
 		       i.complete_date AS complete_date
 		FROM crew_venue_induction i
@@ -275,16 +299,36 @@
 	$ind_result = mysqli_query(db::getInstance()->connection, $sql_inductions);
 	if ($ind_result !== false)
 	{
+		$inductions_ok = true;
+
 		while ($row = mysqli_fetch_object($ind_result))
 		{
 			$uid = (int) $row->user_id;
 			if (isset($crew_by_id[$uid]))
 			{
+				$vid    = (int) $row->venue_id;
+				$months = isset($policy_by_venue_id[$vid])
+				        ? $policy_by_venue_id[$vid]['months'] : GOAT_INDUCTION_MONTHS_DEFAULT;
+				$warn   = isset($policy_by_venue_id[$vid])
+				        ? $policy_by_venue_id[$vid]['warn'] : GOAT_INDUCTION_WARN_DEFAULT;
+
+				$expiry = goat_induction_expiry_ts($row->complete_date, $months);
+				$status = goat_induction_status($expiry, $warn, $now_unix);
+
+				if (!$induction_policy_ok && $expiry !== null)
+				{
+					$status = 'Unknown';
+					$expiry = null;
+				}
+
 				$crew_by_id[$uid]['inductions'][$row->venue_name] = array(
-					'status'    => 'Complete',
+					'status'    => $status,
 					'completed' => $row->complete_date
 					                ? date('d M Y', (int) $row->complete_date)
 					                : '',
+					'expiry'    => ($expiry !== null)
+					                ? goat_induction_date($expiry, 'd M Y')
+					                : null,
 				);
 			}
 		}
@@ -415,10 +459,12 @@
 	*/
 
 	echo json_encode(array(
-		'crew'              => array_values($crew_by_id),
-		'induction_policy'  => (object) $induction_policy,
-		'warn_days_default' => (int) $WARN_DAYS_DEFAULT,
-		'licences_ok'       => $licences_ok,
+		'crew'                => array_values($crew_by_id),
+		'induction_policy'    => (object) $induction_policy,
+		'induction_policy_ok' => $induction_policy_ok,
+		'warn_days_default'   => (int) $WARN_DAYS_DEFAULT,
+		'inductions_ok'       => $inductions_ok,
+		'licences_ok'         => $licences_ok,
 	));
 
 ?>

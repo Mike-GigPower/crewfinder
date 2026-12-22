@@ -6,6 +6,7 @@
 	define('SS_NO_SMARTY', true);
 	include('../../global.php');
 	include('cohort.php');
+	require_once(dirname(__FILE__) . '/induction-expiry-lib.php');   /* the one expiry rule */
 
 	header('Content-Type: application/json');
 
@@ -44,31 +45,6 @@
 	{
 		http_response_code(405);
 		die('{"error":"POST required"}');
-	}
-
-	$WARN_DAYS_DEFAULT = 14;
-
-	/*
-	/* Unified induction status rule — the SAME arithmetic every other surface
-	/* uses (get-induction-catalogue.php's consumers, the reminder cron):
-	/*   days   = round(months / 12 * 365)
-	/*   expiry = complete_date + days * 86400   (complete_date is a Unix ts)
-	/*   now >= expiry                 -> 'expired'
-	/*   now >= expiry - warn * 86400  -> 'expiring'
-	/*   otherwise                     -> 'complete'
-	*/
-	function goat_ind_status($completeDate, $months, $warnDays, $now)
-	{
-		$days   = (int) round(($months / 12.0) * 365);
-		$expiry = (int) $completeDate + ($days * 86400);
-
-		if ($now >= $expiry)
-			return 'expired';
-
-		if ($now >= $expiry - ($warnDays * 86400))
-			return 'expiring';
-
-		return 'complete';
 	}
 
 	$id = isset($_POST['id']) ? (int) $_POST['id'] : 0;
@@ -111,9 +87,9 @@
 
 		/* old status uses the stored validity; new uses the proposed one.
 		/* warn resolves from the row, or the global default when NULL. */
-		$oldMonths = ($prowObj->validity_months !== null) ? (int) $prowObj->validity_months : 12;
+		$oldMonths = goat_induction_months($prowObj->validity_months);
 		$newMonths = (int) $_POST['validity_months'];
-		$warnDays  = ($prowObj->warn_days !== null) ? (int) $prowObj->warn_days : $WARN_DAYS_DEFAULT;
+		$warnDays  = goat_induction_warn_days($prowObj->warn_days);
 
 		$sql = "SELECT cvi.crew_id AS crew_id, cvi.complete_date AS complete_date
 		        FROM crew_venue_induction cvi
@@ -141,18 +117,18 @@
 			$total++;
 
 			$cd  = (int) $row->complete_date;
-			$old = goat_ind_status($cd, $oldMonths, $warnDays, $now);
-			$new = goat_ind_status($cd, $newMonths, $warnDays, $now);
+			$old = goat_induction_status(goat_induction_expiry_ts($cd, $oldMonths), $warnDays, $now);
+			$new = goat_induction_status(goat_induction_expiry_ts($cd, $newMonths), $warnDays, $now);
 
 			if ($new === $old)
 				continue;
 
 			/* count only rows whose status CHANGES to the new value */
-			if ($new === 'expired')
+			if ($new === 'Expired')
 				$to_expired++;
-			else if ($new === 'expiring')
+			else if ($new === 'Expiring Soon')
 				$to_expiring++;
-			else if ($new === 'complete')
+			else if ($new === 'Complete')
 				$to_complete++;
 		}
 

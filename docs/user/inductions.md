@@ -3,7 +3,7 @@ title: Inductions
 summary: Reading the induction grid, what the colours mean, how expiry is worked out, and maintaining the catalogue.
 tags: induction, inductions, venue, expiry, expiring, compliance, MCG, Crown, catalogue, csv, export
 order: 40
-updated: 2026-09-12
+updated: 2026-12-22
 ---
 
 # Inductions
@@ -25,6 +25,12 @@ Each cell is a coloured dot:
 | ⚫ **N/A** | No record for that venue at all. |
 
 The footer counts resources, expired and incomplete. **It does not count expiring-soon**, so a clean-looking footer can still have amber in the grid.
+
+### When the records can't be read
+
+The page re-reads THE GOAT's saved copy of the records each time you open it, and the line above the grid says when they last came from SmartStaff.
+
+If they couldn't be read, you get an amber warning instead of a grid: **"Induction data couldn't be read — this is not an all-clear."** Click the **Roster** badge at the top, wait for it to finish, then click **↻ Refresh** on this page.
 
 ### Narrowing it down
 
@@ -59,10 +65,11 @@ Several SmartStaff venues can be covered by a single induction — all eight MCG
 
 **⇓ Export CSV** downloads the grid as `inductions-YYYY-MM-DD.csv`, with a column per **currently selected venue**.
 
-Two things to know before you send it to anyone:
+One thing to know before you send it to anyone:
 
 - **The export ignores the name and group filters.** Filtering to a group and exporting gives you the whole roster. Only your venue column selection is honoured.
-- **Expiring-soon crew export as "Incomplete"**, not as valid with a date. Do not use the CSV to work out who is about to lapse — use the amber dots on screen.
+
+Crew who are about to lapse export as `Expiring soon` with their expiry date.
 
 ## Maintaining the catalogue
 

@@ -280,7 +280,7 @@ if not os.environ.get("ANTHROPIC_API_KEY"):
 
 # ─── SMARTSTAFF SESSION ───────────────────────────────────────────────────────
 
-APP_VERSION    = "5.142.0"
+APP_VERSION    = "5.142.1"
 VERSION_URL    = "https://raw.githubusercontent.com/Mike-GigPower/crewfinder/main/version.json"
 
 # ─── CREW HUB PUSH (offer notifications) ──────────────────────────────────────
@@ -1708,6 +1708,14 @@ def _ss_check_no_connection(reason):
 SS_UNREACHABLE_TEXT = ("Couldn't reach SmartStaff — nothing was changed. "
                        "Try again in a minute.")
 
+# SmartStaff's site answered the login with an error page (HTTP 400+), so the
+# password was never checked. 22 Dec 2026: the web host's bot protection answered
+# 401 to everything, and the login screen said "Invalid credentials" to people
+# whose passwords were fine.
+SS_REFUSED_TEXT = ("SmartStaff's website is refusing THE GOAT's connection. "
+                   "Your password wasn't checked, so don't reset it. "
+                   "Tell Mike if this keeps happening.")
+
 
 def _ss_missing_response():
     """The reply for a route with no usable SmartStaff session.
@@ -1791,6 +1799,10 @@ def reauth_ss_session(sid):
         app.logger.warning(f"SmartStaff unreachable during re-login for sid {sid}: "
                            f"{type(e).__name__}: {e}")
         return False
+    if err == SS_REFUSED_TEXT:
+        # Refused, not logged out: 503 "couldn't reach", never the login screen.
+        _ss_unreachable.set(True)
+        return False
     if err or not ss:
         return False
     _ss_sessions[sid] = ss
@@ -1835,6 +1847,12 @@ _refresh_progress          = {}
 CACHE_AUTOREFRESH_SECONDS = 900  # 15 minutes
 _cache_autorefresh_thread = None
 
+# Why the last roster read couldn't be trusted for inductions, or None when it
+# could. Read by _inductions_unavailable(): a screen that says who is inducted
+# must show an error after a failed read, never yesterday's grid as if current.
+_inductions_read_error = None
+
+
 def _do_cache_refresh(ss):
     """Full parallel crew-cache rebuild. Safe to call from any thread; no-ops
     if a refresh is already in progress (shared guard with the manual route).
@@ -1847,6 +1865,7 @@ def _do_cache_refresh(ss):
     """
     from concurrent.futures import ThreadPoolExecutor, as_completed
     import time
+    global _inductions_read_error
 
     if _refresh_progress.get("running"):
         return
@@ -1860,6 +1879,18 @@ def _do_cache_refresh(ss):
 
     try:
         all_crew = _get_all_crew(ss)
+
+        # Two answers that must not reach the cache. Saving either would stamp
+        # the file with a new time: an empty roster would pass off the old cache
+        # as fresh, and a failed induction query would replace everyone's
+        # inductions with "holds none". Keep the previous cache instead.
+        if not all_crew:
+            _inductions_read_error = "SmartStaff returned no crew."
+            raise RuntimeError("SmartStaff returned no crew; kept the previous roster")
+        if any(c.get("inductions_ok") is False for c in all_crew):
+            _inductions_read_error = "SmartStaff couldn't read the induction records."
+            raise RuntimeError("induction records couldn't be read; kept the previous roster")
+
         total = len(all_crew)
         _refresh_progress["total"] = total
 
@@ -1867,6 +1898,7 @@ def _do_cache_refresh(ss):
         cache, _ = load_cache()
         new_cache = dict(cache)
         lock = threading.Lock()
+        inductions_from = cache_inductions_at()   # until this rebuild completes
 
         # If the bulk endpoint succeeded, every crew row already carries
         # groups, rating, and inductions — no per-crew HTTP needed.
@@ -1911,7 +1943,7 @@ def _do_cache_refresh(ss):
                     _refresh_progress["done"] += 1
                     # Save incrementally every 50 crew
                     if _refresh_progress["done"] % 50 == 0:
-                        save_cache(new_cache)
+                        save_cache(new_cache, inductions_from)
 
         # Stamp Crew Hub push-reachability onto every entry, in its own try/except
         # so a Hub/Supabase blip can never fail the crew rebuild. A None result is
@@ -1925,7 +1957,8 @@ def _do_cache_refresh(ss):
         except Exception as e:
             app.logger.warning(f"[push-reachable] apply error: {e}")
 
-        save_cache(new_cache)
+        save_cache(new_cache, datetime.now().isoformat())
+        _inductions_read_error = None
 
         # Refresh the venue geo cache on the same cadence (cheap single call;
         # never fails the crew rebuild).
@@ -2265,6 +2298,12 @@ def create_ss_session(username, password):
     }, allow_redirects=True)
     # Check we landed on the dashboard not back on login
     if resp.url.rstrip("/").endswith("login"):
+        # SmartStaff re-shows its login form with a 200 when the password is
+        # wrong. An error status here is the site refusing us, not a verdict on
+        # the password.
+        if resp.status_code >= 400:
+            app.logger.warning(f"SmartStaff login answered HTTP {resp.status_code}")
+            return None, SS_REFUSED_TEXT
         return None, "Invalid credentials"
     return ss, None
 
@@ -2636,9 +2675,24 @@ def load_cache():
     except Exception:
         return {}, False
 
-def save_cache(crew_profiles):
+def cache_inductions_at():
+    """ISO time the cached induction records were last read from SmartStaff, or
+    None if unknown. Not `saved_at`: Crew Finder re-saves the cache after a
+    search without re-reading inductions, which moves saved_at on its own."""
+    try:
+        with open(CACHE_FILE) as f:
+            return json.load(f).get("inductions_at")
+    except Exception:
+        return None
+
+def save_cache(crew_profiles, inductions_at=None):
+    """`inductions_at`: pass it only when this save follows a roster read. Left
+    out, the time already in the file is carried forward."""
+    if inductions_at is None:
+        inductions_at = cache_inductions_at()
     with open(CACHE_FILE, "w") as f:
-        json.dump({"saved_at": datetime.now().isoformat(), "crew": crew_profiles}, f)
+        json.dump({"saved_at": datetime.now().isoformat(),
+                   "inductions_at": inductions_at, "crew": crew_profiles}, f)
 
 # Forecast and unavail disk caches removed in 3.4.5. Both are now sub-second
 # live reads via _get_shifts_for_window and _get_unavails_for_window.
@@ -4716,6 +4770,11 @@ def fetch_crew_bulk(ss, include_inactive=False):
     # no licences_ok lands on absent, which is exactly right.
     lic_ok = bool(data.get("licences_ok"))
 
+    # False ONLY when the endpoint says its induction query failed, so every
+    # empty `inductions` below means "not read", not "holds none". An older
+    # endpoint sends no flag and is treated as before.
+    ind_ok = data.get("inductions_ok") is not False
+
     out = []
     for c in data.get("crew", []):
         entry = {
@@ -4729,6 +4788,7 @@ def fetch_crew_bulk(ss, include_inactive=False):
             "active":     int(c.get("active") or 0),
             "groups":     c.get("groups", []) or [],
             "inductions": c.get("inductions") or {},
+            "inductions_ok": ind_ok,
             "ein":        c.get("ein") or c.get("id"),  # prefer endpoint EIN; fall back to userID
             "postcode":   str(c.get("postcode") or "").strip(),
             # NEVER users.notes from this payload. It is frozen pre-migration
@@ -7058,6 +7118,8 @@ def api_elevate():
 
     # Authenticate the supplied account as a SEPARATE SmartStaff session.
     ss_admin, err = create_ss_session(username, password)
+    if err == SS_REFUSED_TEXT:
+        return jsonify({"error": err, "unreachable": True}), 503
     if err or not ss_admin:
         return jsonify({"error": "Invalid admin credentials"}), 401
 
@@ -13824,12 +13886,34 @@ def api_cache_progress():
     """Return current refresh progress."""
     return jsonify(_refresh_progress)
 
+def _inductions_unavailable(cache, ss=None):
+    """Why the cached inductions can't be used to say who is compliant, or None.
+
+    For screens that REPORT compliance (the Induction Checker, Ask the GOAT). It
+    does not touch Crew Finder's gate, which keeps its own fallbacks."""
+    if _inductions_read_error:
+        return _inductions_read_error
+    if not any(d.get("inductions") for d in cache.values()):
+        return "No induction records have been read from SmartStaff yet."
+    if load_induction_catalogue(ss) is None:
+        # Without the catalogue every venue falls back to 12 months, so the
+        # dates could be wrong. One fresh try first: a failure is remembered for
+        # 15 minutes and can come from before anyone had logged in.
+        _invalidate_induction_catalogue()
+        if load_induction_catalogue(ss) is None:
+            return "The induction rules (how long each one lasts) couldn't be read."
+    return None
+
+
 @app.route("/api/inductions")
 @require_cohort(*READ_ALL_COHORTS)
 def api_inductions():
     """Return induction status for all cached crew, with expiry checking."""
     ss = get_ss_session()
     cache, _ = load_cache()
+    why = _inductions_unavailable(cache, ss)
+    if why:
+        return jsonify({"unavailable": True, "error": why})
     name_map = {cid: data.get("name", "") for cid, data in cache.items()}
 
     all_venues = sorted({
@@ -13850,7 +13934,7 @@ def api_inductions():
         result.append({"id": data.get("user_id", cid), "ein": data.get("ein", data.get("user_id", cid)), "name": name, "phone": data.get("phone", "") or "", "groups": groups, "rating": rating, "venue_status": venue_status})
 
     result.sort(key=lambda x: x["name"] or "")
-    return jsonify({"crew": result, "venues": all_venues})
+    return jsonify({"crew": result, "venues": all_venues, "as_at": cache_inductions_at()})
     return jsonify({"groups": [
         "W.B.", "PhD.", "CI Card", "JOAT", "Audio", "Backline",
         "Fork", "Lights", "Set/Stg", "Spot", "Truck", "Wardrobe",
@@ -18991,6 +19075,11 @@ def execute_goat_tool(tool_name, tool_input, ss, cohort, plan_ctx=None):
     elif tool_name == "get_inductions":
         try:
             cache, fresh = load_cache()
+            why = _inductions_unavailable(cache)
+            if why:
+                return _json.dumps({"error": why +
+                    " Compliance cannot be assessed. This is a data-read failure, NOT a clean "
+                    "compliance result - do not report it as one."})
             venue_filter = tool_input.get("venue_filter", "").lower()
             summary = {"compliant": [], "expiring": [], "expired": [], "incomplete": []}
             # Two counters, deliberately. records_total counts every record the
