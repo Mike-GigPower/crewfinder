@@ -3,7 +3,7 @@ title: Getting Started
 summary: Installing THE GOAT, signing in, finding your way around, and what each part of the app is for.
 tags: install, dmg, update, login, sign in, navigation, tabs, keyboard, shortcuts, palette, admin, elevate
 order: 10
-updated: 2026-09-12
+updated: 2026-12-23
 ---
 
 # Getting Started
@@ -69,6 +69,7 @@ Top right, beside your name, a badge reads something like `Roster: 391 (3.2 hour
 - **Green with an age** — healthy, nothing to do.
 - **"Roster stale … click to refresh"** — the cache has not rebuilt in over a day. Click it.
 - **"no induction data, click to refresh"** — the crew list came back but the induction records did not. Click it. This matters: without it, the induction columns will show nothing and it will look like nobody has any inductions.
+- **"last refresh failed — click to try again"** — THE GOAT couldn't read the crew list from SmartStaff, so it is still using the previous one. Click it. It also tries again by itself every five minutes.
 
 Clicking the badge rebuilds the cache. It normally refreshes itself every fifteen minutes while the app is open and you are signed in.
 

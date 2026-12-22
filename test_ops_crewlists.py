@@ -69,6 +69,8 @@ CALLS = [
     call(8, 300, "2026-10-21T11:00", 5, name="  cancelled -bump"),     # prefix, lower/space -> out
     call(9, 300, "2026-10-22T09:00", 2, booked_note="promo"),          # never, later
     call(10, 400, "2026-10-12T09:00", 1, promo_pending=1),             # raw booked 1 counts
+    call(11, 400, "2026-10-12T05:00", 4, name="Travel to venue"),      # travel -> out
+    call(12, 400, "2026-10-12T05:00", 4, name="Crew &amp; TRAVEL"),    # any case, encoded -> out
 ]
 DIFF = {"added": [{"id": 9734, "name": "Smith, Sam"}], "removed": [],
         "start_date": None, "start_time": None, "est_length": None}
@@ -76,6 +78,7 @@ STATUS = {
     "2": {"booking_id": 100, "state": "changed", "sent_at": 1791400000,
           "sent_by_name": "Lack, Mike", "diff": DIFF},
     "3": {"booking_id": 100, "state": "sent", "sent_at": 1791400000, "diff": None},
+    "12": {"booking_id": 400, "state": "changed", "sent_at": 1791400000, "diff": DIFF},
 }
 rows, counts = A.ops_crewlist_rows(CALLS, STATUS, NOW, NOHOL)
 ids = [r["call_id"] for r in rows]
@@ -84,6 +87,7 @@ check("confirmed 0 excluded", 5 not in ids)
 check("state sent excluded", 3 not in ids)
 check("cancelled_at excluded", 6 not in ids)
 check("'CANCELLED -' name excluded (both spellings)", 7 not in ids and 8 not in ids)
+check("travel calls excluded, any case, even if changed", 11 not in ids and 12 not in ids)
 check("raw booked (status 5) used, not _filled()", 10 in ids)
 by = {r["call_id"]: r for r in rows}
 check("absent from status -> why never", by[1]["why"] == "never" and by[1]["diff"] is None)

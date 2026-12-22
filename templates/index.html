@@ -37915,8 +37915,8 @@ function renderOpsUnavailable(lane){
 }
 
 // ── Lane: Crew lists to send (DESIGN-crewlist-sent-v0_2 §8, D12–D18) ──────────
-// /api/ops/crewlists owns the predicate (confirmed >= 1, not cancelled, never
-// sent or changed since sent) and the due_bucket / why tags. `due` is WORKING
+// /api/ops/crewlists owns the predicate (confirmed >= 1, not cancelled, not a
+// travel call, never sent or changed since sent) and the due_bucket / why tags. `due` is WORKING
 // hours (Mon–Fri, no VIC public holidays), not the house elapsed-hours lead
 // time — the labels say "working h" so nobody reads the two as one scale.
 const OPS_DUE_LABELS  = { due24:'Due in 24 working h', due72:'24–72 working h', later:'Later (to 14 days)' };
@@ -45953,7 +45953,10 @@ async function loadCacheStatus(){
     // a reassuring green "Roster: 391" while every induction surface reports
     // nothing. The middle branch drops the 'fresh' class on purpose — the visual
     // reassurance has to go away, not just the words.
-    if(data.fresh && data.induction_records>0){
+    if(data.refresh_error){
+      badge.textContent='Roster: last refresh failed — click to try again';
+      badge.classList.remove('fresh');
+    } else if(data.fresh && data.induction_records>0){
       badge.textContent='Roster: '+data.profiles+' ('+data.age+')';
       badge.classList.add('fresh');
     } else if(data.fresh){
@@ -45983,7 +45986,7 @@ async function pollRefreshProgress(){
         badge.textContent='Refreshing... '+data.done+'/'+(data.total||'?')+' ('+pct+'%)';
       } else {
         clearInterval(interval);
-        if(data.elapsed){
+        if(data.elapsed && !data.error){
           badge.textContent='Refresh complete in '+data.elapsed+'s'+(data.errors?' ('+data.errors+' errors)':'');
           setTimeout(loadCacheStatus, 3000);
         } else {

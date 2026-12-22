@@ -280,7 +280,7 @@ if not os.environ.get("ANTHROPIC_API_KEY"):
 
 # ─── SMARTSTAFF SESSION ───────────────────────────────────────────────────────
 
-APP_VERSION    = "5.142.1"
+APP_VERSION    = "5.142.2"
 VERSION_URL    = "https://raw.githubusercontent.com/Mike-GigPower/crewfinder/main/version.json"
 
 # ─── CREW HUB PUSH (offer notifications) ──────────────────────────────────────
@@ -1845,6 +1845,9 @@ _refresh_progress          = {}
 # call), so it's cheap to refresh often. We rebuild once right after login and
 # then on a fixed interval in the background, mirroring the keepalive pattern.
 CACHE_AUTOREFRESH_SECONDS = 900  # 15 minutes
+# After a failed roster read, try again this soon instead: a Mac waking from
+# sleep often has no network for the first attempt. Divides evenly into the above.
+CACHE_RETRY_SECONDS = 300
 _cache_autorefresh_thread = None
 
 # Why the last roster read couldn't be trusted for inductions, or None when it
@@ -1876,6 +1879,9 @@ def _do_cache_refresh(ss):
     _refresh_progress["errors"]    = 0
     _refresh_progress["started"]   = time.time()
     _refresh_progress.pop("error", None)
+    # Left in place, the last good run's time made a failed one read "Refresh
+    # complete" on the Roster badge.
+    _refresh_progress.pop("elapsed", None)
 
     try:
         all_crew = _get_all_crew(ss)
@@ -1885,7 +1891,7 @@ def _do_cache_refresh(ss):
         # as fresh, and a failed induction query would replace everyone's
         # inductions with "holds none". Keep the previous cache instead.
         if not all_crew:
-            _inductions_read_error = "SmartStaff returned no crew."
+            _inductions_read_error = "The roster couldn't be read from SmartStaff."
             raise RuntimeError("SmartStaff returned no crew; kept the previous roster")
         if any(c.get("inductions_ok") is False for c in all_crew):
             _inductions_read_error = "SmartStaff couldn't read the induction records."
@@ -2002,21 +2008,47 @@ def trigger_cache_refresh(ss):
                      args=(_do_cache_refresh, ss), daemon=True).start()
     return True
 
+def _ss_for_cache_refresh():
+    """The SmartStaff session the timed roster rebuild should use, its login
+    renewed first if it has expired. None when nobody who can read the whole
+    roster is signed in.
+
+    23 Dec 2026: THE GOAT was left open overnight, the login expired, and the
+    first rebuild of the morning got a 403. The Induction Checker then showed its
+    warning until somebody clicked the Roster badge.
+
+    A session that can't be checked or renewed is still returned: the rebuild
+    then fails, which is what puts the warning up. Skipping it would leave the
+    old roster looking current."""
+    for sid, ss in list(_ss_sessions.items()):
+        if (_ss_identity.get(sid) or {}).get("cohort") not in READ_ALL_COHORTS:
+            continue
+        if not is_ss_session_valid(ss) and \
+           not str(_ss_check_reason.get() or "").startswith("check_failed"):
+            reauth_ss_session(sid)
+        return _ss_sessions.get(sid) or ss
+    return None
+
+
 def cache_autorefresh_worker():
-    """Background thread — rebuilds the crew cache every CACHE_AUTOREFRESH_SECONDS
-    using any live SmartStaff session. Skips cycles when nobody is logged in."""
+    """Background thread — rebuilds the crew cache every CACHE_AUTOREFRESH_SECONDS,
+    or every CACHE_RETRY_SECONDS while the last read has failed, using a live
+    SmartStaff session. Skips cycles when nobody is logged in."""
     import time
+    waited = 0
     while True:
-        time.sleep(CACHE_AUTOREFRESH_SECONDS)
-        ss = next(iter(_ss_sessions.values()), None)
-        if not ss:
-            continue  # nobody logged in — nothing to refresh against
+        time.sleep(CACHE_RETRY_SECONDS)
+        waited += CACHE_RETRY_SECONDS
+        if waited < CACHE_AUTOREFRESH_SECONDS and not _refresh_progress.get("error"):
+            continue
+        waited = 0
         # Tag this cycle as background so every request the rebuild makes is
         # attributed to it rather than to whoever happens to be clicking
         # (§3.4). trigger_cache_refresh copies this context into its thread.
         _token = _health.ORIGIN.set("background")
         try:
-            if trigger_cache_refresh(ss):
+            ss = _ss_for_cache_refresh()
+            if ss and trigger_cache_refresh(ss):
                 app.logger.info("Crew cache auto-refresh started")
         except Exception as e:
             app.logger.warning(f"Cache auto-refresh error: {e}")
@@ -13843,6 +13875,8 @@ def api_cache_status():
         "profiles":          len(cache),
         "induction_records": induction_records,
         "age":               age_str,
+        # The last rebuild failed, so what's above is the previous roster.
+        "refresh_error":     _refresh_progress.get("error"),
     })
 
 @app.route("/api/public-holidays")
@@ -14926,7 +14960,8 @@ def ops_crewlist_rows(calls, status_calls, now, holidays):
     lane's rows and counts. The server owns the buckets; the UI never
     recomputes them.
 
-    Kept: not cancelled (either test above), confirmed >= 1 (RAW status-5
+    Kept: not cancelled (either test above), not a travel call (it needs no crew
+    list, as it needs no filling: Mike, 22 Dec 2026), confirmed >= 1 (RAW status-5
     `booked`, not _filled(): an unanswered promotion is still confirmed, and is
     on the list crewlistSnapshot prints and marks), and state none (absent from
     status_calls) or changed. state sent is dropped (D15, D16, D17)."""
@@ -14934,7 +14969,7 @@ def ops_crewlist_rows(calls, status_calls, now, holidays):
     c_due = {"due24": 0, "due72": 0, "later": 0}
     c_why = {"never": 0, "changed": 0}
     for r in calls:
-        if _crewlist_is_cancelled(r):
+        if _crewlist_is_cancelled(r) or _is_travel_call_name(r.get("call_name")):
             continue
         confirmed = int(r.get("booked") or 0)
         if confirmed < 1:
