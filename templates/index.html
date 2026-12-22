@@ -13755,10 +13755,10 @@ function renderInductionsUnavailable(why){
   _indData=null;
   ['ind-count','ind-asat','ind-summary','ind-group-chips'].forEach(id=>{ document.getElementById(id).textContent=''; });
   buildVenueChecklist([]);
-  document.getElementById('ind-table-wrap').innerHTML='<div class="empty-state"><div class="empty-sub">'
-    + '<b>Induction data couldn\u2019t be read \u2014 this is not an all-clear.</b><br>'
+  document.getElementById('ind-table-wrap').innerHTML='<div class="empty-state"><div class="empty-sub" style="color:var(--text);font-size:13px;max-width:480px">'
+    + '<b style="color:var(--warn);font-size:16px">\u26a0 Induction data couldn\u2019t be read \u2014 this is not an all-clear.</b><br>'
     + (why ? escapeHtml(why) + '<br>' : '')
-    + 'Click the crew cache badge at the top to read it again, then \u21bb Refresh here.</div></div>';
+    + 'Click the Roster badge at the top to read it again, then \u21bb Refresh here.</div></div>';
 }
 
 function inductionsAsAt(iso){
