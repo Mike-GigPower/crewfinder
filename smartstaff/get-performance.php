@@ -90,17 +90,13 @@
 	/*  raw; the client formats it.
 	/*
 	/* PHP 5.6, version-agnostic — array() syntax, no null-coalescing, no scalar
-	/* type hints. Queries use mysqli_* on this file's own link (O1, converted
-	/* from mysql_* 16 Nov 2026 with no change in behaviour: same five queries,
-	/* same error messages, same fetch shape). mysqli_fetch_object returns every
+	/* type hints. Queries use mysqli_* on the shared connection
+	/* (db::getInstance()->connection, utf8mb4 from class.db.php). mysqli_fetch_object returns every
 	/* column as a STRING, exactly as mysql_fetch_object did, so each numeric is
 	/* still cast explicitly before any arithmetic.
 	/*
-	/* The gate reads the session through cohort.php, which uses the legacy
-	/* connection global.php opens; its own area lookup uses goat_pdo(). That is
-	/* those files' business and is unchanged here. Every connection reaches the
-	/* same database and nothing in this file writes, so there is no transaction
-	/* to span.
+	/* The gate's area lookup uses goat_pdo(), a second connection. Nothing in
+	/* this file writes, so there is no transaction to span.
 	*/
 
 	/*
@@ -115,44 +111,7 @@
 	if ($gate !== null)
 		goat_json_error($gate['code'], $gate['error']);
 
-	/*
-	/* A mysqli link with the same credentials goat_pdo() resolves. No charset
-	/* is set, deliberately: the legacy connection this replaces set none
-	/* either, so customer and call names come back as the same bytes as before.
-	/* Copied in shape from figures_mysqli() (get-booking-figures.php).
-	*/
-	function goat_perf_mysqli()
-	{
-		$host = goat_db_find_setting(array(
-			'GOAT_EMERGENCY_DB_HOST','GOAT_DB_HOST','DB_HOST','DBHOST','MYSQL_HOST','SQL_HOST','HOST'));
-		$user = goat_db_find_setting(array(
-			'GOAT_EMERGENCY_DB_USER','GOAT_DB_USER','DB_USER','DBUSER','DB_USERNAME','MYSQL_USER','SQL_USER','USER'));
-		$pass = goat_db_find_setting(array(
-			'GOAT_EMERGENCY_DB_PASS','GOAT_DB_PASS','DB_PASS','DBPASS','DB_PASSWORD','DBPASSWORD','MYSQL_PASS','SQL_PASS','PASS','PASSWORD'));
-		$name = goat_db_find_setting(array(
-			'GOAT_EMERGENCY_DB_NAME','GOAT_DB_NAME','DB_NAME','DBNAME','MYSQL_DB','SQL_DB','DB_DATABASE','DATABASE'));
-
-		if ($host === null) { $host = 'localhost'; }
-
-		if ($user === null || $pass === null || $name === null)
-		{
-			error_log('get-performance: could not resolve DB credentials');
-			return null;
-		}
-
-		mysqli_report(MYSQLI_REPORT_OFF);
-		$link = @mysqli_connect($host, $user, $pass, $name);
-
-		if (!$link)
-		{
-			error_log('get-performance: connect failed: ' . mysqli_connect_error());
-			return null;
-		}
-
-		return $link;
-	}
-
-	$perf_link = goat_perf_mysqli();
+	$perf_link = db::getInstance()->connection;
 
 	if ($perf_link === null)
 		goat_json_error(500, 'database unavailable');

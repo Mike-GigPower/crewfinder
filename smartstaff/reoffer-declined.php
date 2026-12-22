@@ -8,7 +8,6 @@
 	include('cohort.php');
 	include('call-graph.php');
 	include_once('offer-clash.php');   /* clashes / unavailable (advisory) */
-	include_once(dirname(__FILE__) . '/goat-db.php');
 
 	/*
 	/* JSON response */
@@ -58,11 +57,10 @@
 	/* update-crew-status.php is left as it is. "Change without sending" in
 	/* THE GOAT still goes through it: one row, no push.
 	/*
-	/* ACCESSOR: this file's own queries are mysqli_*, on a connection opened
-	/* with the credentials goat-db.php resolves. The call-graph.php helpers
-	/* (goat_reoffer_scope, goat_feed_step) are mysql_* on the
-	/* legacy connection, and so are the offer-clash.php helpers
-	/* (goat_confirmed_shifts, goat_offer_clashes). No transaction spans the two; the
+	/* ACCESSOR: mysqli_* on the shared connection (db::getInstance()->connection,
+	/* utf8mb4 from class.db.php), as are the call-graph.php helpers
+	/* (goat_reoffer_scope, goat_feed_step) and the offer-clash.php ones
+	/* (goat_confirmed_shifts, goat_offer_clashes). No transaction; the
 	/* `AND status IN (6, 10, 13)` guard on the UPDATE is what keeps a row that moved
 	/* since the read from being rewritten.
 	/*
@@ -83,43 +81,6 @@
 		if ($out === false)
 			$out = '{"ok":false,"error":"request failed"}';
 		die($out);
-	}
-
-	/*
-	/* A mysqli link with the same credentials goat_pdo() resolves. No
-	/* charset is set, deliberately: the database default is latin1 and the
-	/* legacy connection every other call-name reader uses sets none either,
-	/* so the names come back as the same bytes get-booking.php emits. */
-
-	function reoffer_mysqli()
-	{
-		$host = goat_db_find_setting(array(
-			'GOAT_EMERGENCY_DB_HOST','GOAT_DB_HOST','DB_HOST','DBHOST','MYSQL_HOST','SQL_HOST','HOST'));
-		$user = goat_db_find_setting(array(
-			'GOAT_EMERGENCY_DB_USER','GOAT_DB_USER','DB_USER','DBUSER','DB_USERNAME','MYSQL_USER','SQL_USER','USER'));
-		$pass = goat_db_find_setting(array(
-			'GOAT_EMERGENCY_DB_PASS','GOAT_DB_PASS','DB_PASS','DBPASS','DB_PASSWORD','DBPASSWORD','MYSQL_PASS','SQL_PASS','PASS','PASSWORD'));
-		$name = goat_db_find_setting(array(
-			'GOAT_EMERGENCY_DB_NAME','GOAT_DB_NAME','DB_NAME','DBNAME','MYSQL_DB','SQL_DB','DB_DATABASE','DATABASE'));
-
-		if ($host === null) { $host = 'localhost'; }
-
-		if ($user === null || $pass === null || $name === null)
-		{
-			error_log('reoffer-declined: could not resolve DB credentials');
-			return null;
-		}
-
-		mysqli_report(MYSQLI_REPORT_OFF);
-		$link = @mysqli_connect($host, $user, $pass, $name);
-
-		if (!$link)
-		{
-			error_log('reoffer-declined: connect failed: ' . mysqli_connect_error());
-			return null;
-		}
-
-		return $link;
 	}
 
 	function reoffer_has_column($link, $table, $column)
@@ -186,7 +147,7 @@
 		reoffer_fail(422, 'Unprocessable Entity', array('error' => 'userID is required'));
 	}
 
-	$link = reoffer_mysqli();
+	$link = db::getInstance()->connection;
 
 	if (!$link)
 	{

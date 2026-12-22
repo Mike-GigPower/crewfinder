@@ -6,7 +6,6 @@
 	define('SS_NO_SMARTY', true);
 	include('../../global.php');
 	include('cohort.php');
-	include_once(dirname(__FILE__) . '/goat-db.php');
 	include_once(dirname(__FILE__) . '/perf-week-lib.php');
 	include_once(dirname(__FILE__) . '/perf-cost-lib.php');
 
@@ -51,7 +50,7 @@
 	/* NULL calculated rows are COUNTED (data_quality.null_calculated_rows),
 	/* never read as $0 pay. None exist from Nov 2024 (P2).
 	/*
-	/* ACCESSOR: mysqli_* on its own link, as get-booking-figures.php.
+	/* ACCESSOR: mysqli_* on the shared connection, as get-booking-figures.php.
 	/* PHP 5.6 -- array(), no null-coalescing, no short array syntax. */
 
 	$GOAT_MARGIN_USERS = array(10261, 10260, 10259, 10258);
@@ -71,38 +70,6 @@
 		if ($out === false)
 			$out = '{"ok":false,"error":"request failed"}';
 		die($out);
-	}
-
-	/* Same credential resolution as figures_mysqli() in get-booking-figures.php. */
-	function perfcost_mysqli()
-	{
-		$host = goat_db_find_setting(array(
-			'GOAT_EMERGENCY_DB_HOST','GOAT_DB_HOST','DB_HOST','DBHOST','MYSQL_HOST','SQL_HOST','HOST'));
-		$user = goat_db_find_setting(array(
-			'GOAT_EMERGENCY_DB_USER','GOAT_DB_USER','DB_USER','DBUSER','DB_USERNAME','MYSQL_USER','SQL_USER','USER'));
-		$pass = goat_db_find_setting(array(
-			'GOAT_EMERGENCY_DB_PASS','GOAT_DB_PASS','DB_PASS','DBPASS','DB_PASSWORD','DBPASSWORD','MYSQL_PASS','SQL_PASS','PASS','PASSWORD'));
-		$name = goat_db_find_setting(array(
-			'GOAT_EMERGENCY_DB_NAME','GOAT_DB_NAME','DB_NAME','DBNAME','MYSQL_DB','SQL_DB','DB_DATABASE','DATABASE'));
-
-		if ($host === null) { $host = 'localhost'; }
-
-		if ($user === null || $pass === null || $name === null)
-		{
-			error_log('get-performance-cost: could not resolve DB credentials');
-			return null;
-		}
-
-		mysqli_report(MYSQLI_REPORT_OFF);
-		$link = @mysqli_connect($host, $user, $pass, $name);
-
-		if (!$link)
-		{
-			error_log('get-performance-cost: connect failed: ' . mysqli_connect_error());
-			return null;
-		}
-
-		return $link;
 	}
 
 	function perfcost_query($link, $label, $sql)
@@ -140,7 +107,7 @@
 	$rs = (int) $win['range_start'];
 	$re = (int) $win['range_end'];
 
-	$link = perfcost_mysqli();
+	$link = db::getInstance()->connection;
 
 	if ($link === null)
 	{
