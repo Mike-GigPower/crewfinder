@@ -21,6 +21,27 @@
 	*/
 
 	/*
+	/* NO DATABASE, NO ANSWER. When the server refuses the connection ("Too many
+	/* connections", 7-8 am on 21 and 22 Dec 2026), global.php carries on with
+	/* db::getInstance()->connection unset. mysqli_query() on that returns NULL on
+	/* PHP 5.6, not false, so an endpoint's `=== false` check misses it and the
+	/* caller gets an empty list with HTTP 200: "no crew", "nothing at risk".
+	/*
+	/* Every endpoint that includes this file does so before it reads or writes
+	/* anything, so nothing has happened yet and a retry is safe. `retry` is the
+	/* flag respond-to-call.php already sends when a call is busy.
+	/*
+	/* class_exists(..., false): emergency-scope.php can load this file without
+	/* global.php, and must not trigger the autoloader.
+	*/
+	if (class_exists('db', false) && !(db::getInstance()->connection instanceof mysqli))
+	{
+		http_response_code(503);
+		header('Content-Type: application/json');
+		die('{"ok":false,"error":"SmartStaff\'s database did not answer. Nothing was changed. Please try again in a moment.","retry":true}');
+	}
+
+	/*
 	/* Crew API service key — kept in a gitignored file so the secret never
 	/* enters the repo. Absent file -> service path disabled (no fatal), so the
 	/* code is safe to deploy before the key lands.
