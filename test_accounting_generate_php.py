@@ -482,6 +482,15 @@ class ThePredictionMirrorsTheClass(unittest.TestCase):
                              "r.day_chargeout"),
                       squash(self.code))
 
+    def test_no_query_result_is_counted(self):
+        """db::select() returns NULL when nothing matches, and count(NULL) is a
+        fatal TypeError on PHP 8. In generateAccountingData() that stopped after
+        the invoice row was written and the calls were attached to it, leaving
+        the booking stuck."""
+        code = strip_comments(self.klass)
+        self.assertEqual(re.findall(r"\b(?:count|sizeof)\(\$\w+\)", code), [])
+        self.assertEqual(len(re.findall(r"if \(! empty\(\$\w+\)\)", code)), 7)
+
     def test_the_call_list_rule_is_locked_and_uninvoiced(self):
         """l. 366: call_locked = 1 AND invoiceID = 0 — NOT invoice_generated."""
         self.assertIn("call_locked=1 AND invoiceID = 0", self.klass)

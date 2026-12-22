@@ -367,7 +367,7 @@ class accounting
 
             $callList = array();
 
-            if (count($calls) > 0) {
+            if (! empty($calls)) {   // never count(): select() gives NULL for no rows, and count(NULL) is fatal on PHP 8
                 foreach ($calls as $call) {
                     $callList[] = $call->id;
                 }
@@ -443,7 +443,7 @@ class accounting
             );
         }
 
-        if (count($invoiceLines) > 0) {
+        if (! empty($invoiceLines)) {
             /*
             /* get sunday rates */
             $sunday_rates = $this->db->select('*', 'paygrades', 'id IN (27, 28, 29)', 'id');
@@ -607,7 +607,7 @@ class accounting
             'calls.call_locked=1 AND calls.invoice_generated=0 AND accounting.bookingID='. $this->db->sc($bookingID)
         );
 
-        if (count($callsUsed) > 0) {
+        if (! empty($callsUsed)) {
             foreach ($callsUsed as $call) {
                 $this->db->update(
                     'calls',
@@ -642,7 +642,7 @@ class accounting
             'CONCAT(userID, `on`, break, break_night, off)'
         );
 
-        if (count($callInfo) > 0) {
+        if (! empty($callInfo)) {
             foreach ($callInfo as $call) {
                 /* calculate start time */
                 $worked_time_start = strtotime(date('Y-m-d', $call->start_date) . ' ' . $call->on);
@@ -931,7 +931,7 @@ class accounting
         /* remove call invoice data, set invoice generated = 0 */
         $callsUsed = $this->db->select('DISTINCT(callID) as callID', 'invoice_lines', 'invoiceID=' . $invoiceID);
 
-        if (count($callsUsed) > 0) {
+        if (! empty($callsUsed)) {
             foreach ($callsUsed as $call) {
                 $this->db->update(
                     'calls',
@@ -960,7 +960,7 @@ class accounting
         /* update all to payed */
         $callList = array();
 
-        if (count($callsPaid) > 0) {
+        if (! empty($callsPaid)) {
             foreach ($callsPaid as $callInfo) {
                 $this->db->update('calls', array( 'payslips_generated' => 1 ), 'id=' . $callInfo->id);
                 $callList[] = $callInfo->id;
@@ -1176,7 +1176,7 @@ class accounting
     {
         $csv_lines = array(implode("\t", $this->invoice_csv_fields));
 
-        if (count($entries) > 0) {
+        if (! empty($entries)) {
             foreach ($entries as $entry) {
                 $amount = number_format($entry->cost, 2, '.', '');
                 $line = array(
