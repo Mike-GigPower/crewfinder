@@ -55,9 +55,9 @@
 	$_SERVER['REQUEST_METHOD'] = 'GET';
 	chdir($root . '/ajax/crew');
 	define('SS_NO_SMARTY', true);
+	include_once($classFile);   /* before global.php, whose autoloader would load the site's own copy */
 	include($root . '/global.php');
 	ini_set('display_errors', '0');
-	include_once($classFile);
 
 	$link = db::getInstance()->connection;
 	if (!($link instanceof mysqli))
