@@ -3,7 +3,7 @@ title: The crew cache
 summary: What crew_cache.json holds, when it rebuilds, what the badge states mean, and exactly what breaks when it is stale or empty.
 tags: cache, crew_cache, crew_cache.json, roster, badge, stale, refresh, push_ok, venue_cache, venue_cache.json, staleness, CACHE_MAX_AGE_HRS, manage_id, list-crew-bulk
 order: 30
-updated: 2026-09-12
+updated: 2026-12-23
 ---
 
 # The crew cache
@@ -32,16 +32,17 @@ Keyed by `manage_id`. Note that `user_id` falls back to `manage_id` and `ein` fa
 
 ## When it rebuilds
 
-Two numbers, easy to conflate:
+Three numbers, easy to conflate:
 
 - **`CACHE_MAX_AGE_HRS = 24`** — the freshness threshold. Past this, the badge says stale.
 - **`CACHE_AUTOREFRESH_SECONDS = 900`** — the rebuild cadence, every fifteen minutes.
+- **`CACHE_RETRY_SECONDS = 300`** — the wait after a failed rebuild: five minutes, not fifteen.
 
 A healthy install never approaches the threshold. **A cache that is actually stale means refreshes have been failing, or nobody has been signed in, for a day.**
 
 Four triggers: login (for admin, leadership and operations only — crew sessions cannot build it, because the bulk endpoints are not open to them), admin elevation, the fifteen-minute background worker, and clicking the badge.
 
-The background worker grabs any live session and **skips the cycle when nobody is logged in**. The app has to be open with someone signed in for the cache to stay fresh.
+The background worker uses the first signed-in admin, leadership or operations session, renews its SmartStaff login first if that has expired, and **skips the cycle when nobody is logged in**. The app has to be open with someone signed in for the cache to stay fresh.
 
 The rebuild itself is one HTTP call to `list-crew-bulk.php` — every crew row already carries groups, rating and inductions, so there is no per-crew fetch. It saves incrementally every 50 crew, so a crash mid-rebuild leaves a partial but valid cache. A second rebuild cannot start while one is running.
 
@@ -57,16 +58,17 @@ This is the single most important thing to know about it. The count on the badge
 
 ## The badge
 
-Top right, four states:
+Top right, five states:
 
 | Reads | Means |
 |---|---|
 | `Roster: 391 (3.2 hours ago)` in green | Healthy |
 | `Roster: 391 — no induction data, click to refresh`, **not green** | The crew list came back; the induction records did not |
 | `Roster stale (26.1 hours ago) — click to refresh` | Past 24 hours |
+| `Roster: last refresh failed — click to try again`, **not green** | The last rebuild failed, so this is the previous roster. It tries again by itself within five minutes |
 | `Refreshing... 137/391 (35%)` | Rebuild in progress |
 
-The middle state exists because of a specific failure: the crew count is a *crew* count, so on an empty-inductions failure it would otherwise read a reassuring green `Roster: 391` while every induction surface reported nothing. The induction-record count is the denominator that makes that visible — **and the state drops the green styling on purpose, because the visual reassurance has to go away, not just the words.**
+The "no induction data" state exists because of a specific failure: the crew count is a *crew* count, so on an empty-inductions failure it would otherwise read a reassuring green `Roster: 391` while every induction surface reported nothing. The induction-record count is the denominator that makes that visible — **and the state drops the green styling on purpose, because the visual reassurance has to go away, not just the words.**
 
 ## Stale versus empty
 

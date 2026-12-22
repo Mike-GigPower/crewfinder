@@ -83,6 +83,17 @@ class Cache(unittest.TestCase):
         self.refresh([crew("1", GOOD)])          # and recovers by itself
         self.assertNotIn("unavailable", self.api())
 
+    def test_status_and_progress_say_a_refresh_failed(self):
+        def status():
+            with A.app.test_request_context("/api/cache/status"):
+                return A.api_cache_status.__wrapped__().get_json()
+        self.refresh([crew("1", GOOD)])
+        self.assertIsNone(status()["refresh_error"])
+        self.assertIn("elapsed", A._refresh_progress)
+        self.refresh([])
+        self.assertTrue(status()["refresh_error"])
+        self.assertNotIn("elapsed", A._refresh_progress)   # no "Refresh complete"
+
     def test_no_crew_back_does_not_freshen_the_old_cache(self):
         self.refresh([crew("1", GOOD)])
         before = self.raw()
@@ -117,6 +128,78 @@ class Cache(unittest.TestCase):
         self.assertIs(fetch(dict(rows, inductions_ok=False)), False)
         self.assertIs(fetch(dict(rows, inductions_ok=True)), True)
         self.assertIs(fetch(rows), True)         # older endpoint: no flag
+
+
+class TimedRefresh(unittest.TestCase):
+    """23 Dec 2026: left open overnight, the first timed read used an expired
+    login, got a 403, and nothing tried again until someone clicked the badge."""
+
+    def setUp(self):
+        for p in (mock.patch.dict(A._ss_sessions, {"crew": "c", "ops": "old"}, clear=True),
+                  mock.patch.dict(A._ss_identity, {"crew": {"cohort": "crew"},
+                                                   "ops": {"cohort": "operations"}}, clear=True)):
+            p.start()
+            self.addCleanup(p.stop)
+        A._refresh_progress.clear()
+
+    def pick(self, valid, reason="expired", renews=True):
+        renewed = []
+
+        def check(ss):
+            A._ss_check_reason.set(reason)
+            return valid
+
+        def renew(sid):
+            renewed.append(sid)
+            if renews:
+                A._ss_sessions[sid] = "new"
+            return renews
+        with mock.patch.object(A, "is_ss_session_valid", check), \
+             mock.patch.object(A, "reauth_ss_session", renew):
+            return A._ss_for_cache_refresh(), renewed
+
+    def test_live_login_is_used_as_is(self):
+        self.assertEqual(self.pick(True), ("old", []))
+
+    def test_expired_login_is_renewed_first(self):
+        self.assertEqual(self.pick(False), ("new", ["ops"]))
+
+    def test_no_network_is_not_an_expired_login(self):
+        self.assertEqual(self.pick(False, "check_failed:ConnectionError"), ("old", []))
+
+    def test_failed_renewal_still_reads_so_the_warning_shows(self):
+        self.assertEqual(self.pick(False, renews=False), ("old", ["ops"]))
+
+    def test_a_crew_login_is_never_used(self):
+        del A._ss_sessions["ops"]
+        self.assertEqual(self.pick(True), (None, []))
+
+    def reads_after(self, sleeps, error):
+        """How many rebuilds the worker starts in that many sleeps."""
+        reads, left = [], [sleeps]
+
+        class Stop(BaseException):
+            pass
+
+        def sleep(_):
+            if left[0] == 0:
+                raise Stop
+            left[0] -= 1
+        if error:
+            A._refresh_progress["error"] = "x"
+        with mock.patch("time.sleep", sleep), \
+             mock.patch.object(A, "_ss_for_cache_refresh", lambda: "s"), \
+             mock.patch.object(A, "trigger_cache_refresh", lambda ss: reads.append(ss)):
+            with self.assertRaises(Stop):
+                A.cache_autorefresh_worker()
+        return len(reads)
+
+    def test_retries_sooner_after_a_failure(self):
+        n = A.CACHE_AUTOREFRESH_SECONDS // A.CACHE_RETRY_SECONDS
+        self.assertEqual(A.CACHE_AUTOREFRESH_SECONDS % A.CACHE_RETRY_SECONDS, 0)
+        self.assertEqual(self.reads_after(n - 1, False), 0)
+        self.assertEqual(self.reads_after(n, False), 1)
+        self.assertEqual(self.reads_after(1, True), 1)
 
 
 class Login(unittest.TestCase):
@@ -183,6 +266,31 @@ const fetch=async()=>{calls++; return {ok:next.ok!==false, json:async()=>next.bo
         self.assertIn("&lt;why>", out["err"])
         self.assertTrue(out["cleared"] and out["recovered"] and out["http"])
         self.assertEqual(out["asat"], "")
+
+    def test_roster_badge(self):
+        out = js_harness.run("""
+let body, tick; const cls=new Set();
+const badge={textContent:'', classList:{add:c=>cls.add(c), remove:c=>cls.delete(c)}};
+const document={getElementById:()=>badge}, fetch=async u=>({ok:true, json:async()=>body[u]});
+const setInterval=f=>{tick=f; return 1;}, clearInterval=()=>{}, setTimeout=()=>{};
+""" + js_harness.extract("loadCacheStatus", "pollRefreshProgress") + """
+(async()=>{
+  const S='/api/cache/status', P='/api/cache/progress', r={};
+  const ok={fresh:true, profiles:5, induction_records:9, age:'0.1 hours ago', refresh_error:null};
+  body={[S]:ok}; await loadCacheStatus(); r.good=badge.textContent; r.goodGreen=cls.has('fresh');
+  body={[S]:{...ok, refresh_error:'x'}, [P]:{running:false, error:'x', elapsed:3.2}};
+  await loadCacheStatus(); r.bad=badge.textContent; r.badGreen=cls.has('fresh');
+  badge.textContent=''; await pollRefreshProgress(); await tick(); await new Promise(z=>setImmediate(z));
+  r.polled=badge.textContent;
+  body={[P]:{running:false, elapsed:3.2}}; await tick(); r.done=badge.textContent;
+  console.log(JSON.stringify(r));
+})();
+""")
+        self.assertEqual((out["good"], out["goodGreen"]), ("Roster: 5 (0.1 hours ago)", True))
+        self.assertIn("last refresh failed", out["bad"])
+        self.assertFalse(out["badGreen"])
+        self.assertIn("last refresh failed", out["polled"])
+        self.assertIn("Refresh complete in 3.2s", out["done"])
 
     def test_label(self):
         self.assertIn("expiring_by:'Expires soon after'", js_harness.page())
