@@ -15,6 +15,8 @@
 		exit;
 	}
 
+	ini_set('display_errors', '1');   /* off here by default, which hides a crash */
+
 	$root = isset($argv[1]) ? rtrim($argv[1], '/') : '';
 	if (PHP_VERSION_ID < 80300 || !is_dir($root . '/ajax/crew'))
 	{
@@ -63,10 +65,15 @@
 	$syntax = array();
 	foreach (array_merge($files, array($root . '/global.php'), glob($root . '/classes/*.php')) as $f)
 	{
-		$out = array();
-		exec(escapeshellarg(PHP_BINARY) . ' -l ' . escapeshellarg($f) . ' 2>&1', $out, $code);
-		if ($code !== 0)
+		/* exec() is switched off on this host, so no "php -l". */
+		try
+		{
+			token_get_all(file_get_contents($f), TOKEN_PARSE);
+		}
+		catch (ParseError $e)
+		{
 			$syntax[] = basename($f);
+		}
 	}
 
 	$class = php_strip_whitespace($root . '/classes/class.accounting.php');
