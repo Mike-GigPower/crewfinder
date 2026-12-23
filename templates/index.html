@@ -487,6 +487,12 @@ body.cf-nm-resizing{cursor:col-resize;user-select:none}
 #ce-on-hdr{cursor:pointer}
 .ce-on-latest{flex:none;box-sizing:border-box;height:calc(var(--ce-hdr-h) - 34px);overflow:hidden;background:var(--surface2);border:1px solid var(--border);border-radius:4px;color:var(--text);padding:6px 8px;font-size:12px;line-height:1.4;white-space:pre-wrap;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical}
 .ce-on-latest.empty{color:var(--muted);font-style:italic}
+/* Covered until rolled over (the team, 23 Dec 2026: other people are often in
+   view of the screen). ceOfficeNotePeek adds .peek. The byline stays, so it's
+   clear there IS a note; "No office notes" and errors are never covered. */
+.ce-on-latest:not(.empty){position:relative;transition:color 0s .2s}
+.ce-hdr-notes:not(.peek) .ce-on-latest:not(.empty){color:transparent;-webkit-user-select:none;user-select:none;transition:none}
+.ce-hdr-notes:not(.peek) .ce-on-latest:not(.empty)::after{content:'Roll over to read';position:absolute;left:8px;top:6px;color:var(--muted);font-style:italic}
 .ce-on-byline{height:16px;line-height:16px;font-size:10px;color:var(--muted);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .ce-hdr .ce-hdr-right .ce-hdr-photo,
 .ce-hdr .ce-hdr-right .ce-hdr-photo-ph{width:var(--ce-hdr-h);height:var(--ce-hdr-h);box-sizing:border-box}
@@ -15858,6 +15864,7 @@ async function openCrewEdit(id, opts){
   // office notes exist.
   const _ceOnHdr = _ceOnAllowed
     ? '<div class="ce-hdr-notes" id="ce-on-hdr" onclick="ceShowTab(\'' + String(c.id) + '\',\'officenotes\')"'
+      +   ' onmousemove="ceOfficeNotePeek(this, event)" onmouseleave="this.classList.remove(\'peek\');this._peekAt=undefined"'
       +   ' title="Open the Office notes tab">'
       +   '<div class="ce-hdr-notes-label">Office notes</div>'
       +   '<div class="ce-on-latest" id="ce-on-latest">Loading\u2026</div>'
@@ -19087,6 +19094,16 @@ async function ceLoadOfficeNotesHeader(id){
   }
   if(!ceOfficeNotesStillOpen(id)) return;   // a newer record is loading
   ceRenderOfficeNotesHeader();
+}
+
+// Uncover the header's note while the pointer is on it. Only a pointer that has
+// really MOVED counts: a record often opens with its header under a pointer that
+// is resting where the row was clicked, and browsers report that as a hover too.
+// So the first report only says where the pointer is.
+function ceOfficeNotePeek(el, ev){
+  var at = ev.clientX + ',' + ev.clientY;
+  if(el._peekAt !== undefined && el._peekAt !== at) el.classList.add('peek');
+  el._peekAt = at;
 }
 
 // Draw the header from the cached thread. Separate from the load so adding or
