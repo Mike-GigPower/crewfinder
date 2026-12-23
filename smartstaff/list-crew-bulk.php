@@ -31,6 +31,22 @@
 	$active_clause = $active_only ? " AND u.active = '1'" : '';
 
 	/*
+	/* ?user=<id> returns that one person, active or not, in the same shape. For
+	/* the web GOAT's page about one person: the whole roster is 0.7 MB.
+	/* Someone who isn't crew (usergroupID 3) comes back as an empty list.
+	*/
+	if (isset($_GET['user']) && $_GET['user'] !== '')
+	{
+		if (!is_string($_GET['user']) || !preg_match('/^[1-9]\d{0,9}$/', $_GET['user']))
+		{
+			http_response_code(400);
+			die('{"error":"user must be a user id"}');
+		}
+
+		$active_clause = ' AND u.id = ' . (int) $_GET['user'];
+	}
+
+	/*
 	/* 12-month cutoff for the reliability tallies. SmartStaff stores
 	/* calls.start_date as a unix timestamp, so this is a plain integer compare.
 	*/
@@ -471,8 +487,11 @@
 	/* 6. emit
 	*/
 
+	/* stats_ok: true only when the late and no-show query ran and worked. When it
+	/* fails everybody keeps zeros, which would otherwise read as a clean record. */
 	echo json_encode(array(
 		'crew'                => array_values($crew_by_id),
+		'stats_ok'            => ($stats_result !== false),
 		'induction_policy'    => (object) $induction_policy,
 		'induction_policy_ok' => $induction_policy_ok,
 		'warn_days_default'   => (int) $WARN_DAYS_DEFAULT,
