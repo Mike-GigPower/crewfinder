@@ -14,15 +14,17 @@
 	header('Content-Type: application/json');
 
 	/*
-	/* ADMIN ONLY — the All Bookings tab sits with the other admin tabs (Crew Finder
-	/* / Create Booking / Administration). Widen to goat_can_read_all() if leadership
-	/* should see it too.
+	/* READ-ALL (was admin only) — the web GOAT's Bookings page reads this with its
+	/* read-only key. Same gate as get-booking.php and get-bookings-calendar.php,
+	/* which already give a read-all caller more. The desktop's own
+	/* /api/bookings/all route STAYS admin-only, so the All Bookings tab is
+	/* unchanged.
 	*/
 
-	if (goat_user_cohort() !== 'admin')
+	if (!goat_can_read_all())
 	{
 		http_response_code(403);
-		die('{"error":"Admin only"}');
+		die('{"error":"Not permitted"}');
 	}
 
 	/*
