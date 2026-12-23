@@ -26,7 +26,7 @@ INCLUDE = re.compile(r"\b(?:include|require)(?:_once)?\s*\(?[^;]*cohort\.php")
 # Endpoint code that reads, writes or answers.
 ACTS = re.compile(r"\b(?:die|exit|echo)\b|checkSession|mysqli_|\$db->")
 # Command-line only, with its own locks ahead of any request.
-CLI_ONLY = {"smoke-crew-self-times.php"}
+CLI_ONLY = {"smoke-crew-self-times.php", "check-lean-reads.php"}
 
 
 def code(path):

@@ -182,6 +182,54 @@
 		'clamped'         => ($eff_start_ts > $start_ts ? true : false),
 	);
 
+	/*
+	/* WHO (optional). Without either, everybody, as always: about 3 s, because
+	/* pass 1 reads every offer in the window. A page about one call, or a few
+	/* people, asks for just them:
+	/*   call=<call id>       everyone with a row on that call
+	/*   users=<id,id,...>    those people, at most 300
+	/* The figures for a person are the same either way: still all their offers
+	/* in the window, not only the ones on that call.
+	*/
+
+	$only = null;   /* null = everybody */
+
+	if (isset($_GET['call']) && $_GET['call'] !== '')
+	{
+		if (!is_string($_GET['call']) || !preg_match('/^[1-9]\d{0,9}$/', $_GET['call']))
+		{
+			http_response_code(400);
+			die('{"error":"call must be a call id"}');
+		}
+
+		$only  = array();
+		$res_w = mysqli_query(db::getInstance()->connection,
+			"SELECT DISTINCT userID FROM call_crew_map WHERE callID = " . (int) $_GET['call']);
+
+		if ($res_w === false)
+		{
+			http_response_code(500);
+			die('{"error":"crew lookup failed"}');
+		}
+
+		while ($row = mysqli_fetch_row($res_w))
+			$only[] = (int) $row[0];
+	}
+	else if (isset($_GET['users']) && $_GET['users'] !== '')
+	{
+		if (!is_string($_GET['users']) || !preg_match('/^[1-9]\d{0,9}(,[1-9]\d{0,9}){0,299}$/', $_GET['users']))
+		{
+			http_response_code(400);
+			die('{"error":"users must be 1 to 300 user ids, separated by commas"}');
+		}
+
+		$only = array_map('intval', explode(',', $_GET['users']));
+	}
+
+	/* Integers we cast ourselves, so safe to inline. Nobody = match nothing. */
+	$who = ($only === null) ? ''
+	     : ' AND ccm.userID IN (' . (count($only) ? implode(',', $only) : '0') . ')';
+
 	/* Window sits entirely before collection began — return the envelope with
 	/* an empty crew list rather than an error. The page shows "collection began
 	/* on <cutover>", which is the honest answer, not a failure. */
@@ -270,7 +318,7 @@
 		INNER JOIN users u    ON u.id = ccm.userID
 		INNER JOIN calls c    ON c.id = ccm.callID
 		LEFT  JOIN bookings b ON b.id = c.bookingID
-		WHERE u.usergroupID = 3
+		WHERE u.usergroupID = 3" . $who . "
 		  AND (b.hidden IS NULL OR b.hidden = 0)
 		  AND (
 		        (ccm.offered_at  >= '$sql_start' AND ccm.offered_at  < '$sql_end')
@@ -396,7 +444,7 @@
 		FROM call_crew_map ccm
 		INNER JOIN calls c    ON c.id = ccm.callID
 		LEFT  JOIN bookings b ON b.id = c.bookingID
-		WHERE ccm.offered_at IS NOT NULL
+		WHERE ccm.offered_at IS NOT NULL" . $who . "
 		  AND ccm.responded_at IS NULL
 		  AND ccm.offered_at >= '$sql_start'
 		  AND ccm.offered_at <  '$sql_end'

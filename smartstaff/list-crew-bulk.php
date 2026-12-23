@@ -365,7 +365,20 @@
 		GROUP BY ccm.userID
 	";
 
-	$stats_result = mysqli_query(db::getInstance()->connection, $sql_stats);
+	/*
+	/* ?stats=0 leaves this query out: it reads every shift each person has ever
+	/* had (1.6 s of this endpoint's 1.9 s), and the web GOAT's pages don't use
+	/* it. `stats` is then null, never zeros, which would read as a clean record.
+	*/
+	$want_stats = !(isset($_GET['stats']) && $_GET['stats'] === '0');
+
+	if (!$want_stats)
+	{
+		foreach ($crew_by_id as $uid => $c)
+			$crew_by_id[$uid]['stats'] = null;
+	}
+
+	$stats_result = $want_stats ? mysqli_query(db::getInstance()->connection, $sql_stats) : false;
 	if ($stats_result !== false)
 	{
 		while ($row = mysqli_fetch_object($stats_result))
