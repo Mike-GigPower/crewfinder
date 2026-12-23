@@ -54,7 +54,8 @@
 	t_is('12 months = 365 days',  goat_induction_expiry_ts($cd, 12) - $cd, 365 * 86400);
 	t_is('24 months = 730 days',  goat_induction_expiry_ts($cd, 24) - $cd, 730 * 86400);
 	t_is('36 months = 1095 days', goat_induction_expiry_ts($cd, 36) - $cd, 1095 * 86400);
-	t_is('18 months = 548 days (547.5 rounds up)', goat_induction_expiry_ts($cd, 18) - $cd, 548 * 86400);
+	t_is('18 months = 548 days (547.5 rounds up)',
+		goat_induction_date(goat_induction_expiry_ts($cd, 18), 'd M Y H:i'), '17 Jul 2027 00:00');
 
 	/* never completed */
 	t_is('null completion -> null expiry',  goat_induction_expiry_ts(null, 12), null);
@@ -83,11 +84,25 @@
 	t_is('leap day inside the year',
 		goat_induction_date(goat_induction_expiry_ts(t_melb('2027-06-01 00:00:00'), 12), 'd M Y'), '31 May 2028');
 
-	/* KNOWN, kept from the old PHP: days are 86,400 s, so a completion just after
-	/* the old daylight-saving end and an expiry just after the new one lands at
-	/* 23:00 the day before. The desktop's Python (calendar days) says 5 Apr. */
-	t_is('daylight-saving edge (documented behaviour)',
-		goat_induction_date(goat_induction_expiry_ts(t_melb('2026-04-05 00:00:00'), 12), 'd M Y H:i'), '04 Apr 2027 23:00');
+	/* The clocks change on a different date each year. Counting 86,400-second days
+	/* gave 23:00 the day before in both of these; the desktop's Python did not. */
+	t_is('clocks go back on a different date',
+		goat_induction_date(goat_induction_expiry_ts(t_melb('2026-04-05 00:00:00'), 12), 'd M Y H:i'), '05 Apr 2027 00:00');
+	t_is('clocks go forward on a different date',
+		goat_induction_date(goat_induction_expiry_ts(t_melb('2023-10-02 00:00:00'), 12), 'd M Y H:i'), '01 Oct 2024 00:00');
+
+	/* Every day for ten years: midnight in, midnight out, exactly N days later. */
+	$bad = 0; $days = 0;
+	for ($k = 0; $k < 3653; $k++)
+	foreach (array(12 => 365, 24 => 730) as $m => $n_days)
+	{
+		$c = new DateTime('2018-01-01 00:00:00', new DateTimeZone('Australia/Melbourne'));
+		$c->modify("+$k days");
+		$days++;
+		$want = gmdate('Y-m-d', gmmktime(0, 0, 0, 1, 1 + $k + $n_days, 2018)) . ' 00:00';
+		if (goat_induction_date(goat_induction_expiry_ts((int) $c->format('U'), $m), 'Y-m-d H:i') !== $want) $bad++;
+	}
+	t_is("$days completion dates: expiry is midnight on the right calendar day", $bad, 0);
 
 	/*
 	/* The four copies this file replaced, verbatim, over a sweep that lands on
@@ -99,8 +114,7 @@
 	foreach (array(6, 12, 18, 24, 36) as $m)
 	foreach (array(0, 7, 14, 30) as $w)
 	{
-		$days = (int) round($m / 12.0 * 365);
-		$e    = $cd + $days * 86400;
+		$e = goat_induction_expiry_ts($cd, $m);   /* the copies differed on status, not on this */
 
 		$ats = array();
 		foreach (array($e, $e - $w * 86400, $e - (int) (14.4 * 86400), $cd) as $edge)

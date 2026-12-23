@@ -6,7 +6,6 @@
 	define('SS_NO_SMARTY', true);
 	include('../../global.php');
 	include('cohort.php');
-	include_once('goat-db.php');
 	include_once('leave-standby-lib.php');
 
 	/*
@@ -52,15 +51,12 @@
 	/* the client to refresh rather than to show an error. Only auth and real
 	/* failures use 4xx/5xx.
 	/*
-	/* ACCESSOR: this file's own queries are mysqli_* on a connection with the
-	/* credentials goat-db.php resolves, with NO charset set — the same choice
-	/* reoffer-declined.php makes and for the same reason: the database default
-	/* is latin1 and every other call-name reader sets none, so `changed_names`
-	/* comes back as the bytes get-booking.php and my-backups.php emit.
-	/* goat_leave_standby_scope() is mysql_* on the legacy connection. No
-	/* transaction spans the two (MyISAM has none anyway); the `status = 7`
-	/* guard on the UPDATE is what keeps a row that moved since the scope read
-	/* from being rewritten.
+	/* ACCESSOR: mysqli_* on the shared connection (db::getInstance()->connection,
+	/* utf8mb4 from class.db.php), so `changed_names` comes back as the bytes
+	/* get-booking.php and my-backups.php emit, on PHP 5.6 and 8.x.
+	/* goat_leave_standby_scope() uses it too. No transaction (MyISAM has none);
+	/* the `status = 7` guard on the UPDATE is what keeps a row that moved since
+	/* the scope read from being rewritten.
 	/*
 	/* PHP 5.x -- array(), no null-coalescing (??), no short array syntax, tabs.
 	/* No new mysql_* in this file.
@@ -87,43 +83,6 @@
 		die($out);
 	}
 
-	/*
-	/* A mysqli link with the credentials goat_pdo() resolves, and no charset,
-	/* per the ACCESSOR note above. goat_db_find_setting() is the shared
-	/* resolver in goat-db.php; only the link type differs from goat_pdo().
-	*/
-
-	function ls_mysqli()
-	{
-		$host = goat_db_find_setting(array(
-			'GOAT_EMERGENCY_DB_HOST','GOAT_DB_HOST','DB_HOST','DBHOST','MYSQL_HOST','SQL_HOST','HOST'));
-		$user = goat_db_find_setting(array(
-			'GOAT_EMERGENCY_DB_USER','GOAT_DB_USER','DB_USER','DBUSER','DB_USERNAME','MYSQL_USER','SQL_USER','USER'));
-		$pass = goat_db_find_setting(array(
-			'GOAT_EMERGENCY_DB_PASS','GOAT_DB_PASS','DB_PASS','DBPASS','DB_PASSWORD','DBPASSWORD','MYSQL_PASS','SQL_PASS','PASS','PASSWORD'));
-		$name = goat_db_find_setting(array(
-			'GOAT_EMERGENCY_DB_NAME','GOAT_DB_NAME','DB_NAME','DBNAME','MYSQL_DB','SQL_DB','DB_DATABASE','DATABASE'));
-
-		if ($host === null) { $host = 'localhost'; }
-
-		if ($user === null || $pass === null || $name === null)
-		{
-			error_log('leave-standby: could not resolve DB credentials');
-			return null;
-		}
-
-		mysqli_report(MYSQLI_REPORT_OFF);
-		$link = @mysqli_connect($host, $user, $pass, $name);
-
-		if (!$link)
-		{
-			error_log('leave-standby: connect failed: ' . mysqli_connect_error());
-			return null;
-		}
-
-		return $link;
-	}
-
 	function ls_has_table($link, $table)
 	{
 		$r = mysqli_query($link, "SHOW TABLES LIKE '" . mysqli_real_escape_string($link, $table) . "'");
@@ -148,7 +107,7 @@
 		ls_fail(400, 'Bad Request', array('ok' => false, 'error' => 'callID required'));
 	}
 
-	$link = ls_mysqli();
+	$link = db::getInstance()->connection;
 
 	if ($link === null)
 	{

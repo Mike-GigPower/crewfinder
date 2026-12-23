@@ -4,11 +4,16 @@
 	/* Induction expiry — THE rule, once.
 	/*
 	/*   days   = round(validity_months / 12 * 365)     12->365, 24->730, 36->1095
-	/*   expiry = complete_date + days * 86400          complete_date is a Unix ts
+	/*   expiry = complete_date + that many CALENDAR days, in Melbourne
 	/*   at >= expiry                  -> 'Expired'
 	/*   at >= expiry - warn * 86400   -> 'Expiring Soon'   (seconds, not whole days)
 	/*   otherwise                     -> 'Complete'
 	/*   no completion date            -> 'Incomplete'
+	/*
+	/* Calendar days since Dec 2026. Adding days * 86400 seconds put the expiry
+	/* an hour out, so a day early, when the clocks changed on a different date the
+	/* next year (early April and early October). A leap day still counts as a day,
+	/* so 12 months from 1 Jun 2027 is 31 May 2028.
 	/*
 	/* $at is NOW for "is it valid today?" and the CALL START for "will it be valid
 	/* on the day?" (Bookings at risk). Same rule, different instant.
@@ -51,6 +56,17 @@
 			return ($raw !== null) ? (int) $raw : GOAT_INDUCTION_WARN_DEFAULT;
 		}
 
+		/* Whatever the server's own time zone is. */
+		function goat_induction_tz()
+		{
+			static $tz = null;
+
+			if ($tz === null)
+				$tz = new DateTimeZone('Australia/Melbourne');
+
+			return $tz;
+		}
+
 		/* When the induction lapses (Unix ts), or null if never completed. */
 		function goat_induction_expiry_ts($complete_ts, $months)
 		{
@@ -59,7 +75,11 @@
 
 			$days = (int) round($months / 12.0 * 365);
 
-			return (int) $complete_ts + ($days * 86400);
+			$d = new DateTime('@' . (int) $complete_ts);
+			$d->setTimezone(goat_induction_tz());
+			$d->modify('+' . $days . ' days');
+
+			return (int) $d->format('U');
 		}
 
 		/* Status at the instant $at, from goat_induction_expiry_ts()'s answer. */
@@ -83,16 +103,11 @@
 		*/
 		function goat_induction_date($ts, $format)
 		{
-			static $tz = null;
-
 			if ($ts === null)
 				return '';
 
-			if ($tz === null)
-				$tz = new DateTimeZone('Australia/Melbourne');
-
 			$d = new DateTime('@' . (int) $ts);
-			$d->setTimezone($tz);
+			$d->setTimezone(goat_induction_tz());
 
 			return $d->format($format);
 		}

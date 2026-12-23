@@ -6,7 +6,6 @@
 	define('SS_NO_SMARTY', true);
 	include('../../global.php');
 	include('cohort.php');
-	include_once(dirname(__FILE__) . '/goat-db.php');
 
 	/*
 	/* JSON response */
@@ -65,11 +64,8 @@
 	/* pay-only cancellation that SmartStaff invoiced anyway shows amber,
 	/* which is the D20 manual-fix reminder working as intended.
 	/*
-	/* ACCESSOR: this file's own queries are mysqli_*, on its own link, exactly
-	/* as reoffer-declined.php does (l. 80-109). The two capability helpers it
-	/* borrows from cohort.php (goat_ccm_have_cancel_pay) use the legacy mysql_*
-	/* connection global.php opens; both reach the same database, and neither
-	/* writes, so there is no transaction to span.
+	/* ACCESSOR: mysqli_* on the shared connection (db::getInstance()->connection,
+	/* utf8mb4 from class.db.php), like cohort.php's helpers. Never close it here.
 	/*
 	/* PHP 5.6 -- array(), no null-coalescing, no short array syntax. */
 
@@ -88,45 +84,6 @@
 		if ($out === false)
 			$out = '{"ok":false,"error":"request failed"}';
 		die($out);
-	}
-
-	/*
-	/* A mysqli link with the same credentials goat_pdo() resolves. No charset
-	/* is set, deliberately: the database default is latin1 and the legacy
-	/* connection every other call-name reader uses sets none either, so
-	/* call_name comes back as the same bytes get-booking.php emits. Copied in
-	/* shape from reoffer_mysqli() (reoffer-declined.php l. 80).
-	*/
-
-	function figures_mysqli()
-	{
-		$host = goat_db_find_setting(array(
-			'GOAT_EMERGENCY_DB_HOST','GOAT_DB_HOST','DB_HOST','DBHOST','MYSQL_HOST','SQL_HOST','HOST'));
-		$user = goat_db_find_setting(array(
-			'GOAT_EMERGENCY_DB_USER','GOAT_DB_USER','DB_USER','DBUSER','DB_USERNAME','MYSQL_USER','SQL_USER','USER'));
-		$pass = goat_db_find_setting(array(
-			'GOAT_EMERGENCY_DB_PASS','GOAT_DB_PASS','DB_PASS','DBPASS','DB_PASSWORD','DBPASSWORD','MYSQL_PASS','SQL_PASS','PASS','PASSWORD'));
-		$name = goat_db_find_setting(array(
-			'GOAT_EMERGENCY_DB_NAME','GOAT_DB_NAME','DB_NAME','DBNAME','MYSQL_DB','SQL_DB','DB_DATABASE','DATABASE'));
-
-		if ($host === null) { $host = 'localhost'; }
-
-		if ($user === null || $pass === null || $name === null)
-		{
-			error_log('get-booking-figures: could not resolve DB credentials');
-			return null;
-		}
-
-		mysqli_report(MYSQLI_REPORT_OFF);
-		$link = @mysqli_connect($host, $user, $pass, $name);
-
-		if (!$link)
-		{
-			error_log('get-booking-figures: connect failed: ' . mysqli_connect_error());
-			return null;
-		}
-
-		return $link;
 	}
 
 	/*
@@ -171,7 +128,7 @@
 		figures_fail(400, 'Bad Request', array('error' => 'id required'));
 	}
 
-	$link = figures_mysqli();
+	$link = db::getInstance()->connection;
 
 	if ($link === null)
 	{
@@ -447,7 +404,6 @@
 	}
 
 	mysqli_free_result($res);
-	mysqli_close($link);
 
 	/* ---- response ---- */
 
