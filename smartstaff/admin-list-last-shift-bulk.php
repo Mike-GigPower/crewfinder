@@ -23,7 +23,7 @@
 	/* declines (6) and offers (0/1) never do. Do not widen to 9 — see the D18
 	/* note in get-crew-hours.php.
 	/*
-	/* ADMIN ONLY: Records is admin-only, so nothing new is exposed.
+	/* ?user=<id> returns that one person, for the web GOAT's page about them.
 	/*
 	/* One derived-table GROUP BY, no correlated subquery (list-crew-bulk.php §4
 	/* records one timing out). NO users join: on test (10 Nov 2026) it cost
@@ -47,7 +47,15 @@
 
 	$t0 = microtime(true);
 
-	if (goat_user_cohort() !== 'admin')
+	/*
+	/* admin sign-in, or a server that holds a read-all service key: the web
+	/* GOAT's People page, whose server has already checked who is asking.
+	/* Leadership and operations sign-ins are still refused.
+	*/
+
+	$goat_key = isset($_SERVER['HTTP_X_GOAT_SERVICE_KEY']) ? $_SERVER['HTTP_X_GOAT_SERVICE_KEY'] : '';
+
+	if (goat_user_cohort() !== 'admin' && !goat_service_key_ok($goat_key, 'read_all'))
 	{
 		goat_json_error(403, 'Admin only');
 		exit;
@@ -59,6 +67,21 @@
 	{
 		goat_json_error(503, 'Database handle unavailable');
 		exit;
+	}
+
+	$one_user = '';
+	$params   = array();
+
+	if (isset($_GET['user']) && $_GET['user'] !== '')
+	{
+		if (!is_string($_GET['user']) || !preg_match('/^[1-9]\d{0,9}$/', $_GET['user']))
+		{
+			goat_json_error(400, 'user must be a user id');
+			exit;
+		}
+
+		$one_user = ' AND ccm.userID = :user';
+		$params[':user'] = (int) $_GET['user'];
 	}
 
 	$today_ts = strtotime('today');   /* one clock — same as get-crew-hours.php */
@@ -80,7 +103,7 @@
 			WHERE ccm.status    = 5
 			  AND b.hidden      = 0
 			  AND c.start_date  > 0
-			  AND c.start_date <= :today
+			  AND c.start_date <= :today" . $one_user . "
 			GROUP BY ccm.userID
 		) m
 		JOIN call_crew_map ccm ON ccm.userID = m.user_id AND ccm.status = 5
@@ -93,7 +116,8 @@
 	try
 	{
 		$stmt = $pdo->prepare($sql);
-		$stmt->execute(array(':today' => $today_ts));
+		$params[':today'] = $today_ts;
+		$stmt->execute($params);
 
 		while ($r = $stmt->fetch(PDO::FETCH_ASSOC))
 		{

@@ -17,9 +17,10 @@
 	/* admin-get-documents.php; this is its bulk sibling so Records does not make
 	/* one SmartStaff call per crew member (per-session PHP lock — they queue).
 	/*
-	/* ADMIN ONLY, the same gate as admin-get-documents.php: an employment
-	/* agreement is admin-only wherever it surfaces. Records is already
-	/* admin-only, so nothing new is hidden or exposed.
+	/* ADMIN SIGN-IN, as admin-get-documents.php: an employment agreement is
+	/* admin-only wherever it surfaces. Since 23 Dec 2026 the web GOAT's server
+	/* may read this list too (Mike): whether one is on file and when it was
+	/* signed. The document itself stays behind admin-get-documents.php.
 	/*
 	/* UNIQUE(user, doc_type) means at most one contract row per person, so the
 	/* map below never has to choose between two.
@@ -38,7 +39,15 @@
 	/* goat_pdo().
 	*/
 
-	if (goat_user_cohort() !== 'admin')
+	/*
+	/* admin sign-in, or a server that holds a read-all service key: the web
+	/* GOAT's People page, whose server has already checked who is asking.
+	/* Leadership and operations sign-ins are still refused.
+	*/
+
+	$goat_key = isset($_SERVER['HTTP_X_GOAT_SERVICE_KEY']) ? $_SERVER['HTTP_X_GOAT_SERVICE_KEY'] : '';
+
+	if (goat_user_cohort() !== 'admin' && !goat_service_key_ok($goat_key, 'read_all'))
 	{
 		goat_json_error(403, 'Admin only');
 		exit;
