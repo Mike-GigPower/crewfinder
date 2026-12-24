@@ -36,7 +36,10 @@ def code(path):
 
 def run(db_class):
     """Include cohort.php with a stand-in db class; return (status, output)."""
-    src = ("<?php ini_set('display_errors','1'); error_reporting(E_ALL);\n"
+    # PHP 8.5 (a Mac's own copy) also objects to the (double) spelling, which 5.6 and
+    # 8.3, the versions the server uses, accept. Everything else still counts.
+    src = ("<?php ini_set('display_errors','1');\n"
+           "error_reporting(PHP_VERSION_ID >= 80500 ? E_ALL & ~E_DEPRECATED : E_ALL);\n"
            "register_shutdown_function(function () {"
            " $c = http_response_code(); echo '|', is_int($c) ? $c : 200; });\n"
            + db_class +
