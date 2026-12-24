@@ -1,6 +1,6 @@
 {
-  "version": "5.142.2",
-  "release_date": "2026-12-23",
-  "dmg_url": "https://github.com/Mike-GigPower/crewfinder/releases/download/v5.142.2/TheGOAT.dmg",
-  "release_notes": "The Induction Checker no longer shows its amber warning just because THE GOAT was left open overnight. The Roster badge says when a refresh failed, and Crew lists to send leaves out Travel calls."
+  "version": "5.142.3",
+  "release_date": "2026-12-24",
+  "dmg_url": "https://github.com/Mike-GigPower/crewfinder/releases/download/v5.142.3/TheGOAT.dmg",
+  "release_notes": "A crew record now keeps the latest office note covered until you roll over it, because other people can often see the screen."
 }
