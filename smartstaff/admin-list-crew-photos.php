@@ -33,9 +33,13 @@
 	*/
 
 	/*
-	/* 1. gate — admin only, GET only. */
+	/* 1. gate, GET only: admin sign-in, or a server that holds a read-all service
+	/* key (the web GOAT's People page, whose server has already checked who is
+	/* asking). Leadership and operations sign-ins are still refused. */
 
-	if (goat_user_cohort() !== 'admin')
+	$goat_key = isset($_SERVER['HTTP_X_GOAT_SERVICE_KEY']) ? $_SERVER['HTTP_X_GOAT_SERVICE_KEY'] : '';
+
+	if (goat_user_cohort() !== 'admin' && !goat_service_key_ok($goat_key, 'read_all'))
 	{
 		goat_json_error(403, 'Admin only');
 		exit;

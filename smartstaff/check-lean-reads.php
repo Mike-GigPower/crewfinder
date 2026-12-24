@@ -79,8 +79,20 @@ say('records, ' . count($ids) . ' people by id', $got !== null && $got == $want,
 list($old, $ms1) = ask($dir, 'list-crew-bulk.php', '');
 if (!isset($old['crew']) || !count($old['crew'])) exit("STOP: no roster to compare\n");
 list($now, $ms2) = ask($new, 'list-crew-bulk.php', '');
+/* stats_ok is new, and says whether the late and no-show query worked. */
+$flag = isset($now['stats_ok']) && $now['stats_ok'] === true;
+unset($now['stats_ok'], $old['stats_ok']);
 say('roster, as the desktop asks for it', $now == $old, count($old['crew']) . ' people, old ' . $ms1 . ' ms, new ' . $ms2 . ' ms');
+list($gone) = ask($new, 'list-crew-bulk.php', 'active=0');
+$out = array();
+foreach ($gone['crew'] as $c) if ($c['active'] != '1') $out[] = $c;
+say('stats_ok is set', $flag, '');
+foreach (array_merge(array_slice($old['crew'], 0, 3), array_slice($out, 0, 2)) as $i => $c) {
+  list($one, $ms) = ask($new, 'list-crew-bulk.php', 'user=' . $c['id']);
+  say('one person, ' . ($c['active'] == '1' ? 'active' : 'inactive') . ' ' . ($i + 1), isset($one['crew']) && $one['crew'] == array($c), $ms . ' ms');
+}
 list($lean, $ms) = ask($new, 'list-crew-bulk.php', 'stats=0');
+unset($lean['stats_ok']);
 foreach ($old['crew'] as $i => $c) $old['crew'][$i]['stats'] = null;
 say('roster without lateness figures', $lean == $old, $ms . ' ms');
 echo $bad ? $bad . " DIFFERENT: stop\n" : "ALL SAME\n";
