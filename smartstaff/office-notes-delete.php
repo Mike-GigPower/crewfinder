@@ -118,6 +118,14 @@
 		exit;
 	}
 
+	/* The notes may live in GOAT 27's database now: see office-notes-web.php. */
+
+	if (goat_notes_on_web())
+	{
+		goat_notes_pass_on('delete', $viewerID, array('subject' => $subjectID, 'id' => $noteID));
+		exit;
+	}
+
 	$pdo = goat_pdo();
 
 	if ($pdo === null)

@@ -17,6 +17,7 @@
 	*/
 
 	include_once(dirname(__FILE__) . '/goat-db.php');
+	include_once(dirname(__FILE__) . '/office-notes-web.php');
 
 	/*
 	/* HOW LONG AN AUTHOR HAS TO TAKE A NOTE BACK, in seconds (D5).

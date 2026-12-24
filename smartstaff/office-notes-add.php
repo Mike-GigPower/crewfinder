@@ -240,6 +240,24 @@
 
 	$authorName = goat_office_notes_cut($authorName, $MAX_AUTHOR);
 
+	/* The notes may live in GOAT 27's database now: see office-notes-web.php. */
+
+	if (goat_notes_on_web())
+	{
+		/* A typed note is dated by the web GOAT. A carried one keeps its own
+		/* date, sent as seconds so no time zone can shift it. */
+
+		goat_notes_pass_on('add', $viewerID, array(
+			'subject'     => $subjectID,
+			'body'        => $text,
+			'author_name' => $authorName,
+			'source'      => $source,
+			'created_ts'  => isset($ts) ? (int) $ts : null,
+			'origin_key'  => $originKey
+		));
+		exit;
+	}
+
 	$pdo = goat_pdo();
 
 	if ($pdo === null)
