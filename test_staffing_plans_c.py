@@ -617,6 +617,44 @@ class RequirementTests(unittest.TestCase):
         self.assertEqual(r["plan"]["requirements"]["notes"], ["Call Type couldn't be read"])
         self.assertEqual(r["plan"]["requirements"]["questions"], [])
 
+    # A CI card is always required on a Steel call (Mike, 28 Dec 2026).
+    def steel(self, name="Load In", notes="", ct="Steel Hand", ct_err=None, places=2):
+        people = [crew(10, "A Card", lic=[("CI", None)]), crew(11, "B None", rating=5),
+                  crew(12, "C Fork", rating=5, lic=[("LF", VALID)])]
+        r, _ = FakeC([one(1, name, places, notes=notes)], people, call_types={"1": ct},
+                     ct_err=ct_err).single(1, {"objective": "rating"})
+        return r["plan"]
+
+    def test_steel_call_type_needs_ci(self):
+        p = self.steel()
+        self.assertEqual([(e["code"], e["scope"], e["source"]) for e in p["requirements"]["licences"]],
+                         [("CI", "all", "call_type")])
+        self.assertEqual(p["requirements"]["questions"], [])             # applied, never asked
+        self.assertEqual(names(p), ["A Card"])                           # a place stays empty
+        self.assertIn("always for this Call Type", p["requirements"]["lines"][0])
+
+    def test_steel_rule_is_the_call_type_not_the_words_around_it(self):
+        self.assertEqual(self.steel(ct="Standard Crew")["requirements"]["licences"], [])
+        self.assertEqual(self.steel(ct="Standard Crew", notes="Steel-caps required")["requirements"]["licences"], [])
+
+    def test_steel_name_used_only_without_a_call_type(self):
+        for kw in ({"ct": None}, {"ct_err": "HTTP 500"}):
+            p = self.steel(name="Steel", **kw)
+            self.assertEqual([(e["code"], e["source"]) for e in p["requirements"]["licences"]], [("CI", "call_name")])
+            self.assertEqual(names(p), ["A Card"])
+
+    def test_separate_crew_boss_call_needs_no_ci(self):
+        self.assertEqual(self.steel(name="Steel", ct="Crew Boss")["requirements"]["licences"], [])
+        self.assertEqual(self.steel(name="Steel Boss", ct=None)["requirements"]["licences"], [])
+        people = [crew(10, "A None", rating=5)]
+        r, _ = FakeC([one(1, "Crew Boss - Steel", 1)], people, boss_calls=(1,),
+                     call_types={"1": "Steel Hand"}).single(1)
+        self.assertEqual(r["plan"]["requirements"]["licences"], [])
+
+    def test_steel_beats_a_count_in_the_notes(self):
+        p = self.steel(notes="1x CI")
+        self.assertEqual([(e["code"], e["scope"]) for e in p["requirements"]["licences"]], [("CI", "all")])
+
 
 class DrawerTests(unittest.TestCase):
 

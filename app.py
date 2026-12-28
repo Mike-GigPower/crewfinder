@@ -12094,6 +12094,14 @@ PLAN_LICENCE_CLUES = {
     "driver":   ["LR", "MR", "HR", "HC", "MC"],
 }
 
+# Word in a Call Type -> the licence EVERYONE on that call must hold. A rule,
+# not a clue: applied without asking (a CI card is always required on a Steel
+# call: Mike, 28 Dec 2026). Matched as a whole word, so "Steel" and "Steel
+# Hand" both count. The call name is used only when there is no Call Type.
+PLAN_CALL_TYPE_LICENCES = {
+    "steel": "CI",
+}
+
 # call_specialist value -> the SmartStaff crew_groups name (matched ignoring
 # case). Seamstress is its own group, never Wardrobe (D46); the live list has
 # none yet (26 Oct), so a Seamstress call plans nobody until it's created.
@@ -12126,7 +12134,8 @@ _PLAN_NON_SKILL_GROUPS = {
     "licence-type": ("ci card", "ewp", "fork", "truck"),
 }
 _PLAN_DEPT_LABEL = {"LX": "LX", "VX": "VX", "SX": "SX", "BACKLINE": "Backline", "SPOT": "Spot"}
-_PLAN_REQ_SOURCE = {"notes": "from Notes", "answer": "your answer", "operator": "your minimum"}
+_PLAN_REQ_SOURCE = {"notes": "from Notes", "answer": "your answer", "operator": "your minimum",
+                    "call_type": "always for this Call Type", "call_name": "from the call name"}
 
 
 def _plan_req_empty():
@@ -12202,6 +12211,17 @@ def _plan_call_requirements(cid, call_name, notes, call_type, ct_err, meta, P, a
 
     for code, n in P["licence_mins"]:
         _add([code], "min", n, "operator")
+
+    # Licences a Call Type always needs. An unread or unset type falls back to
+    # the call name, so a failed read doesn't quietly drop the rule.
+    typed = "" if ct_err else str(call_type or "").strip()
+    always = set(re.findall(r"[a-z0-9]+", (typed or unescape(str(call_name or ""))).lower()))
+    # A separate Crew Boss call doesn't need it (Mike, 28 Dec). is_boss_call is
+    # goat_is_boss_call_name()'s answer; the word covers a reply without it.
+    boss_call = bool((meta or {}).get("is_boss_call")) or "boss" in always
+    for tok in () if boss_call else sorted(always):
+        if tok in PLAN_CALL_TYPE_LICENCES:
+            _add([PLAN_CALL_TYPE_LICENCES[tok]], "all", None, "call_type" if typed else "call_name")
 
     questions = {}                                 # qid -> question
 
