@@ -35331,6 +35331,16 @@ function efSelect(id, items, currentId, placeholder){
   return '<select id="'+id+'" style="'+EF_INPUT_STYLE+'">'+opts+'</select>';
 }
 
+// The active list, plus whoever the booking already has when they're no longer
+// on it. Without them the box draws blank, and saving would change a field
+// nobody touched: a blank on-site contact is stored as the Gig Power office.
+function efListWith(items, current){
+  items = items || [];
+  if(!current || !Number(current.id)) return items;
+  if(items.some(function(x){ return String(x.id) === String(current.id); })) return items;
+  return [{id: current.id, name: (current.name || '#'+current.id)+' (current)'}].concat(items);
+}
+
 // ---- booking edit ----
 
 async function openBookingEditForm(bookingId){
@@ -35355,10 +35365,10 @@ async function openBookingEditForm(bookingId){
   document.getElementById('entity-modal-body').innerHTML =
       efRow('Name',      efInput('be-name', d.name||'', 'text'))
     + efRow('Date',      efInput('be-date', unixToYmd(d.creation_date), 'date'))
-    + efRow('Customer',  efSelect('be-customer', lk.customers, d.customer && d.customer.id, '-- Select customer --'))
-    + efRow('Contact',   efSelect('be-contact',  lk.contacts,  d.contact  && d.contact.id,  '-- Select contact --'))
-    + efRow('On-site',   efSelect('be-onsite',   lk.contacts,  d.onsite   && d.onsite.id,   '-- defaults to Gig Power office --'))
-    + efRow('Venue',     efSelect('be-venue',    lk.venues,    d.venue    && d.venue.id,    '-- Select venue --'))
+    + efRow('Customer',  efSelect('be-customer', efListWith(lk.customers, d.customer), d.customer && d.customer.id, '-- Select customer --'))
+    + efRow('Contact',   efSelect('be-contact',  efListWith(lk.contacts, d.contact),  d.contact  && d.contact.id,  '-- Select contact --'))
+    + efRow('On-site',   efSelect('be-onsite',   efListWith(lk.contacts, d.onsite),  d.onsite   && d.onsite.id,   '-- defaults to Gig Power office --'))
+    + efRow('Venue',     efSelect('be-venue',    efListWith(lk.venues, d.venue),    d.venue    && d.venue.id,    '-- Select venue --'))
     + efRow('Reference', efInput('be-reference', d.reference||'', 'text'))
     + efRow('Notes',     efTextarea('be-notes', d.notes||''))
     + '<div id="be-status" style="font-size:11px;color:var(--muted);margin-top:8px;min-height:14px"></div>';
@@ -35374,6 +35384,7 @@ async function saveBookingEdit(bookingId){
   var st = document.getElementById('be-status');
   function fail(msg){ if(st){ st.style.color='var(--conflict)'; st.textContent=msg; } }
   if(!name.trim()) return fail('Name is required');
+  if(!_efVal('be-date')) return fail('Date is required');   // blank would be stored as 1 Jan 1970
   if(!cust)        return fail('Customer is required');
   if(!ctc)         return fail('Contact is required');
   if(!ven)         return fail('Venue is required');
