@@ -16952,145 +16952,35 @@ def api_booked_crew(booking_id, call_id):
     return jsonify({"crew": crew, "total": len(crew)})
 
 
-# ─── CREW CARD (name-hover popover) ───────────────────────────────────────────
-# The Crew Finder name-hover card shows a crew member's profile photo + notes.
-# NOTES come from users.notes via list-crew-bulk.php and ride along on each crew
-# object — the frontend reads crew.notes directly (no fetch here).
-# PHOTO is served through an authenticated proxy (/api/crew-photo) because the
-# SmartStaff image sits behind the login session — the browser can't fetch it
-# directly. The photo URL is discovered from the profile page (/crew/manage/<id>)
-# and re-derived server-side on every request (never taken from the client).
-#
-# /api/crew-card is a photo probe / debug endpoint: GET ...?debug=1 dumps the
-# image candidates + profile tabs so the headshot path can be confirmed/pinned.
-
-_crew_card_cache = {}          # crew_id -> {"photo_url": str|None, "_debug": {...}}
-_crew_card_lock  = threading.Lock()
-
-def _discover_profile_photo(soup, crew_id):
-    """Pick the crew member's profile-photo <img> src from the profile page.
-    Returns (absolute_url_or_None, raw_candidate_srcs).
-
-    Excludes the 'no photo' placeholder, licence/cert scans, buttons and chrome.
-    SmartStaff shows images/nophoto.png in the avatar slot when no photo is set,
-    so a member with no headshot correctly resolves to None ('No photo on file').
-    """
-    # Substrings that are never a profile headshot.
-    bad = ("nophoto", "no_photo", "licensepic", "licenseimg", "licence",
-           "licensebtn", "logo", "icon", "sprite", "spacer", "blank",
-           "flag", "btn", "button", ".svg")
-    # Substrings that positively look like a headshot path.
-    prefer = ("crewpic", "profilepic", "userpic", "staffpic", "headshot",
-              "avatar", "profile", "crewimg", "memberpic", str(crew_id))
-    raw, clean = [], []
-    for img in soup.find_all("img"):
-        src = (img.get("src") or "").strip()
-        if not src:
-            continue
-        raw.append(src)
-        if any(b in src.lower() for b in bad):
-            continue
-        clean.append(src)
-    chosen = None
-    for src in clean:
-        if any(p in src.lower() for p in prefer):
-            chosen = src
-            break
-    if not chosen and clean:
-        chosen = clean[0]   # first non-excluded image is the avatar slot
-    if chosen and chosen.startswith("/"):
-        chosen = BASE_URL.rstrip("/") + chosen
-    elif chosen and not chosen.lower().startswith("http"):
-        chosen = BASE_URL.rstrip("/") + "/" + chosen
-    return chosen, raw
-
-def _profile_debug(soup, crew_id, photo_url):
-    """Verbose dump so the real headshot path can be confirmed/pinned in one pass."""
-    imgs = [{"src": (i.get("src") or ""),
-             "class": " ".join(i.get("class", [])),
-             "id": i.get("id") or "",
-             "alt": i.get("alt") or ""} for i in soup.find_all("img")]
-    tabs = []
-    for a in soup.find_all("a"):
-        href = a.get("href") or ""
-        if "manage" in href or "page=" in href:
-            tabs.append({"text": a.get_text(strip=True)[:40], "href": href})
-    return {"chosen_photo": photo_url, "imgs": imgs, "tabs": tabs}
-
-@app.route("/api/crew-card/<crew_id>")
-@require_cohort(*READ_ALL_COHORTS)
-def api_crew_card(crew_id):
-    """Photo probe for the name-hover popover (notes come from users.notes on the
-    crew object, not from here). Cached per crew_id. ?debug=1 dumps candidates."""
-    ss = get_ss_session()
-    if not ss:
-        return jsonify({"error": "Not logged in"}), 401
-
-    debug = request.args.get("debug") == "1"
-    with _crew_card_lock:
-        cached = _crew_card_cache.get(str(crew_id))
-    if cached and not debug:
-        return jsonify({"photo_available": bool(cached.get("photo_url"))})
-
-    try:
-        resp = ss.get(f"{BASE_URL}/crew/manage/{crew_id}?page=1")
-        soup = BeautifulSoup(resp.text, "html.parser")
-    except Exception as e:
-        return jsonify({"error": f"profile fetch failed: {e}"}), 502
-
-    photo_url, _ = _discover_profile_photo(soup, crew_id)
-    record = {"photo_url": photo_url, "_debug": _profile_debug(soup, crew_id, photo_url)}
-    with _crew_card_lock:
-        _crew_card_cache[str(crew_id)] = record
-
-    out = {"photo_available": bool(photo_url)}
-    if debug:
-        out["_debug"] = record["_debug"]
-        out["photo_url"] = photo_url
-    return jsonify(out)
+# ─── CREW PHOTO ──────────────────────────────────────────────────────────────
+# The small SmartStaff photo (125 x 138), for the name-hover card, a crew record
+# and the accreditation photo export. Read through get-crew-photo.php, which
+# checks the sign-in. NOT straight from images/crewpics: a plain file there opens
+# for anyone who has its address, so that folder is being closed to the web.
 
 def _ss_crew_thumb(ss, crew_id):
-    """A crew member's SmartStaff profile photo as (bytes, content_type), or None.
+    """A crew member's SmartStaff photo as (bytes, content_type), or None.
 
-    Fast path: the deterministic `images/crewpics/crewimg_<id>.jpg`. Falls back to
-    scraping the profile page only if that misses (non-standard filename), and
-    caches the discovered URL so the heavy page fetch happens at most once.
-    Shared by /api/crew-photo and the accreditation photo export."""
-    def _fetch(url):
-        # Only ever fetch a SmartStaff-hosted image, server-derived — no SSRF surface.
-        if not url or not url.startswith(BASE_URL.rstrip("/")):
-            return None
-        try:
-            img = ss.get(url, allow_redirects=True)
-        except Exception:
-            return None
-        final = str(getattr(img, "url", "") or "").lower()
-        ctype = img.headers.get("Content-Type", "")
-        # A missing photo 404s or redirects to nophoto.png; a session timeout
-        # redirects to the (non-image) login page. None of these is a photo.
-        if img.status_code != 200 or not img.content or "image" not in ctype or "nophoto" in final:
-            return None
-        return img.content, ctype
-
-    # 1) Deterministic crewpics path — no profile fetch needed.
-    got = _fetch(f"{BASE_URL.rstrip('/')}/images/crewpics/crewimg_{crew_id}.jpg")
-    if got is not None:
-        return got
-
-    # 2) Fallback: discover the real filename from the profile page (cached).
-    with _crew_card_lock:
-        cached = _crew_card_cache.get(str(crew_id))
-    photo_url = cached.get("photo_url") if cached else None
-    if not photo_url:
-        try:
-            page = ss.get(f"{BASE_URL}/crew/manage/{crew_id}?page=1")
-            soup = BeautifulSoup(page.text, "html.parser")
-            photo_url, _ = _discover_profile_photo(soup, crew_id)
-        except Exception:
-            photo_url = None
-        with _crew_card_lock:
-            _crew_card_cache[str(crew_id)] = {"photo_url": photo_url}
-    return _fetch(photo_url)
+    None covers both "no photo" and "couldn't be read"; only the second is
+    logged. Shared by /api/crew-photo and the accreditation photo export."""
+    uid = str(crew_id)
+    if not re.fullmatch(r"[1-9][0-9]{0,9}", uid):
+        return None
+    try:
+        r = ss.get(f"{BASE_URL.rstrip('/')}/ajax/crew/get-crew-photo.php",
+                   params={"user": uid}, timeout=20)
+    except Exception as e:
+        print(f"[crew-photo] could not be read: {type(e).__name__}")
+        return None
+    ctype = (r.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+    if r.status_code == 404 and ctype == "application/json":
+        return None                              # the file's own "No photo"
+    # Check the bytes too: an expired session redirects to the login page, which
+    # answers 200.
+    if r.status_code != 200 or ctype != "image/jpeg" or not r.content.startswith(b"\xff\xd8\xff"):
+        print(f"[crew-photo] not a photo: HTTP {r.status_code}, type {ctype!r}")
+        return None
+    return r.content, ctype
 
 
 @app.route("/api/crew-photo/<crew_id>")
@@ -17283,8 +17173,6 @@ def api_crew_photo_update(user_id):
         filename="crew.jpg", stream=io.BytesIO(thumb), mimetype="image/jpeg"))
     if terr:
         print(f"[crew-photo] SmartStaff thumbnail failed for {user_id}: {terr}")
-    with _crew_card_lock:
-        _crew_card_cache.pop(str(user_id), None)
 
     _write_audit("crew_photo_update", "crew", user_id, {
         "full_size": not only_thumb, "thumbnail": terr is None,
