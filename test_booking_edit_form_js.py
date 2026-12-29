@@ -12,6 +12,7 @@ Two faults found on 29 Dec 2026, reading the form for the web GOAT
 
 Runs the page's own functions under node. Skips when node isn't installed."""
 import json
+import os
 import re
 import unittest
 
@@ -102,6 +103,23 @@ class BookingEditForm(unittest.TestCase):
         r = form(booking(), "_el('be-date').value = '';")
         self.assertIsNone(r["sent"])
         self.assertEqual(r["status"], "Date is required")
+
+
+class AdminSignInHasItsOwnForm(unittest.TestCase):
+    """A password box outside a form made Chrome fill a saved username into Reference."""
+
+    def test_every_password_box_is_inside_a_form(self):
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "templates", "index.html")
+        with open(path, encoding="utf-8") as f:
+            page = f.read()
+        boxes = [m.start() for m in re.finditer(r'<input[^>]*type="password"', page)]
+        self.assertTrue(boxes)
+        for at in boxes:
+            self.assertGreater(page.rfind("<form", 0, at), page.rfind("</form>", 0, at))
+        inside = page[page.index('<form id="elevate-form"'):]
+        inside = inside[:inside.index("</form>")]
+        self.assertIn('id="elevate-user"', inside)
+        self.assertIn('id="elevate-pass"', inside)
 
 
 if __name__ == "__main__":
