@@ -106,10 +106,21 @@
 
 		/*
 		/* Has this request number been seen? Returns the log row or null. A number
-		/* used again for something different is refused.
+		/* used again for something different is refused. $subjectID is null when it
+		/* isn't known yet: a new record gets its number while it is being made.
+		/*
+		/* Waits for a twin with the same number to finish first, or the second of
+		/* the two could say "not saved" about what the first one saved. The lock is
+		/* let go when this request's connection closes.
 		*/
 		function goat_ops_seen($pdo, $caller, $action, $subjectID, $after)
 		{
+			$q = $pdo->prepare('SELECT GET_LOCK(?, 10)');
+			$q->execute(array('goat_ops_' . $caller['request']));
+
+			if ((string) $q->fetchColumn() !== '1')
+				goat_ops_unknown('The same change is already being made');
+
 			$q = $pdo->prepare('SELECT user_id, action, subject_id, after_text, state
 			                      FROM goat_web_changes WHERE request_id = ?');
 			$q->execute(array($caller['request']));
@@ -119,7 +130,7 @@
 				return null;
 
 			if ((int) $row['user_id'] !== $caller['user'] || $row['action'] !== $action
-			    || (int) $row['subject_id'] !== $subjectID || $row['after_text'] !== $after)
+			    || ($subjectID !== null && (int) $row['subject_id'] !== $subjectID) || $row['after_text'] !== $after)
 				goat_ops_refuse(400, 'request', 'Request number already used');
 
 			return $row;
@@ -132,6 +143,50 @@
 			                      (request_id, created_at, user_id, action, subject_id, before_text, after_text, state)
 			                    VALUES (?, ?, ?, ?, ?, ?, ?, 'started')");
 			$q->execute(array($caller['request'], date('Y-m-d H:i:s'), $caller['user'], $action, $subjectID, $before, $after));
+		}
+
+		/*
+		/* Refuses words that the column wouldn't hold exactly. Asked before saving,
+		/* because without strict mode MariaDB would store "?" or cut the text short
+		/* and call it a success. $table and $column are ours, never the caller's.
+		*/
+		function goat_ops_fits($pdo, $table, $column, $words, $label)
+		{
+			static $columns = array();
+
+			if (!isset($columns[$table . '.' . $column]))
+			{
+				$q = $pdo->prepare('SELECT CHARACTER_SET_NAME AS cs, CHARACTER_OCTET_LENGTH AS max_bytes
+				                      FROM information_schema.COLUMNS
+				                     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?');
+				$q->execute(array($table, $column));
+				$columns[$table . '.' . $column] = $q->fetch(PDO::FETCH_ASSOC);
+			}
+
+			$col = $columns[$table . '.' . $column];
+
+			if ($col === false || !preg_match('/^[a-z0-9]+\z/', (string) $col['cs']))
+				goat_ops_refuse(500, 'column', $label . ' could not be checked');
+
+			$q = $pdo->prepare('SELECT BINARY CONVERT(CONVERT(? USING ' . $col['cs'] . ') USING utf8mb4) = BINARY ? AS same,
+			                           LENGTH(CONVERT(? USING ' . $col['cs'] . ')) AS bytes');
+			$q->execute(array($words, $words, $words));
+			$fit = $q->fetch(PDO::FETCH_ASSOC);
+
+			if ((int) $fit['same'] !== 1)
+				goat_ops_refuse(422, 'characters', $label . ' has a character SmartStaff can\'t store');
+			if ((int) $fit['bytes'] > (int) $col['max_bytes'])
+				goat_ops_refuse(422, 'long', $label . ' is too long for SmartStaff');
+		}
+
+		/* Local midnight of a real YYYY-MM-DD date, or null. */
+		function goat_ops_date($text)
+		{
+			if (!is_string($text) || !preg_match('/^(20[0-9]{2})-([0-9]{2})-([0-9]{2})\z/', $text, $m)
+			    || !checkdate((int) $m[2], (int) $m[3], (int) $m[1]))
+				return null;
+
+			return mktime(0, 0, 0, (int) $m[2], (int) $m[3], (int) $m[1]);
 		}
 
 		/* 'done' or 'refused'. Never throws: the change itself has been settled. */

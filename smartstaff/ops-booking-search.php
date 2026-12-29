@@ -21,6 +21,14 @@
 	/*     The test ops-booking-edit.php makes before changing what an invoice
 	/*     prints; change both or neither.
 	/*
+	/* POST {"kind": "same", "venue_id": 5, "date": "2027-01-13"}
+	/*     -> {"ok":true,"results":[{"id":1,"name":"..."}],"more":false}
+	/*     Bookings already at that venue on that date, open or closed.
+	/*
+	/* POST {"kind": "request", "request": "<number>"} -> {"ok":true,"state":"done","booking_id":1}
+	/*     How the caller's own earlier request to make a booking ended: done, refused,
+	/*     started (not known), or "none" when it never got here.
+	/*
 	/* PHP 5.6 -- array(), no ??, no short arrays.
 	*/
 
@@ -35,7 +43,7 @@
 
 	define('GOAT_BS_MAX', 20);
 
-	goat_ops_write_caller();
+	$caller = goat_ops_write_caller();
 	$body = goat_ops_body();
 
 	$kind     = isset($body['kind']) ? $body['kind'] : '';
@@ -61,6 +69,52 @@
 		{
 			error_log('ops-booking-search: ' . $e->getCode());
 			goat_ops_refuse(503, 'database', 'SmartStaff could not check for an invoice');
+		}
+	}
+
+	if ($kind === 'same' || $kind === 'request')
+	{
+		$venue = (isset($body['venue_id']) && is_int($body['venue_id'])) ? $body['venue_id'] : 0;
+		$day   = goat_ops_date(isset($body['date']) ? $body['date'] : null);
+		$asked = (isset($body['request']) && is_string($body['request'])) ? $body['request'] : '';
+		$pdo   = goat_pdo();
+
+		if ($kind === 'same' ? ($venue <= 0 || $day === null) : $asked === '')
+			goat_ops_refuse(400, 'body', 'venue_id and date, or request, required');
+		if ($pdo === null)
+			goat_ops_refuse(503, 'database', 'SmartStaff\'s database did not answer');
+
+		try
+		{
+			if ($kind === 'request')
+			{
+				$st = $pdo->prepare("SELECT state, subject_id FROM goat_web_changes
+				                      WHERE request_id = ? AND user_id = ? AND action = 'booking.create'");
+				$st->execute(array($asked, $caller['user']));
+				$row = $st->fetch(PDO::FETCH_ASSOC);
+				die(json_encode(array(
+					'ok'         => true,
+					'state'      => ($row === false) ? 'none' : $row['state'],
+					'booking_id' => ($row === false) ? 0 : (int) $row['subject_id']
+				)));
+			}
+
+			$st = $pdo->prepare('SELECT id, name FROM bookings
+			                      WHERE venueID = ? AND hidden = 0 AND creation_date >= ? AND creation_date < ?
+			                      ORDER BY id DESC LIMIT ' . (GOAT_BS_MAX + 1));
+			$st->execute(array($venue, $day, strtotime('+1 day', $day)));
+			$rows  = $st->fetchAll(PDO::FETCH_ASSOC);
+			$found = array();
+
+			foreach (array_slice($rows, 0, GOAT_BS_MAX) as $r)
+				$found[] = array('id' => (int) $r['id'], 'name' => trim(html_entity_decode((string) $r['name'], ENT_QUOTES, 'UTF-8')));
+
+			die(json_encode(array('ok' => true, 'results' => $found, 'more' => count($rows) > GOAT_BS_MAX)));
+		}
+		catch (PDOException $e)
+		{
+			error_log('ops-booking-search: ' . $e->getCode());
+			goat_ops_refuse(503, 'database', 'SmartStaff could not look that up');
 		}
 	}
 
@@ -121,7 +175,8 @@
 	else
 	{
 		/*
-		/* One row per contact, with their default customer. users.active is text.
+		/* One row per contact, with their default customer, or any other: contacts
+		/* added on SmartStaff's own page have no default. users.active is text.
 		/* customer_map is read ONCE, in the joins: it has no index to rely on, and
 		/* a subquery per contact took over 12 seconds on the test site.
 		*/
@@ -133,8 +188,8 @@
 
 		$sql = "SELECT u.id, u.firstname, u.lastname, c.customer_name AS customer
 		          FROM users u
-		          LEFT JOIN (SELECT userID, MIN(customerID) AS customerID FROM customer_map
-		                      WHERE `default` = 1 GROUP BY userID) d ON d.userID = u.id
+		          LEFT JOIN (SELECT userID, COALESCE(MIN(IF(`default` = 1, customerID, NULL)), MIN(customerID)) AS customerID
+		                       FROM customer_map GROUP BY userID) d ON d.userID = u.id
 		          LEFT JOIN customers c ON c.id = d.customerID
 		         WHERE u.usergroupID = 4 AND u.active = '1' AND " . join(' AND ', $where) . '
 		         ORDER BY ' . ($customer > 0 ? $own . ' DESC, ' : '') . 'u.lastname, u.firstname, u.id';
