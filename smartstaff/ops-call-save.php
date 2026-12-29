@@ -194,7 +194,8 @@
 			$start = goat_cs_start($call['start_date'], $call['start_time']);
 			$q     = $pdo->prepare('SELECT DISTINCT m.userID, m.status, a.id AS ack FROM call_crew_map m
 			                          LEFT JOIN call_change_ack a ON a.callID = m.callID AND a.userID = m.userID
-			                         WHERE m.callID = ? AND m.userID > 0 AND m.status IN (0, 1, 5, 7) ORDER BY m.userID');
+			                         WHERE m.callID = ? AND m.userID > 0 AND m.userID <> ' . GOAT_OPS_PLACEHOLDER . '
+			                          AND m.status IN (0, 1, 5, 7) ORDER BY m.userID');
 			$q->execute(array($callID));
 
 			foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $c)

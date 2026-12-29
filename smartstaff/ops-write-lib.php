@@ -35,6 +35,13 @@
 
 	if (!function_exists('goat_ops_refuse'))
 	{
+		/*
+		/* "Casper the Ghost", a users.id with the same number on test and production.
+		/* He holds places on calls and isn't a person: never told, rung, counted as
+		/* somebody to tell, or paid. As PLACEHOLDER_USER_IDS in the desktop's app.py.
+		*/
+		define('GOAT_OPS_PLACEHOLDER', 5227);
+
 		/* Nothing was changed. $code is for the web GOAT, $message for a person. */
 		function goat_ops_refuse($status, $code, $message)
 		{

@@ -46,6 +46,19 @@
 	/*     People on the call whose other CONFIRMED live calls, or unavailable time ("with" is
 	/*     then ""), would overlap the time asked about. Finishing as the other starts is fine.
 	/*
+	/* POST {"kind": "stand", "call_id": 40446} -> {"ok":true,"booking_id":1,
+	/*     "blocked":"","started":false,"people":{"confirmed":4,"backup":1,"offered":0},
+	/*     "feeds":[{"id":2,"name":"...","confirmed":4}],"fill":{"on":"08:00","off":"12:00"},
+	/*     "down":null | {"at":1799758800,"by":"...","reason":"...","pay":true,"charge":false,
+	/*         "answers_at":0,"answers_by":"","old":false,"times":"filled","back":{...as people}}}
+	/*     What ops-call-stand-down.php needs, and what it would do. "blocked" is closed,
+	/*     locked, invoiced, paid or "". "fill" is null when the call has no usable start.
+	/*     "times": the paid people's times are "none", "filled" (exactly what "fill" says)
+	/*     or "other". "back" counts who bringing it back would tell. "answers_by" is empty
+	/*     until the answers are changed from the web.
+	/*
+	/* GOAT_OPS_PLACEHOLDER is left out of every count and list of people.
+	/*
 	/* PHP 5.6 -- array(), no ??, no short arrays.
 	*/
 
@@ -120,7 +133,8 @@
 			{
 				$people = array('confirmed' => 0, 'backup' => 0, 'offered' => 0);
 				$st     = $pdo->prepare('SELECT status, COUNT(DISTINCT userID) AS n FROM call_crew_map
-				                          WHERE callID = ? AND userID > 0 AND status IN (0, 1, 5, 7) GROUP BY status');
+				                          WHERE callID = ? AND userID > 0 AND userID <> ' . GOAT_OPS_PLACEHOLDER . '
+				                            AND status IN (0, 1, 5, 7) GROUP BY status');
 				$st->execute(array($id));
 
 				foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r)
@@ -188,7 +202,7 @@
 			                       JOIN call_crew_map o ON o.userID = m.userID AND o.status = 5 AND o.callID <> m.callID
 			                       JOIN calls c ON c.id = o.callID AND c.cancelled_at IS NULL
 			                       JOIN bookings b ON b.id = c.bookingID
-			                      WHERE m.callID = ? AND m.status IN (0, 1, 5, 7) AND c.start_date BETWEEN ? AND ?');
+			                      WHERE m.callID = ? AND m.userID <> ' . GOAT_OPS_PLACEHOLDER . ' AND m.status IN (0, 1, 5, 7) AND c.start_date BETWEEN ? AND ?');
 			$st->execute(array($id, $day - 6 * 86400, $day + 6 * 86400));
 
 			foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r)
@@ -199,7 +213,7 @@
 
 			$st = $pdo->prepare('SELECT DISTINCT m.userID, m.status, u.firstname, u.lastname, k.start, k.end ' . $on . '
 			                       JOIN calendars k ON k.user = m.userID AND k.type = 1
-			                      WHERE m.callID = ? AND m.status IN (0, 1, 5, 7) AND k.start < ? AND k.end > ?');
+			                      WHERE m.callID = ? AND m.userID <> ' . GOAT_OPS_PLACEHOLDER . ' AND m.status IN (0, 1, 5, 7) AND k.start < ? AND k.end > ?');
 			$st->execute(array($id, gmdate('Y-m-d H:i:s', $end), gmdate('Y-m-d H:i:s', $start)));
 
 			foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r)
@@ -223,6 +237,123 @@
 
 			if ($out === false)
 				goat_ops_refuse(500, 'names', 'SmartStaff\'s names could not be read');
+
+			die($out);
+		}
+		catch (PDOException $e)
+		{
+			error_log('ops-booking-search: ' . $e->getCode());
+			goat_ops_refuse(503, 'database', 'SmartStaff could not look that up');
+		}
+	}
+
+	if ($kind === 'stand')
+	{
+		$id  = (isset($body['call_id']) && is_int($body['call_id'])) ? $body['call_id'] : 0;
+		$pdo = goat_pdo();
+
+		if ($id <= 0)
+			goat_ops_refuse(400, 'body', 'call_id required');
+		if ($pdo === null)
+			goat_ops_refuse(503, 'database', 'SmartStaff\'s database did not answer');
+
+		$plain = function ($s) { return trim(html_entity_decode((string) $s, ENT_QUOTES, 'UTF-8')); };
+
+		try
+		{
+			$st = $pdo->prepare('SELECT c.*, b.status AS booking_status, u.firstname, u.lastname FROM calls c
+			                       JOIN bookings b ON b.id = c.bookingID LEFT JOIN users u ON u.id = c.cancelled_by WHERE c.id = ?');
+			$st->execute(array($id));
+			$c = $st->fetch(PDO::FETCH_ASSOC);
+
+			if ($c === false)
+				goat_ops_refuse(404, 'missing', 'Call not found');
+
+			/* The order is ops-call-stand-down.php's. */
+			$blocked = '';
+
+			if ((int) $c['booking_status'] !== 0)
+				$blocked = 'closed';
+			else if ((int) $c['call_locked'] !== 0)
+				$blocked = 'locked';
+			else if ((int) $c['invoice_generated'] !== 0 || (int) $c['invoiceID'] > 0)
+				$blocked = 'invoiced';
+			else if ((int) $c['payslips_generated'] !== 0)
+				$blocked = 'paid';
+
+			$win  = goat_cancel_prefill_window((object) $c);
+			$as   = array(0 => 'offered', 1 => 'offered', 5 => 'confirmed', 7 => 'backup');
+			$none = array('confirmed' => array(), 'backup' => array(), 'offered' => array());
+			$now  = $none;
+			$back = $none;   /* by what they were */
+			$times = 'none';
+
+			$st = $pdo->prepare('SELECT userID, status, prev_status, `on`, `off`, `break`, break_night, ' . goat_ccm_cancel_paid_sql('') . ' AS paid
+			                       FROM call_crew_map WHERE callID = ? AND userID > 0 AND userID <> ' . GOAT_OPS_PLACEHOLDER);
+			$st->execute(array($id));
+
+			foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r)
+			{
+				$is  = (int) $r['status'];
+				$was = ($r['prev_status'] === null || (int) $r['prev_status'] === 9) ? 0 : (int) $r['prev_status'];
+
+				if (isset($as[$is]))
+					$now[$as[$is]][(int) $r['userID']] = true;
+				if ($is === 9 && isset($as[$was]))
+					$back[$as[$was]][(int) $r['userID']] = true;
+
+				if ((int) $r['paid'] === 1 && !goat_ccm_times_blank($r['on'], $r['off']) && $times !== 'other')
+					$times = ($win !== null && $r['on'] === $win['on'] && $r['off'] === $win['off']
+					          && $r['break'] === '00:00:00' && $r['break_night'] === '00:00:00') ? 'filled' : 'other';
+			}
+
+			$st = $pdo->prepare('SELECT DISTINCT c.id, c.call_name,
+			                            (SELECT COUNT(DISTINCT m.userID) FROM call_crew_map m
+			                              WHERE m.callID = c.id AND m.status = 5 AND m.userID <> ' . GOAT_OPS_PLACEHOLDER . ') AS confirmed
+			                       FROM call_feeds f JOIN calls c ON c.id = f.target_call
+			                      WHERE f.source_call = ? AND (c.cancelled_at IS NULL OR c.cancelled_at = 0) ORDER BY c.id');
+			$st->execute(array($id));
+			$feeds = array();
+
+			foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r)
+				$feeds[] = array('id' => (int) $r['id'], 'name' => $plain($r['call_name']), 'confirmed' => (int) $r['confirmed']);
+
+			$down = null;
+
+			if ((int) $c['cancelled_at'] > 0)
+			{
+				$st = $pdo->prepare("SELECT w.created_at, u.firstname, u.lastname FROM goat_web_changes w LEFT JOIN users u ON u.id = w.user_id
+				                      WHERE w.action = 'call.answers' AND w.subject_id = ? AND w.state = 'done' AND w.created_at >= ?
+				                      ORDER BY w.id DESC LIMIT 1");
+				$st->execute(array($id, date('Y-m-d H:i:s', (int) $c['cancelled_at'])));
+				$last = $st->fetch(PDO::FETCH_ASSOC);
+				$down = array(
+					'at'         => (int) $c['cancelled_at'],
+					'by'         => $plain($c['firstname'] . ' ' . $c['lastname']),
+					'reason'     => $plain($c['cancel_reason']),
+					'pay'        => (int) $c['cancel_pay'] === 1,
+					'charge'     => (int) $c['cancel_charge'] === 1,
+					'answers_at' => ($last === false) ? 0 : (int) strtotime($last['created_at']),
+					'answers_by' => ($last === false) ? '' : $plain($last['firstname'] . ' ' . $last['lastname']),
+					'old'        => $c['cancel_times_confirmed_at'] !== null && (int) $c['cancel_times_confirmed_at'] === (int) $c['cancelled_at'],
+					'times'      => $times,
+					'back'       => array_map('count', $back)
+				);
+			}
+
+			$out = json_encode(array(
+				'ok'         => true,
+				'booking_id' => (int) $c['bookingID'],
+				'blocked'    => $blocked,
+				'started'    => strtotime(date('Y-m-d', (int) $c['start_date']) . ' ' . $c['start_time']) <= time(),
+				'people'     => array_map('count', $now),
+				'feeds'      => $feeds,
+				'fill'       => ($win === null) ? null : array('on' => substr($win['on'], 0, 5), 'off' => substr($win['off'], 0, 5)),
+				'down'       => $down
+			));
+
+			if ($out === false)
+				goat_ops_refuse(500, 'names', 'The call could not be read');
 
 			die($out);
 		}
