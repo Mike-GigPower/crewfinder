@@ -14,8 +14,12 @@
 	/*                and with an empty q only they are listed.
 	/*
 	/* 200 {"ok":true,"results":[{"id":1,"name":"...","customer":"..."}],"more":false}
-	/*     Active records only, 20 at most. `customer` is on contacts only.
-	/*     No phones, emails or addresses.
+	/*     Active records only, 20 at most. `customer` is on contacts only, and
+	/*     `induction` (true or false) on venues only. No phones, emails or addresses.
+	/*
+	/* POST {"kind": "invoiced", "booking_id": 12380} -> {"ok":true,"invoiced":false}
+	/*     The test ops-booking-edit.php makes before changing what an invoice
+	/*     prints; change both or neither.
 	/*
 	/* PHP 5.6 -- array(), no ??, no short arrays.
 	*/
@@ -35,6 +39,31 @@
 	$body = goat_ops_body();
 
 	$kind     = isset($body['kind']) ? $body['kind'] : '';
+
+	if ($kind === 'invoiced')
+	{
+		$id  = (isset($body['booking_id']) && is_int($body['booking_id'])) ? $body['booking_id'] : 0;
+		$pdo = goat_pdo();
+
+		if ($id <= 0)
+			goat_ops_refuse(400, 'body', 'booking_id required');
+		if ($pdo === null)
+			goat_ops_refuse(503, 'database', 'SmartStaff\'s database did not answer');
+
+		try
+		{
+			$st = $pdo->prepare('SELECT EXISTS (SELECT 1 FROM invoices WHERE invoices.bookingID = ?)
+			                         OR EXISTS (SELECT 1 FROM calls WHERE calls.bookingID = ? AND calls.invoiceID > 0)');
+			$st->execute(array($id, $id));
+			die(json_encode(array('ok' => true, 'invoiced' => (int) $st->fetchColumn() !== 0)));
+		}
+		catch (PDOException $e)
+		{
+			error_log('ops-booking-search: ' . $e->getCode());
+			goat_ops_refuse(503, 'database', 'SmartStaff could not check for an invoice');
+		}
+	}
+
 	$q        = (isset($body['q']) && is_string($body['q'])) ? trim($body['q']) : null;
 	$customer = isset($body['customer_id']) ? $body['customer_id'] : 0;
 
@@ -87,7 +116,7 @@
 		$sql = 'SELECT c.id, c.customer_name AS name FROM customers c
 		         WHERE c.active = 1 AND ' . join(' AND ', $where) . ' ORDER BY c.customer_name, c.id';
 	else if ($kind === 'venue')
-		$sql = 'SELECT v.id, v.venue AS name FROM venues v
+		$sql = 'SELECT v.id, v.venue AS name, v.has_induction FROM venues v
 		         WHERE v.active = 1 AND ' . join(' AND ', $where) . ' ORDER BY v.venue, v.id';
 	else
 	{
@@ -131,6 +160,9 @@
 		}
 		else
 			$one['name'] = $plain($r['name']);
+
+		if ($kind === 'venue')
+			$one['induction'] = ((int) $r['has_induction'] === 1);
 
 		$results[] = $one;
 	}

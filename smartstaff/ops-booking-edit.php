@@ -207,6 +207,10 @@
 			if ($kind === 'date')
 				continue;
 
+			/* The office is always allowed, as in update-booking.php. */
+			if ($name === 'onsite_id' && $new === GOAT_BE_OFFICE)
+				continue;
+
 			if ($kind !== 'text')
 			{
 				/* users.active is text. Contacts are user group 4. */
