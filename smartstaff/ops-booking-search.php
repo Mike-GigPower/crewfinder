@@ -34,6 +34,18 @@
 	/*     How the caller's own earlier request to make a booking ended: done, refused,
 	/*     started (not known), or "none" when it never got here.
 	/*
+	/* POST {"kind": "call", "call_id": 40446} -> {"ok":true,"booking_id":1,"call":{...},
+	/*     "blocked":"","started":false,"people":{"confirmed":4,"backup":1,"offered":0},
+	/*     "list_sent":true,"linked":0}
+	/*     One call as ops-call-save.php wants it back in "from", why it can't be changed
+	/*     ("" when it can: the codes are that file's), and who a new time would touch.
+	/*
+	/* POST {"kind": "clash", "call_id": 40446, "date": "2027-01-13", "time": "08:00", "hours": 4}
+	/*     -> {"ok":true,"results":[{"user_id":5,"name":"...","as":"confirmed","with":"Gig - Load in",
+	/*         "start":"2027-01-13 09:00","end":"2027-01-13 13:00"}],"more":false}
+	/*     People on the call whose other CONFIRMED live calls, or unavailable time ("with" is
+	/*     then ""), would overlap the time asked about. Finishing as the other starts is fine.
+	/*
 	/* PHP 5.6 -- array(), no ??, no short arrays.
 	*/
 
@@ -74,6 +86,150 @@
 		{
 			error_log('ops-booking-search: ' . $e->getCode());
 			goat_ops_refuse(503, 'database', 'SmartStaff could not check for an invoice');
+		}
+	}
+
+	if ($kind === 'call' || $kind === 'clash')
+	{
+		$id    = (isset($body['call_id']) && is_int($body['call_id'])) ? $body['call_id'] : 0;
+		$day   = goat_ops_date(isset($body['date']) ? $body['date'] : null);
+		$time  = (isset($body['time']) && is_string($body['time'])) ? $body['time'] : '';
+		$hours = isset($body['hours']) ? $body['hours'] : null;
+
+		if ($id <= 0 || ($kind === 'clash' && ($day === null || !preg_match('/^([01][0-9]|2[0-3]):[0-5][0-9]\z/', $time)
+		                                       || (!is_int($hours) && !is_float($hours)) || $hours < 0 || $hours > 99)))
+			goat_ops_refuse(400, 'body', 'call_id required, and date, time and hours for a clash');
+
+		$pdo = goat_pdo();
+
+		if ($pdo === null)
+			goat_ops_refuse(503, 'database', 'SmartStaff\'s database did not answer');
+
+		try
+		{
+			$st = $pdo->prepare('SELECT c.*, b.status AS booking_status FROM calls c JOIN bookings b ON b.id = c.bookingID WHERE c.id = ?');
+			$st->execute(array($id));
+			$c = $st->fetch(PDO::FETCH_ASSOC);
+
+			if ($c === false)
+				goat_ops_refuse(404, 'missing', 'Call not found');
+
+			$as = array(0 => 'offered', 1 => 'offered', 5 => 'confirmed', 7 => 'backup');
+
+			if ($kind === 'call')
+			{
+				$people = array('confirmed' => 0, 'backup' => 0, 'offered' => 0);
+				$st     = $pdo->prepare('SELECT status, COUNT(DISTINCT userID) AS n FROM call_crew_map
+				                          WHERE callID = ? AND userID > 0 AND status IN (0, 1, 5, 7) GROUP BY status');
+				$st->execute(array($id));
+
+				foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r)
+					$people[$as[(int) $r['status']]] += (int) $r['n'];
+
+				$st = $pdo->prepare('SELECT EXISTS (SELECT 1 FROM call_crewlist_sent WHERE callID = ? AND undone_at IS NULL) AS sent,
+				                            (SELECT COUNT(*) FROM (SELECT target_call AS other FROM call_feeds WHERE source_call = ?
+				                                                   UNION SELECT source_call FROM call_feeds WHERE target_call = ?
+				                                                   UNION SELECT id FROM calls WHERE link_group = ? AND bookingID = ? AND id <> ?) x) AS linked');
+				$st->execute(array($id, $id, $id, $c['link_group'], (int) $c['bookingID'], $id));
+				$more = $st->fetch(PDO::FETCH_ASSOC);
+
+				/* The order is ops-call-save.php's. */
+				$blocked = '';
+
+				if ((int) $c['booking_status'] !== 0)
+					$blocked = 'closed';
+				else if ($c['cancelled_at'] !== null)
+					$blocked = 'cancelled';
+				else if ((int) $c['call_locked'] !== 0)
+					$blocked = 'locked';
+				else if ((int) $c['invoice_generated'] !== 0 || (int) $c['invoiceID'] > 0)
+					$blocked = 'invoiced';
+				else if ((int) $c['payslips_generated'] !== 0)
+					$blocked = 'paid';
+
+				$out = json_encode(array(
+					'ok'         => true,
+					'booking_id' => (int) $c['bookingID'],
+					'call'       => array(
+						'name'            => (string) $c['call_name'],
+						'date'            => (int) $c['start_date'],
+						'time'            => (string) $c['start_time'],
+						'hours'           => (float) $c['est_length'],
+						'crew'            => (int) $c['required'],
+						'notes'           => (string) $c['notes'],
+						'pubhol'          => (string) $c['is_pubhol'] === '1',
+						'pubhol_tomorrow' => (string) $c['is_pubhol_tomorrow'] === '1'
+					),
+					'blocked'    => $blocked,
+					'started'    => strtotime(date('Y-m-d', (int) $c['start_date']) . ' ' . $c['start_time']) <= time(),
+					'people'     => $people,
+					'list_sent'  => (int) $more['sent'] === 1,
+					'linked'     => (int) $more['linked']
+				));
+
+				if ($out === false)
+					goat_ops_refuse(500, 'names', 'The call could not be read');
+
+				die($out);
+			}
+
+			/*
+			/* Clock times are compared as if they were UTC, so a night when the clocks
+			/* change is out by the same hour on both sides. */
+
+			$wall  = function ($day, $time) { return strtotime(date('Y-m-d', (int) $day) . ' ' . $time . ' UTC'); };
+			$start = $wall($day, $time . ':00');
+			$end   = $start + (int) round($hours * 3600);
+			$busy  = array();
+
+			$on = 'FROM call_crew_map m JOIN users u ON u.id = m.userID';
+			$st = $pdo->prepare('SELECT DISTINCT m.userID, m.status, u.firstname, u.lastname, b.name AS booking, c.call_name,
+			                            c.start_date, c.start_time, c.est_length ' . $on . '
+			                       JOIN call_crew_map o ON o.userID = m.userID AND o.status = 5 AND o.callID <> m.callID
+			                       JOIN calls c ON c.id = o.callID AND c.cancelled_at IS NULL
+			                       JOIN bookings b ON b.id = c.bookingID
+			                      WHERE m.callID = ? AND m.status IN (0, 1, 5, 7) AND c.start_date BETWEEN ? AND ?');
+			$st->execute(array($id, $day - 6 * 86400, $day + 6 * 86400));
+
+			foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r)
+			{
+				$s      = $wall($r['start_date'], $r['start_time']);
+				$busy[] = array($r, $s, $s + (int) round($r['est_length'] * 3600), $r['booking'] . ' - ' . $r['call_name']);
+			}
+
+			$st = $pdo->prepare('SELECT DISTINCT m.userID, m.status, u.firstname, u.lastname, k.start, k.end ' . $on . '
+			                       JOIN calendars k ON k.user = m.userID AND k.type = 1
+			                      WHERE m.callID = ? AND m.status IN (0, 1, 5, 7) AND k.start < ? AND k.end > ?');
+			$st->execute(array($id, gmdate('Y-m-d H:i:s', $end), gmdate('Y-m-d H:i:s', $start)));
+
+			foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r)
+				$busy[] = array($r, strtotime($r['start'] . ' UTC'), strtotime($r['end'] . ' UTC'), '');
+
+			$found = array();
+
+			foreach ($busy as $x)
+				if ($x[1] < $end && $x[2] > $start)
+					$found[] = array(
+						'user_id' => (int) $x[0]['userID'],
+						'name'    => trim(html_entity_decode($x[0]['firstname'] . ' ' . $x[0]['lastname'], ENT_QUOTES, 'UTF-8')),
+						'as'      => $as[(int) $x[0]['status']],
+						'with'    => trim(html_entity_decode($x[3], ENT_QUOTES, 'UTF-8')),
+						'start'   => gmdate('Y-m-d H:i', $x[1]),
+						'end'     => gmdate('Y-m-d H:i', $x[2])
+					);
+
+			usort($found, function ($a, $b) { return strcmp($a['name'] . $a['start'], $b['name'] . $b['start']); });
+			$out = json_encode(array('ok' => true, 'results' => array_slice($found, 0, 200), 'more' => count($found) > 200));
+
+			if ($out === false)
+				goat_ops_refuse(500, 'names', 'SmartStaff\'s names could not be read');
+
+			die($out);
+		}
+		catch (PDOException $e)
+		{
+			error_log('ops-booking-search: ' . $e->getCode());
+			goat_ops_refuse(503, 'database', 'SmartStaff could not look that up');
 		}
 	}
 
