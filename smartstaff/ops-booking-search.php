@@ -120,16 +120,22 @@
 		         WHERE v.active = 1 AND ' . join(' AND ', $where) . ' ORDER BY v.venue, v.id';
 	else
 	{
-		/* One row per contact, with their default customer. users.active is text. */
-		$own = 'EXISTS (SELECT 1 FROM customer_map o WHERE o.userID = u.id AND o.customerID = ' . $customer . ')';
+		/*
+		/* One row per contact, with their default customer. users.active is text.
+		/* customer_map is read ONCE, in the joins: it has no index to rely on, and
+		/* a subquery per contact took over 12 seconds on the test site.
+		*/
+
+		$own = 'u.id IN (SELECT o.userID FROM customer_map o WHERE o.customerID = ' . $customer . ')';
 
 		if ($q === '')
 			$where[] = $own;
 
 		$sql = "SELECT u.id, u.firstname, u.lastname, c.customer_name AS customer
 		          FROM users u
-		          LEFT JOIN customers c ON c.id = (SELECT MIN(d.customerID) FROM customer_map d
-		                                            WHERE d.userID = u.id AND d.`default` = 1)
+		          LEFT JOIN (SELECT userID, MIN(customerID) AS customerID FROM customer_map
+		                      WHERE `default` = 1 GROUP BY userID) d ON d.userID = u.id
+		          LEFT JOIN customers c ON c.id = d.customerID
 		         WHERE u.usergroupID = 4 AND u.active = '1' AND " . join(' AND ', $where) . '
 		         ORDER BY ' . ($customer > 0 ? $own . ' DESC, ' : '') . 'u.lastname, u.firstname, u.id';
 	}
