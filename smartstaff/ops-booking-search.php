@@ -25,6 +25,11 @@
 	/*     -> {"ok":true,"results":[{"id":1,"name":"..."}],"more":false}
 	/*     Bookings already at that venue on that date, open or closed.
 	/*
+	/* POST {"kind": "used", "reference": "GP-1", "booking_ids": [12380]}
+	/*     -> {"ok":true,"results":[{"id":1,"name":"...","closed":false}],"more":false}
+	/*     Bookings with exactly that reference, or one of those numbers: has an estimate
+	/*     already been made into a booking?
+	/*
 	/* POST {"kind": "request", "request": "<number>"} -> {"ok":true,"state":"done","booking_id":1}
 	/*     How the caller's own earlier request to make a booking ended: done, refused,
 	/*     started (not known), or "none" when it never got here.
@@ -69,6 +74,46 @@
 		{
 			error_log('ops-booking-search: ' . $e->getCode());
 			goat_ops_refuse(503, 'database', 'SmartStaff could not check for an invoice');
+		}
+	}
+
+	if ($kind === 'used')
+	{
+		$reference = (isset($body['reference']) && is_string($body['reference'])) ? trim($body['reference']) : '';
+		$ids       = isset($body['booking_ids']) ? $body['booking_ids'] : null;
+		$good      = is_array($ids) && count($ids) <= GOAT_BS_MAX;
+
+		foreach ($good ? $ids : array() as $id)
+			$good = $good && is_int($id) && $id > 0;
+
+		if ($reference === '' || strlen($reference) > 255 || !$good)
+			goat_ops_refuse(400, 'body', 'reference and booking_ids required');
+
+		$pdo = goat_pdo();
+
+		if ($pdo === null)
+			goat_ops_refuse(503, 'database', 'SmartStaff\'s database did not answer');
+
+		try
+		{
+			$ids[] = 0;   /* IN () may not be empty */
+			$st    = $pdo->prepare('SELECT id, name, status FROM bookings
+			                         WHERE hidden = 0 AND (reference = ? OR id IN (' . join(',', array_fill(0, count($ids), '?')) . '))
+			                         ORDER BY id DESC LIMIT ' . (GOAT_BS_MAX + 1));
+			$st->execute(array_merge(array($reference), array_values($ids)));
+			$rows  = $st->fetchAll(PDO::FETCH_ASSOC);
+			$found = array();
+
+			foreach (array_slice($rows, 0, GOAT_BS_MAX) as $r)
+				$found[] = array('id' => (int) $r['id'], 'name' => trim(html_entity_decode((string) $r['name'], ENT_QUOTES, 'UTF-8')),
+				                 'closed' => (int) $r['status'] !== 0);
+
+			die(json_encode(array('ok' => true, 'results' => $found, 'more' => count($rows) > GOAT_BS_MAX)));
+		}
+		catch (PDOException $e)
+		{
+			error_log('ops-booking-search: ' . $e->getCode());
+			goat_ops_refuse(503, 'database', 'SmartStaff could not look that up');
 		}
 	}
 
