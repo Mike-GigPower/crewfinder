@@ -11,7 +11,7 @@
 	/* POST {"action": "read", "call_id": 1}   CHANGES NOTHING
 	/* 200 {"ok":true,"seen":"64 hex","call":{"id":1,"name":"...","booking_id":2,"booking":"...","venue":"...",
 	/*        "date":"2027-01-13","start":"08:00","hours":4 or null,"accepted":false,"cancelled":false,
-	/*        "pay":false,"charge":false,"started":true,"blocked":null or {"code":"...","error":"..."}},
+	/*        "pay":false,"charge":false,"started":true,"holiday":false,"holiday_next":false,"blocked":null or {"code":"...","error":"..."}},
 	/*      "crew":[{"user_id":3,"name":"...","last":"...","state":"open|waiting|reported|placeholder|settled|no_show",
 	/*        "on":"08:00","off":"12:00","break_day":30,"break_night":0,"grade":5,"usual_grade":5,"late":false,"note":"",
 	/*        "sent":null or SENT}],
@@ -184,7 +184,7 @@
 		             'call' => array('id' => $call, 'name' => goat_cc_plain($c['call_name']), 'booking_id' => (int) $c['bookingID'], 'booking' => goat_cc_plain($c['booking']), 'venue' => goat_cc_plain($c['venue']),
 		                             'date' => date('Y-m-d', (int) $c['start_date']), 'start' => goat_ct_clock($c['start_time']), 'hours' => (float) $c['est_length'] > 0 ? (float) $c['est_length'] : null,
 		                             'accepted' => (int) $c['times_filled'] === 1, 'cancelled' => $down, 'pay' => $down && (int) $c['cancel_pay'] === 1, 'charge' => $down && (int) $c['cancel_charge'] === 1,
-		                             'started' => $c['past']));
+		                             'started' => $c['past'], 'holiday' => $c['is_pubhol'] === '1', 'holiday_next' => $c['is_pubhol_tomorrow'] === '1'));
 	}
 
 	/* The rows that were sent, checked one by one: array(userID => row), or null if they aren't rows at all. */
