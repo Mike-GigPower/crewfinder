@@ -78,6 +78,16 @@
 	/*     Crew Hub's password reset goes to whichever lookup-user.php finds first. "calls":
 	/*     live calls from today on, only when asked for. Leave out what isn't being changed.
 	/*
+	/* POST {"kind": "grade", "user_id": 5925, "to": 26, "wef": "2026-12-29"}
+	/*     -> {"ok":true,"grade":10,"grade_name":"T1 / T2","active":true,"behind":0,"to":26,"wef":"2026-12-29",
+	/*         "earliest":"2026-12-29","today":"2026-12-30","ladder":[{"id":10,"name":"T1 / T2"},...],
+	/*         "rows":[{"call_id":1,"booking_id":2,"booking":"...","call":"...","date":"2027-01-13",
+	/*                  "time":"22:30","as":"confirmed","from":"T1 / T2","to":"T1B / T2B","up":true}],
+	/*         "locked":[...the same],"before":[...the same]}
+	/*     What ops-crew-grade.php would do, by the same grade-ladder-lib.php. Leave out "to"
+	/*     for the next step up (their own grade at the top), and "wef" for today. "behind"
+	/*     counts unlocked calls from today that are still below their own grade. No rates.
+	/*
 	/* GOAT_OPS_PLACEHOLDER is left out of every count and list of people.
 	/*
 	/* PHP 5.6 -- array(), no ??, no short arrays.
@@ -539,6 +549,123 @@
 			}
 
 			$out = json_encode(array('ok' => true, 'shared' => $shared, 'calls' => array_slice($calls, 0, 50), 'more' => count($calls) > 50));
+
+			if ($out === false)
+				goat_ops_refuse(500, 'names', 'SmartStaff\'s names could not be read');
+
+			die($out);
+		}
+		catch (PDOException $e)
+		{
+			error_log('ops-booking-search: ' . $e->getCode());
+			goat_ops_refuse(503, 'database', 'SmartStaff could not look that up');
+		}
+	}
+
+	if ($kind === 'grade')
+	{
+		include_once('grade-ladder-lib.php');
+
+		$id    = (isset($body['user_id']) && is_int($body['user_id'])) ? $body['user_id'] : 0;
+		$to    = isset($body['to']) ? $body['to'] : null;
+		$today = goat_today_iso();
+		$first = goat_pay_period_start($today);
+		$wef   = isset($body['wef']) ? $body['wef'] : $today;
+
+		if ($id <= 0 || ($to !== null && !in_array($to, goat_grade_ladder(), true)))
+			goat_ops_refuse(400, 'body', 'user_id required, and one of the three crew grades');
+		if (!goat_valid_iso_date($wef) || $wef < $first || $wef > $today)
+			goat_ops_refuse(422, 'wef', 'The start date must be from the start of this pay week to today');
+
+		$pdo = goat_pdo();
+
+		if ($pdo === null)
+			goat_ops_refuse(503, 'database', 'SmartStaff\'s database did not answer');
+
+		try
+		{
+			$ladder = goat_grade_ladder_map($pdo);
+
+			if (!$ladder['ok'])
+			{
+				error_log('ops-booking-search: ' . $ladder['error']);
+				goat_ops_refuse(500, 'ladder', 'SmartStaff\'s pay grades are not set up as expected');
+			}
+
+			$map = $ladder['map'];
+			$st  = $pdo->prepare('SELECT u.paygradeID, u.active, p.day_desc, p.night_desc FROM users u
+			                        LEFT JOIN paygrades p ON p.id = u.paygradeID
+			                       WHERE u.id = ? AND u.usergroupID = 3 AND u.id <> ' . GOAT_OPS_PLACEHOLDER);
+			$st->execute(array($id));
+			$u = $st->fetch(PDO::FETCH_ASSOC);
+
+			if ($u === false)
+				goat_ops_refuse(404, 'missing', 'Crew member not found');
+
+			$grade = (int) $u['paygradeID'];
+			$steps = goat_grade_ladder();
+
+			if ($to === null)
+			{
+				$at = array_search($grade, $steps, true);
+				$to = ($at === false) ? $steps[0] : $steps[min($at + 1, count($steps) - 1)];
+			}
+
+			$plain = function ($s) { return trim(html_entity_decode((string) $s, ENT_QUOTES, 'UTF-8')); };
+			$split = goat_grade_change_rows($pdo, $id, $to, $wef, $map, null);
+			$as    = array(0 => 'unconfirmed', 1 => 'offered', 5 => 'confirmed', 7 => 'backup', 9 => 'cancelled');
+			$ids   = array();
+
+			foreach ($split as $list)
+				foreach ($list as $r)
+					$ids[] = (int) $r['call_id'];
+
+			/* The library's own call_time comes from the date, so it is always 00:00. */
+			$times = array();
+
+			if (count($ids) > 0)
+				foreach ($pdo->query('SELECT id, start_time FROM calls WHERE id IN (' . implode(',', $ids) . ')')->fetchAll(PDO::FETCH_ASSOC) as $r)
+					$times[(int) $r['id']] = substr((string) $r['start_time'], 0, 5);
+
+			$rows = function ($list) use ($as, $times)
+			{
+				$out = array();
+
+				foreach ($list as $r)
+					$out[] = array('call_id' => $r['call_id'], 'booking_id' => $r['booking_id'], 'booking' => $r['booking_name'],
+					               'call' => $r['call_name'], 'date' => $r['call_date'],
+					               'time' => isset($times[$r['call_id']]) ? $times[$r['call_id']] : '', 'as' => $as[$r['status']],
+					               'from' => $r['from_name'], 'to' => $r['to_name'], 'up' => $r['direction'] === 'up');
+
+				return $out;
+			};
+
+			/* Calls from today still below their own grade. */
+			$behind = 0;
+
+			if (in_array($grade, $steps, true))
+			{
+				$own = goat_grade_change_rows($pdo, $id, $grade, $today, $map, null);
+
+				foreach ($own['rows'] as $r)
+					$behind += ($r['direction'] === 'up') ? 1 : 0;
+			}
+
+			$names = array();
+
+			foreach ($steps as $s)
+				$names[] = array('id' => $s, 'name' => goat_grade_name($s, $map));
+
+			$name = goat_grade_name($grade, $map);
+
+			if ($name === '')
+				$name = $plain($u['day_desc'] . ($u['night_desc'] !== '' && $u['night_desc'] !== $u['day_desc'] ? ' / ' . $u['night_desc'] : ''));
+
+			$out = json_encode(array(
+				'ok' => true, 'grade' => $grade, 'grade_name' => $name, 'active' => (string) $u['active'] === '1',
+				'behind' => $behind, 'to' => $to, 'wef' => $wef, 'earliest' => $first, 'today' => $today, 'ladder' => $names,
+				'rows' => $rows($split['rows']), 'locked' => $rows($split['locked']), 'before' => $rows($split['before_wef'])
+			));
 
 			if ($out === false)
 				goat_ops_refuse(500, 'names', 'SmartStaff\'s names could not be read');
