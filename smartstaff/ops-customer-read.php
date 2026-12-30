@@ -265,10 +265,14 @@
 			                 'state' => (string) $row['state_billing'], 'postcode' => (string) $row['postcode_billing']);
 
 		$contacts = array();
-		$q = $pdo->prepare('SELECT DISTINCT u.id, u.firstname, u.lastname, u.mobile, u.phone, u.email, u.notes, u.active
-		                      FROM customer_map m JOIN users u ON u.id = m.userID
-		                     WHERE m.customerID = ? AND u.usergroupID = 4 ORDER BY u.lastname, u.firstname, u.id');
-		$q->execute(array($id));
+		/* Also anybody named on their bookings: SmartStaff links only some contacts to their
+		/* customer (30 Dec 2026: one with 765 events had none linked). */
+		$q = $pdo->prepare('SELECT u.id, u.firstname, u.lastname, u.mobile, u.phone, u.email, u.notes, u.active 
+		                      FROM (SELECT m.userID FROM customer_map m WHERE m.customerID = ?
+		                            UNION SELECT b.userID FROM bookings b WHERE b.customerID = ? AND b.hidden = 0) x
+		                      JOIN users u ON u.id = x.userID WHERE u.usergroupID = 4
+		                     ORDER BY u.lastname, u.firstname, u.id');
+		$q->execute(array($id, $id));
 
 		foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r)
 		{
@@ -325,7 +329,7 @@
 				$name = trim(preg_replace('/\s+/', ' ', strip_tags($plain($c['call_name']))));
 				$key  = strtolower($name);
 
-				if ($key !== '')
+				if (preg_match('/[\p{L}\p{N}]/u', $key))   /* some calls are named "-" */
 				{
 					if (!isset($work[$key]))
 						$work[$key] = array($name, 0);
