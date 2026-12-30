@@ -64,6 +64,20 @@
 	/*     "waiting": declared, not agreed: who, never what. For a count; the web keeps
 	/*     the numbers on its server. "labels" is every need, in the order lists use.
 	/*
+	/* POST {"kind": "crew", "user_id": 5925} -> {"ok":true,"ein":"5925",
+	/*     "person":{"firstname":"...",...,"dob":315493200,"rating":5,"active":true},
+	/*     "groups":[{"id":4,"name":"Audio","in":true}]}
+	/*     One crew member as ops-crew-edit.php wants them back in "from". HOLDS PRIVATE
+	/*     DETAILS (date of birth, address, emergency contact): only for that edit page.
+	/*
+	/* POST {"kind": "crew-check", "user_id": 5925, "mobile": "0400 000 000", "email": "a@b.c", "calls": true}
+	/*     -> {"ok":true,"shared":[{"user_id":5,"name":"...","crew":true,"by":"mobile"}],
+	/*         "calls":[{"call_id":1,"booking_id":2,"name":"Gig - Load in","date":"2027-01-13",
+	/*                   "time":"09:00","as":"confirmed"}],"more":false}
+	/*     What a change would touch. "shared": other active people with that mobile or email;
+	/*     Crew Hub's password reset goes to whichever lookup-user.php finds first. "calls":
+	/*     live calls from today on, only when asked for. Leave out what isn't being changed.
+	/*
 	/* GOAT_OPS_PLACEHOLDER is left out of every count and list of people.
 	/*
 	/* PHP 5.6 -- array(), no ??, no short arrays.
@@ -421,6 +435,113 @@
 
 			if ($out === false)
 				goat_ops_refuse(500, 'names', 'The dietary needs could not be read');
+
+			die($out);
+		}
+		catch (PDOException $e)
+		{
+			error_log('ops-booking-search: ' . $e->getCode());
+			goat_ops_refuse(503, 'database', 'SmartStaff could not look that up');
+		}
+	}
+
+	if ($kind === 'crew' || $kind === 'crew-check')
+	{
+		$id     = (isset($body['user_id']) && is_int($body['user_id'])) ? $body['user_id'] : 0;
+		$mobile = isset($body['mobile']) ? $body['mobile'] : '';
+		$email  = isset($body['email']) ? $body['email'] : '';
+
+		if ($id <= 0 || !is_string($mobile) || !is_string($email) || strlen($mobile) > 255 || strlen($email) > 255)
+			goat_ops_refuse(400, 'body', 'user_id required');
+
+		$pdo = goat_pdo();
+
+		if ($pdo === null)
+			goat_ops_refuse(503, 'database', 'SmartStaff\'s database did not answer');
+
+		$plain = function ($s) { return trim(html_entity_decode((string) $s, ENT_QUOTES, 'UTF-8')); };
+
+		try
+		{
+			$text = array('firstname', 'lastname', 'mobile', 'phone', 'email', 'address', 'suburb', 'state', 'postcode',
+			              'emergency_contact', 'emergency_phone');
+			$st   = $pdo->prepare('SELECT ein, dob, rating, active, ' . implode(', ', $text) . ' FROM users
+			                        WHERE id = ? AND usergroupID = 3 AND id <> ' . GOAT_OPS_PLACEHOLDER);
+			$st->execute(array($id));
+			$u = $st->fetch(PDO::FETCH_ASSOC);
+
+			if ($u === false)
+				goat_ops_refuse(404, 'missing', 'Crew member not found');
+
+			if ($kind === 'crew')
+			{
+				$person = array();
+
+				foreach ($text as $f)
+					$person[$f] = (string) $u[$f];
+
+				$person += array('dob' => (int) $u['dob'], 'rating' => (int) $u['rating'], 'active' => (string) $u['active'] === '1');
+
+				$groups = array();
+				$st     = $pdo->prepare('SELECT g.id, g.group_name, EXISTS (SELECT 1 FROM crew_groups_map m
+				                                 WHERE m.groupID = g.id AND m.userID = ?) AS member
+				                           FROM crew_groups g ORDER BY g.group_name, g.id');
+				$st->execute(array($id));
+
+				foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $g)
+					$groups[] = array('id' => (int) $g['id'], 'name' => $plain($g['group_name']), 'in' => (int) $g['member'] === 1);
+
+				$out = json_encode(array('ok' => true, 'ein' => (string) $u['ein'], 'person' => $person, 'groups' => $groups));
+
+				if ($out === false)
+					goat_ops_refuse(500, 'names', 'The details could not be read');
+
+				die($out);
+			}
+
+			/* The last nine digits, so +61 400 and 0400 are the same number. */
+			$digits = preg_replace('/[^0-9]/', '', $mobile);
+			$shared = array();
+			$looks  = array();
+
+			if (strlen($digits) >= 9)
+				$looks['mobile'] = array("RIGHT(REPLACE(REPLACE(REPLACE(mobile, ' ', ''), '-', ''), '+', ''), 9) = ?", substr($digits, -9));
+			if (trim($email) !== '')
+				$looks['email'] = array('TRIM(email) = ?', trim($email));
+
+			foreach ($looks as $by => $look)
+			{
+				/* usergroupID 1 can't be reset from Crew Hub: the same rule as lookup-user.php. */
+				$st = $pdo->prepare("SELECT id, usergroupID, firstname, lastname FROM users
+				                      WHERE active = '1' AND usergroupID <> 1 AND id <> ? AND " . $look[0] . ' ORDER BY id LIMIT 10');
+				$st->execute(array($id, $look[1]));
+
+				foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r)
+					$shared[] = array('user_id' => (int) $r['id'], 'name' => $plain($r['firstname'] . ' ' . $r['lastname']),
+					                  'crew' => (int) $r['usergroupID'] === 3, 'by' => $by);
+			}
+
+			$calls = array();
+
+			if (isset($body['calls']) && $body['calls'] === true)
+			{
+				$as = array(0 => 'offered', 1 => 'offered', 5 => 'confirmed', 7 => 'backup');
+				$st = $pdo->prepare('SELECT DISTINCT c.id, c.bookingID, c.call_name, c.start_date, c.start_time, b.name AS booking, m.status
+				                       FROM call_crew_map m JOIN calls c ON c.id = m.callID JOIN bookings b ON b.id = c.bookingID
+				                      WHERE m.userID = ? AND m.status IN (0, 1, 5, 7) AND c.cancelled_at IS NULL AND c.start_date >= ?
+				                      ORDER BY c.start_date, c.start_time, c.id LIMIT 51');
+				$st->execute(array($id, strtotime('today')));
+
+				foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r)
+					$calls[] = array('call_id' => (int) $r['id'], 'booking_id' => (int) $r['bookingID'],
+					                 'name' => $plain($r['booking'] . ' - ' . $r['call_name']), 'date' => date('Y-m-d', (int) $r['start_date']),
+					                 'time' => substr((string) $r['start_time'], 0, 5), 'as' => $as[(int) $r['status']]);
+			}
+
+			$out = json_encode(array('ok' => true, 'shared' => $shared, 'calls' => array_slice($calls, 0, 50), 'more' => count($calls) > 50));
+
+			if ($out === false)
+				goat_ops_refuse(500, 'names', 'SmartStaff\'s names could not be read');
 
 			die($out);
 		}
