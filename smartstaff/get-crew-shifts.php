@@ -30,7 +30,12 @@
 	/*   venues        : id, venue
 	*/
 
-	if (goat_user_cohort() !== 'admin')
+	/* An admin signed in to SmartStaff (THE GOAT), or the web GOAT's server with its
+	/* read key: it has checked the person itself. Not goat_can_read_all(), which would
+	/* also open this to anybody signed in to SmartStaff as leadership or operations. */
+
+	if (goat_user_cohort() !== 'admin'
+	    && !goat_service_key_ok(isset($_SERVER['HTTP_X_GOAT_SERVICE_KEY']) ? $_SERVER['HTTP_X_GOAT_SERVICE_KEY'] : '', 'read_all'))
 	{
 		http_response_code(403);
 		die('{"error":"Admin only"}');
