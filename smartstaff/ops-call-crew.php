@@ -25,7 +25,7 @@
 	/*   left alone, unless they declined.
 	/*   over   "book" only: calls that may go over their number. Any other full call: "full".
 	/*
-	/* 200 {"ok":true,"saved":true,"user_id":5925,"calls":[{"id":...,"name":...,"booking":...,"start":...,"end":...}]}
+	/* 200 {"ok":true,"saved":true,"user_id":5925,"calls":[{"id":...,"name":...,"booking":...,"venue":...,"start":...,"end":...}]}
 	/*     The calls they were put on and are still on: what the caller should tell them about.
 	/* Refused, nothing changed: {"saved":false,"code":...,"error":...}
 	/*   404 missing | crew   409 closed | cancelled | locked | invoiced | paid | started (offer)
@@ -82,8 +82,8 @@
 		if (count($ids) === 0)
 			return $out;
 
-		$q = $pdo->query('SELECT c.*, TIME_TO_SEC(c.start_time) AS secs, b.name AS booking, b.status AS booking_status
-		                    FROM calls c JOIN bookings b ON b.id = c.bookingID WHERE c.id IN (' . implode(',', $ids) . ') ORDER BY c.start_date, c.start_time, c.id');
+		$q = $pdo->query('SELECT c.*, TIME_TO_SEC(c.start_time) AS secs, b.name AS booking, b.status AS booking_status, v.venue
+		                    FROM calls c JOIN bookings b ON b.id = c.bookingID LEFT JOIN venues v ON v.id = b.venueID WHERE c.id IN (' . implode(',', $ids) . ') ORDER BY c.start_date, c.start_time, c.id');
 
 		foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $c)
 		{
@@ -339,7 +339,7 @@
 		foreach (goat_cc_calls($pdo, $add) as $id => $c)
 			if (isset($places[$user][$id]) && in_array($places[$user][$id], $book ? array(5) : array(0, 1), true))
 				$out[] = array('id' => $id, 'name' => goat_cc_plain($c['call_name']), 'booking' => goat_cc_plain($c['booking']),
-				               'start' => str_replace(' ', 'T', $c['from']), 'end' => str_replace(' ', 'T', $c['to']));
+				               'venue' => goat_cc_plain($c['venue']), 'start' => str_replace(' ', 'T', $c['from']), 'end' => str_replace(' ', 'T', $c['to']));
 
 		return json_encode(array('ok' => true, 'saved' => true, 'user_id' => $user, 'calls' => $out) + ($repeat ? array('repeat' => true) : array()));
 	}
