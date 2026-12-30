@@ -5,6 +5,7 @@
 
 	define('SS_NO_SMARTY', true);
 	include('../../global.php');
+	include_once('upload-name-lib.php');
 	include('cohort.php');
 
 	/*
@@ -212,11 +213,12 @@
 
 		if ($haveVisaPdf)
 		{
-			$savedName = $user . '_' . time() . '.pdf';
+			$savedName = goat_upload_name($targetdir, $user);
 			$savedPath = $targetdir . $savedName;
 
-			if (!move_uploaded_file($_FILES['visa_pdf']['tmp_name'], $savedPath))
+			if ($savedName === false || !move_uploaded_file($_FILES['visa_pdf']['tmp_name'], $savedPath))
 			{
+				if ($savedName !== false) @unlink($savedPath);
 				http_response_code(500);
 				die('{"ok":false,"error":"file write failed"}');
 			}
@@ -230,11 +232,12 @@
 			/* and time() alone COLLIDES when both files arrive in the same
 			/* request, which is the normal case here. */
 
-			$vevoName = $user . '_' . time() . '_vevo.pdf';
+			$vevoName = goat_upload_name($targetdir, $user, '_vevo');
 			$vevoPath = $targetdir . $vevoName;
 
-			if (!move_uploaded_file($_FILES['vevo_pdf']['tmp_name'], $vevoPath))
+			if ($vevoName === false || !move_uploaded_file($_FILES['vevo_pdf']['tmp_name'], $vevoPath))
 			{
+				if ($vevoName !== false) @unlink($vevoPath);
 				/* The visa PDF may already be on disk and is about to be
 				/* referenced by nothing. Remove it rather than leave an orphan. */
 				if ($savedPath !== null && is_file($savedPath))

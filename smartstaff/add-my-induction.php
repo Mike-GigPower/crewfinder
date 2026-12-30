@@ -5,6 +5,7 @@
 
 	define('SS_NO_SMARTY', true);
 	include('../../global.php');
+	include_once('upload-name-lib.php');
 	include('cohort.php');
 
 	/*
@@ -180,11 +181,12 @@
 		@mkdir($targetdir, 0775, true);
 	}
 
-	$targetname = $crewID . '_' . time() . '.pdf';
+	$targetname = goat_upload_name($targetdir, $crewID);
 	$targetfile = $targetdir . $targetname;
 
-	if (!move_uploaded_file($_FILES['certificate']['tmp_name'], $targetfile))
+	if ($targetname === false || !move_uploaded_file($_FILES['certificate']['tmp_name'], $targetfile))
 	{
+		if ($targetname !== false) @unlink($targetfile);
 		http_response_code(500);
 		die('{"error":"certificate could not be stored"}');
 	}
