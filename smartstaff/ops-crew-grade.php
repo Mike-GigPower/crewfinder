@@ -17,8 +17,12 @@
 	/*             and listed in "left"
 	/*
 	/* 200 {"ok":true,"saved":true,"id":5925,"moved":[{"call_id":40446,"from":10,"to":26}],
-	/*      "left":[{"call_id":1,"why":"locked"}]}
+	/*      "left":[{"call_id":1,"why":"locked"}],"ein":5925,
+	/*      "log":[{"call_id":40446,"from_grade":10,"to_grade":26,"action":"updated","reason":null}]}
 	/*     why: locked | before | target (already on it) | gone | other
+	/*     ein: null when they have none. Employment Hero is matched on it
+	/*     log: every call the change moved or passed over, as THE GOAT's own log lists them
+	/*          (updated | kept | skipped | before_wef | locked). The same on a second try
 	/* Refused, nothing changed: {"saved":false,"code":...,"error":...}
 	/*   403 crew   404 missing   409 busy | changed   422 grade | wef   500 ladder
 	/* 500 without "saved": some of it may have been saved. Sending the SAME request
@@ -114,7 +118,7 @@
 
 		$map = $ladder['map'];
 
-		$q = $pdo->prepare('SELECT paygradeID, usergroupID FROM users WHERE id = ?');
+		$q = $pdo->prepare('SELECT paygradeID, usergroupID, ein FROM users WHERE id = ?');
 		$q->execute(array($userID));
 		$person = $q->fetch(PDO::FETCH_ASSOC);
 
@@ -135,7 +139,7 @@
 			/* What each row was, and what was wrong with any that can't move: kept so
 			/* that a second try can still say what the first one did. */
 			$split = goat_grade_change_rows($pdo, $userID, $to, $wef, $map, $ids);
-			$was   = array('grade' => $from, 'move' => array(), 'left' => array());
+			$was   = array('grade' => $from, 'move' => array(), 'left' => array(), 'list' => array());
 
 			foreach ($split['rows'] as $r)
 				$was['move'][$r['call_id']] = $r['from_grade'];
@@ -156,6 +160,12 @@
 
 			if ($from === $to && count($was['move']) === 0)
 				goat_ops_refuse(409, 'changed', 'None of those calls can be moved any more');
+
+			/* Every call the change touches or passes over, for Crew Hub's grade log. Kept
+			/* here so that a second try gives exactly the same list. */
+			foreach (goat_grade_change_rows($pdo, $userID, $to, $wef, $map, null) as $kind => $list)
+				foreach ($list as $r)
+					$was['list'][] = array($r['call_id'], $r['from_grade'], $kind);
 
 			goat_ops_log_start($pdo, $caller, $action, $userID, json_encode($was), $after);
 		}
@@ -230,6 +240,24 @@
 
 		foreach ($was['left'] as $id => $why)
 			$left[] = array('call_id' => (int) $id, 'why' => $why);
+
+		/* As THE GOAT logs a change: one row for each call, and what became of it. */
+		$became = array();
+
+		foreach ($moved as $r)
+			$became[$r['call_id']] = array('updated', null);
+		foreach ($left as $r)
+			$became[$r['call_id']] = array('skipped', $r['why']);
+
+		$log = array();
+
+		foreach (isset($was['list']) ? $was['list'] : array() as $r)
+		{
+			list($id, $old, $kind) = $r;
+			$what  = $kind !== 'rows' ? array($kind, null) : (isset($became[$id]) ? $became[$id] : array('kept', null));
+			$log[] = array('call_id' => $id, 'from_grade' => $old, 'to_grade' => goat_grade_target($old, $to, $map),
+			               'action' => $what[0], 'reason' => $what[1]);
+		}
 	}
 	catch (PDOException $e)
 	{
@@ -239,6 +267,7 @@
 
 	goat_ops_log_end($pdo, $caller, 'done');
 
-	echo json_encode(array('ok' => true, 'saved' => true, 'id' => $userID, 'moved' => $moved, 'left' => $left));
+	echo json_encode(array('ok' => true, 'saved' => true, 'id' => $userID, 'moved' => $moved, 'left' => $left,
+	                       'ein' => (int) $person['ein'] > 0 ? (int) $person['ein'] : null, 'log' => $log));
 
 ?>

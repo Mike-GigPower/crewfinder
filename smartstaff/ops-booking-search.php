@@ -79,7 +79,7 @@
 	/*     live calls from today on, only when asked for. Leave out what isn't being changed.
 	/*
 	/* POST {"kind": "grade", "user_id": 5925, "to": 26, "wef": "2026-12-29"}
-	/*     -> {"ok":true,"grade":10,"grade_name":"T1 / T2","active":true,"behind":0,"to":26,"wef":"2026-12-29",
+	/*     -> {"ok":true,"grade":10,"grade_name":"T1 / T2","active":true,"ein":5925,"behind":0,"to":26,"wef":"2026-12-29",
 	/*         "earliest":"2026-12-29","today":"2026-12-30","ladder":[{"id":10,"name":"T1 / T2"},...],
 	/*         "rows":[{"call_id":1,"booking_id":2,"booking":"...","call":"...","date":"2027-01-13",
 	/*                  "time":"22:30","as":"confirmed","from":"T1 / T2","to":"T1B / T2B","up":true}],
@@ -593,7 +593,7 @@
 			}
 
 			$map = $ladder['map'];
-			$st  = $pdo->prepare('SELECT u.paygradeID, u.active, p.day_desc, p.night_desc FROM users u
+			$st  = $pdo->prepare('SELECT u.paygradeID, u.active, u.ein, p.day_desc, p.night_desc FROM users u
 			                        LEFT JOIN paygrades p ON p.id = u.paygradeID
 			                       WHERE u.id = ? AND u.usergroupID = 3 AND u.id <> ' . GOAT_OPS_PLACEHOLDER);
 			$st->execute(array($id));
@@ -663,7 +663,7 @@
 
 			$out = json_encode(array(
 				'ok' => true, 'grade' => $grade, 'grade_name' => $name, 'active' => (string) $u['active'] === '1',
-				'behind' => $behind, 'to' => $to, 'wef' => $wef, 'earliest' => $first, 'today' => $today, 'ladder' => $names,
+				'ein' => (int) $u['ein'] > 0 ? (int) $u['ein'] : null, 'behind' => $behind, 'to' => $to, 'wef' => $wef, 'earliest' => $first, 'today' => $today, 'ladder' => $names,
 				'rows' => $rows($split['rows']), 'locked' => $rows($split['locked']), 'before' => $rows($split['before_wef'])
 			));
 
