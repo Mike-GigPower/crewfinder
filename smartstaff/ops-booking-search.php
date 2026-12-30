@@ -57,6 +57,13 @@
 	/*     or "other". "back" counts who bringing it back would tell. "answers_by" is empty
 	/*     until the answers are changed from the web.
 	/*
+	/* POST {"kind": "dietary", "booking_id": 12380, "call_ids": [40446]}
+	/*     -> {"ok":true,"labels":["Vegetarian",...],"people":[{"user_id":5,"needs":["Vegan"],
+	/*         "note":""}],"waiting":[6]}
+	/*     For the client's crew list. ONLY what somebody declared AND agreed to share.
+	/*     "waiting": declared, not agreed: who, never what. For a count; the web keeps
+	/*     the numbers on its server. "labels" is every need, in the order lists use.
+	/*
 	/* GOAT_OPS_PLACEHOLDER is left out of every count and list of people.
 	/*
 	/* PHP 5.6 -- array(), no ??, no short arrays.
@@ -354,6 +361,66 @@
 
 			if ($out === false)
 				goat_ops_refuse(500, 'names', 'The call could not be read');
+
+			die($out);
+		}
+		catch (PDOException $e)
+		{
+			error_log('ops-booking-search: ' . $e->getCode());
+			goat_ops_refuse(503, 'database', 'SmartStaff could not look that up');
+		}
+	}
+
+	if ($kind === 'dietary')
+	{
+		$id   = (isset($body['booking_id']) && is_int($body['booking_id'])) ? $body['booking_id'] : 0;
+		$ids  = isset($body['call_ids']) ? $body['call_ids'] : null;
+		$good = $id > 0 && is_array($ids) && count($ids) > 0 && count($ids) <= 200;
+
+		foreach ($good ? $ids : array() as $c)
+			$good = $good && is_int($c) && $c > 0;
+
+		if (!$good)
+			goat_ops_refuse(400, 'body', 'booking_id and call_ids required');
+
+		include_once('dietary-lib.php');
+		$pdo = goat_pdo();
+
+		if ($pdo === null)
+			goat_ops_refuse(503, 'database', 'SmartStaff\'s database did not answer');
+
+		try
+		{
+			$st = $pdo->prepare("SELECT d.user_id, d.options, d.note, d.consent_at FROM crew_dietary d
+			                      WHERE d.state = 'declared' AND d.user_id <> " . GOAT_OPS_PLACEHOLDER . '
+			                        AND d.user_id IN (SELECT m.userID FROM call_crew_map m JOIN calls c ON c.id = m.callID
+			                                           WHERE c.bookingID = ? AND c.id IN (' . implode(',', $ids) . '))
+			                      ORDER BY d.user_id');
+			$st->execute(array($id));
+			$labels  = goat_dietary_options();
+			$people  = array();
+			$waiting = array();
+
+			foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r)
+			{
+				if ($r['consent_at'] === null)
+				{
+					$waiting[] = (int) $r['user_id'];
+					continue;
+				}
+
+				$needs = array();
+
+				foreach (goat_dietary_split($r['options']) as $code)
+					$needs[] = $labels[$code];
+
+				$people[] = array('user_id' => (int) $r['user_id'], 'needs' => $needs, 'note' => (string) $r['note']);
+			}
+
+			$out = json_encode(array('ok' => true, 'labels' => array_values($labels), 'people' => $people, 'waiting' => $waiting));
+
+			if ($out === false)
+				goat_ops_refuse(500, 'names', 'The dietary needs could not be read');
 
 			die($out);
 		}
