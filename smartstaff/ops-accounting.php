@@ -82,7 +82,8 @@
 		'ready'     => array('list-ready-to-invoice.php', 'all' => '/^[01]\z/'),
 		'payruns'   => array('list-pay-runs.php', 'p' => '/^\d{1,6}\z/', 'start' => '/^\d{4}-\d\d-\d\d\z/', 'end' => '/^\d{4}-\d\d-\d\d\z/'),
 		'payrun'    => array('get-pay-run.php', 'week_ending' => '/^\d{1,10}\z/', 'next' => '/^1\z/'),
-		'elsewhere' => array('get-paid-elsewhere.php', 'all' => '/^1\z/')
+		'elsewhere' => array('get-paid-elsewhere.php', 'all' => '/^1\z/'),
+		'performance' => array('get-performance.php', 'weeks' => '/^\d{1,3}\z/')
 	);
 
 	if (!isset($_SERVER['REQUEST_METHOD']) || $_SERVER['REQUEST_METHOD'] !== 'POST')
