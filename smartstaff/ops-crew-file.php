@@ -21,18 +21,20 @@
 	/*
 	/* POST the same way with "kind": "status" and no file. Changes nothing.
 	/*   200 {"ok":true,"photo":true,"contract":false,"licences":["CI"],"inductions":[12],
-	/*        "types":["CI",...],"venues":[{"id":12,"name":"..."}]}
+	/*        "visa":false,"types":["CI",...],"venues":[{"id":12,"name":"..."}]}
+	/*   visa is whether they're on record as a visa worker, and nothing more. The visa itself
+	/*   comes from Crew Hub, through crewhub-set-visa.php.
 	/*   types and venues are what SmartStaff would take: published licence codes, and active
 	/*   venues that have an induction, by name.
+	/*
+	/* A PHOTO COMES READY MADE, as add-crew.php makes them: a 125 x 138 JPEG. PHP 8.3 here has
+	/* its image functions switched off, and lib/phpThumb (2016) can't run on it, which is why
+	/* admin-set-crew-photo.php is held on PHP 5.6. So the web GOAT makes it small first.
 	/*
 	/* NEVER REPLACES ANYTHING. What's already on the record stays as it is.
 	/*
 	/* ONLY records made by ops-crew-create.php for that very applicant, so a mix-up can't put
 	/* one person's papers on another's record.
-	/*
-	/* FILE NAMES are <user>_<unix time>.pdf like everybody else's, but a name is claimed
-	/* before it is written. The older files here would write over a PDF that came for the
-	/* same person in the same second.
 	/*
 	/* PHP 5.6 -- array(), no ??, no short arrays.
 	*/
@@ -43,11 +45,10 @@
 	include_once('goat-db.php');
 	include_once('licence-catalogue-lib.php');
 	include_once('ops-write-lib.php');
+	include_once('ops-file-lib.php');
 
 	header('Content-Type: application/json');
 	header('Cache-Control: no-store');
-
-	define('GOAT_CF_MOST', 10485760);   /* 10 MB, as the other files */
 
 	/* A real YYYY-MM-DD that isn't after today in Melbourne. */
 	function goat_cf_past($text)
@@ -56,59 +57,6 @@
 
 		return is_string($text) && preg_match('/^((?:19|20)[0-9]{2})-([0-9]{2})-([0-9]{2})\z/', $text, $m)
 		    && checkdate((int) $m[2], (int) $m[3], (int) $m[1]) && $text <= $today->format('Y-m-d');
-	}
-
-	/* Keeps an uploaded PDF under a name nobody has. Returns the name, or throws. */
-	function goat_cf_keep($user, $tmp)
-	{
-		$dir = BASEPATH . 'user_uploads/';
-
-		for ($t = time(), $n = 0; $n < 60; $n++)
-		{
-			$name = $user . '_' . ($t + $n) . '.pdf';
-			$fh   = @fopen($dir . $name, 'x');   /* fails if it's there: two can't get one name */
-
-			if ($fh === false)
-				continue;
-
-			fclose($fh);
-
-			if (@copy($tmp, $dir . $name) && filesize($dir . $name) === filesize($tmp))
-				return $name;
-
-			@unlink($dir . $name);
-			break;
-		}
-
-		throw new RuntimeException('the file could not be kept');
-	}
-
-	/*
-	/* The picture add-crew.php makes: a 125 x 138 JPEG, cut evenly from the middle. Done
-	/* here with GD because lib/phpThumb is from 2016 and stops PHP 8 dead, which is why
-	/* admin-set-crew-photo.php is held on PHP 5.6.
-	*/
-	function goat_cf_small($from, $to)
-	{
-		$info = @getimagesize($from);
-
-		if ($info === false || $info[0] < 1 || $info[1] < 1 || $info[0] * $info[1] > 40000000)
-			return false;
-
-		$big = ((int) $info[2] === IMAGETYPE_PNG) ? @imagecreatefrompng($from) : @imagecreatefromjpeg($from);
-
-		if (!$big)
-			return false;
-
-		$scale = min($info[0] / 125, $info[1] / 138);
-		$w     = max(1, (int) round(125 * $scale));
-		$h     = max(1, (int) round(138 * $scale));
-		$small = imagecreatetruecolor(125, 138);
-
-		imagefill($small, 0, 0, imagecolorallocate($small, 255, 255, 255));   /* behind a see-through PNG */
-
-		return imagecopyresampled($small, $big, 0, 0, (int) (($info[0] - $w) / 2), (int) (($info[1] - $h) / 2), 125, 138, $w, $h)
-		    && imagejpeg($small, $to, 80) && filesize($to) > 0;
 	}
 
 	$caller = goat_ops_write_caller();
@@ -127,19 +75,7 @@
 		if (!isset($what[$n]) || ($n === 'venues' ? !is_array($what[$n]) : !is_string($what[$n])))
 			goat_ops_refuse(400, 'body', $n . ' required');
 
-	$tmp = null;
-
-	if (isset($_FILES['file']))
-	{
-		$f = $_FILES['file'];
-
-		if (is_array($f['error']) || $f['error'] === UPLOAD_ERR_INI_SIZE || $f['error'] === UPLOAD_ERR_FORM_SIZE || $f['size'] > GOAT_CF_MOST)
-			goat_ops_refuse(422, 'big', 'The file is too big');
-		if ($f['error'] !== UPLOAD_ERR_OK || !is_uploaded_file($f['tmp_name']) || $f['size'] < 1)
-			goat_ops_refuse(422, 'file', 'The file did not arrive whole');
-
-		$tmp = $f['tmp_name'];
-	}
+	$tmp = goat_cf_sent('file', 'The file');
 
 	if ($kind === 'status' ? $tmp !== null : ($tmp === null && $kind !== 'licence'))
 		goat_ops_refuse(400, 'body', $kind === 'status' ? 'status takes no file' : 'file required');
@@ -148,8 +84,8 @@
 	{
 		$info = @getimagesize($tmp);
 
-		if ($info === false || !in_array((int) $info[2], array(IMAGETYPE_JPEG, IMAGETYPE_PNG), true))
-			goat_ops_refuse(422, 'file', 'The photo is not a JPEG or PNG');
+		if ($info === false || (int) $info[2] !== IMAGETYPE_JPEG || $info[0] !== 125 || $info[1] !== 138)
+			goat_ops_refuse(422, 'file', 'The photo is not a 125 x 138 JPEG');
 	}
 	else if ($tmp !== null && file_get_contents($tmp, false, null, 0, 5) !== '%PDF-')
 		goat_ops_refuse(422, 'file', 'That is not a PDF');
@@ -234,11 +170,7 @@
 	{
 		$pdo->exec("SET SESSION sql_mode = 'NO_ENGINE_SUBSTITUTION'");
 
-		$q = $pdo->prepare("SELECT COUNT(*) FROM goat_web_changes c JOIN users u ON u.id = c.subject_id AND u.usergroupID = 3
-		                     WHERE c.action = 'crew.create' AND c.state = 'done' AND c.subject_id = ? AND c.after_text LIKE ?");
-		$q->execute(array($user, '{"candidate":"' . $who . '"%'));
-
-		if ((int) $q->fetchColumn() < 1)
+		if (!goat_cf_made_for($pdo, $user, $who))
 			goat_ops_refuse(404, 'person', 'That crew record was not made from this application');
 
 		if ($kind === 'status')
@@ -252,7 +184,7 @@
 				$list[] = array('id' => (int) $v['id'], 'name' => trim(html_entity_decode((string) $v['venue'], ENT_QUOTES, 'UTF-8')));
 
 			$out = json_encode(array('ok' => true, 'photo' => is_file($photo), 'contract' => $hasContract(), 'licences' => $licences,
-			                         'inductions' => $inducted(), 'types' => $types, 'venues' => $list));
+			                         'inductions' => $inducted(), 'visa' => goat_cf_has_visa($pdo, $user), 'types' => $types, 'venues' => $list));
 
 			if ($out === false)
 				goat_ops_refuse(500, 'names', 'The record could not be read');
@@ -312,14 +244,13 @@
 	{
 		if ($kind === 'photo')
 		{
-			/* Finished before it gets its name. */
+			/* Whole before it gets its name, so nobody is ever shown half a picture. */
 			$part = $photo . '.' . $caller['request'] . '.part';
 
-			if (!goat_cf_small($tmp, $part))
+			if (!@copy($tmp, $part) || filesize($part) !== filesize($tmp))
 			{
 				@unlink($part);
-				goat_ops_log_end($pdo, $caller, 'refused');
-				goat_ops_refuse(422, 'file', 'The photo could not be made smaller');
+				throw new RuntimeException('the photo could not be copied');
 			}
 
 			if (is_file($photo) || !rename($part, $photo))
