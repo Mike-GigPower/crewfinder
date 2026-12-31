@@ -10,19 +10,24 @@
 	/*   {..., "kind": "licence",   "type": "CI", "certified": "2025-01-31"}      "" = no date
 	/*   {..., "kind": "induction", "venues": [12, 13], "completed": "2026-11-20"}
 	/*   {..., "kind": "contract",  "signed_at": "2026-12-01 14:30:00", "version": "casual-v1"}
+	/* Two answers from their application go the same way, with no file:
+	/*   {..., "kind": "dietary",   "state": "none" | "declared", "options": ["halal"], "note": "",
+	/*         "consent_at": "2026-12-01T03:04:05Z"}      as dietary-set.php, source 'apply'
+	/*   {..., "kind": "transport", "has_vehicle": true}  as transport-set.php, source 'apply'
 	/* A licence may come without a file, as on the desktop. Nothing else may.
 	/*
 	/* 200 {"ok":true,"saved":true}, with "repeat":true when it was there already
 	/* Refused, nothing saved: {"saved":false,"code":...,"error":...}
 	/*   404 person (no such record from here)   409 busy | failed
-	/*   422 file | big | type | date | venue
+	/*   422 file | big | type | date | venue | dietary
 	/* 500 without "saved": some of it may have been saved. Send it again: it only adds
 	/* what's missing.
 	/*
 	/* POST the same way with "kind": "status" and no file. Changes nothing.
 	/*   200 {"ok":true,"photo":true,"contract":false,"licences":["CI"],"inductions":[12],
-	/*        "visa":false,"types":["CI",...],"venues":[{"id":12,"name":"..."}]}
-	/*   visa is whether they're on record as a visa worker, and nothing more. The visa itself
+	/*        "visa":false,"dietary":false,"transport":false,"types":["CI",...],"venues":[{"id":12,"name":"..."}]}
+	/*   dietary and transport are whether an answer is on record, whoever gave it. visa is
+	/*   whether they're on record as a visa worker, and nothing more. The visa itself
 	/*   comes from Crew Hub, through crewhub-set-visa.php.
 	/*   types and venues are what SmartStaff would take: published licence codes, and active
 	/*   venues that have an induction, by name.
@@ -46,6 +51,7 @@
 	include_once('licence-catalogue-lib.php');
 	include_once('ops-write-lib.php');
 	include_once('ops-file-lib.php');
+	include_once('dietary-lib.php');
 
 	header('Content-Type: application/json');
 	header('Cache-Control: no-store');
@@ -65,20 +71,24 @@
 	$who    = is_array($what) && isset($what['candidate']) && is_string($what['candidate']) ? $what['candidate'] : '';
 	$user   = is_array($what) && isset($what['user_id']) && is_int($what['user_id']) ? $what['user_id'] : 0;
 	$needs  = array('status' => array(), 'photo' => array(), 'licence' => array('type', 'certified'),
-	                'induction' => array('venues', 'completed'), 'contract' => array('signed_at', 'version'));
+	                'induction' => array('venues', 'completed'), 'contract' => array('signed_at', 'version'),
+	                'dietary' => array('state', 'options', 'note', 'consent_at'), 'transport' => array('has_vehicle'));
+	$shape  = array('venues' => 'is_array', 'options' => 'is_array', 'has_vehicle' => 'is_bool');   /* the rest are words */
 
 	if (!isset($needs[$kind]) || $user <= 0 || !preg_match('/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\z/', $who)
 	    || count($what) !== 3 + count($needs[$kind]))
 		goat_ops_refuse(400, 'body', 'candidate, user_id, kind and its details required');
 
 	foreach ($needs[$kind] as $n)
-		if (!isset($what[$n]) || ($n === 'venues' ? !is_array($what[$n]) : !is_string($what[$n])))
+		if (!isset($what[$n]) || !call_user_func(isset($shape[$n]) ? $shape[$n] : 'is_string', $what[$n]))
 			goat_ops_refuse(400, 'body', $n . ' required');
 
 	$tmp = goat_cf_sent('file', 'The file');
 
-	if ($kind === 'status' ? $tmp !== null : ($tmp === null && $kind !== 'licence'))
-		goat_ops_refuse(400, 'body', $kind === 'status' ? 'status takes no file' : 'file required');
+	$fileless = in_array($kind, array('status', 'dietary', 'transport'), true);
+
+	if ($fileless ? $tmp !== null : ($tmp === null && $kind !== 'licence'))
+		goat_ops_refuse(400, 'body', $fileless ? 'that takes no file' : 'file required');
 
 	if ($kind === 'photo')
 	{
@@ -103,6 +113,29 @@
 	if ($kind === 'contract' && (!preg_match('/^(20[0-9]{2}-[0-9]{2}-[0-9]{2}) ([01][0-9]|2[0-3])(:[0-5][0-9]){2}\z/', $what['signed_at'], $m)
 	    || !goat_cf_past($m[1]) || strlen($what['version']) > 64 || preg_match('/[^ -~]/', $what['version'])))
 		goat_ops_refuse(422, 'date', 'The contract has an impossible date or version');
+
+	/* The rules in dietary-set.php. */
+	if ($kind === 'dietary')
+	{
+		$vocab = goat_dietary_options();
+		$ticks = array();
+
+		foreach ($what['options'] as $o)
+		{
+			if (!is_string($o) || !isset($vocab[$o]))
+				goat_ops_refuse(422, 'dietary', 'Unknown dietary option');
+			$ticks[$o] = true;
+		}
+
+		$ticks = array_values(array_intersect(array_keys($vocab), array_keys($ticks)));   /* in their own order */
+		$diet  = trim($what['note']);
+		$given = $what['consent_at'] === '' ? null : strtotime($what['consent_at']);
+
+		if (($what['state'] !== 'none' && $what['state'] !== 'declared') || $given === false || goat_dietary_len($diet) > 300
+		    || ($what['state'] === 'declared' && (count($ticks) === 0
+		        || ($diet === '' && count(array_intersect(goat_dietary_note_required(), $ticks)) > 0))))
+			goat_ops_refuse(422, 'dietary', 'The dietary answer is not complete');
+	}
 
 	$venues = array();
 
@@ -145,8 +178,20 @@
 		return (int) $q->fetchColumn() > 0;
 	};
 
-	$there = function () use ($kind, $what, $venues, $photo, $pdo, $user, $inducted, $hasContract)
+	/* An answer on record. No row, or a dietary row saying so, is no answer yet. */
+	$answered = function ($table) use ($pdo, $user)
 	{
+		$q = $pdo->prepare($table === 'crew_dietary' ? "SELECT COUNT(*) FROM crew_dietary WHERE user_id = ? AND state <> 'not_answered'"
+		                                             : 'SELECT COUNT(*) FROM crew_transport WHERE user_id = ?');
+		$q->execute(array($user));
+
+		return (int) $q->fetchColumn() > 0;
+	};
+
+	$there = function () use ($kind, $what, $venues, $photo, $pdo, $user, $inducted, $hasContract, $answered)
+	{
+		if ($kind === 'dietary' || $kind === 'transport')
+			return $answered('crew_' . $kind);
 		if ($kind === 'photo')
 			return is_file($photo);
 		if ($kind === 'contract')
@@ -184,7 +229,8 @@
 				$list[] = array('id' => (int) $v['id'], 'name' => trim(html_entity_decode((string) $v['venue'], ENT_QUOTES, 'UTF-8')));
 
 			$out = json_encode(array('ok' => true, 'photo' => is_file($photo), 'contract' => $hasContract(), 'licences' => $licences,
-			                         'inductions' => $inducted(), 'visa' => goat_cf_has_visa($pdo, $user), 'types' => $types, 'venues' => $list));
+			                         'inductions' => $inducted(), 'visa' => goat_cf_has_visa($pdo, $user),
+			                         'dietary' => $answered('crew_dietary'), 'transport' => $answered('crew_transport'), 'types' => $types, 'venues' => $list));
 
 			if ($out === false)
 				goat_ops_refuse(500, 'names', 'The record could not be read');
@@ -258,6 +304,26 @@
 				@unlink($part);
 				throw new RuntimeException('the photo could not be kept');
 			}
+		}
+		else if ($kind === 'dietary')
+		{
+			/* Only over no answer: one they've given since, in Crew Hub, is newer than this. */
+			$declared = $what['state'] === 'declared';
+			$row      = array($what['state'], $declared ? implode(',', $ticks) : null, ($declared && $diet !== '') ? $diet : null,
+			                  $given === null ? null : date('Y-m-d H:i:s', $given), date('Y-m-d H:i:s'), $caller['user'], $user);
+
+			$q = $pdo->prepare("UPDATE crew_dietary SET state = ?, options = ?, note = ?, consent_at = ?, updated_at = ?, updated_by = ?, updated_source = 'apply'
+			                     WHERE user_id = ? AND state = 'not_answered'");
+			$q->execute($row);
+			$q = $pdo->prepare("INSERT IGNORE INTO crew_dietary (state, options, note, consent_at, updated_at, updated_by, user_id, updated_source)
+			                    VALUES (?, ?, ?, ?, ?, ?, ?, 'apply')");
+			$q->execute($row);
+		}
+		else if ($kind === 'transport')
+		{
+			$q = $pdo->prepare("INSERT IGNORE INTO crew_transport (user_id, has_vehicle, confirmed_at, updated_at, updated_by, updated_source)
+			                    VALUES (?, ?, NULL, ?, ?, 'apply')");
+			$q->execute(array($user, $what['has_vehicle'] ? 1 : 0, date('Y-m-d H:i:s'), $caller['user']));
 		}
 		else
 		{
