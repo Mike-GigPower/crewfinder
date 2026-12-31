@@ -28,7 +28,7 @@
 			return $f['tmp_name'];
 		}
 
-		/* Did ops-crew-create.php make this crew record for this very applicant? A mix-up then
+		/* Did ops-crew-create.php make this crew record, or take it back, for this very applicant? A mix-up then
 		/* can't put one person's papers on another's record. $candidate must be a checked uuid. */
 		function goat_cf_made_for($pdo, $user, $candidate)
 		{
@@ -37,6 +37,35 @@
 			$q->execute(array($user, '{"candidate":"' . $candidate . '"%'));
 
 			return (int) $q->fetchColumn() > 0;
+		}
+
+		/* Were they taken back on a record they already had? Then some of what is on it is old,
+		/* and what they have just sent in replaces it. */
+		function goat_cf_returning($pdo, $user, $candidate)
+		{
+			$q = $pdo->prepare("SELECT COUNT(*) FROM goat_web_changes WHERE action = 'crew.create' AND state = 'done' AND subject_id = ?
+			                       AND after_text LIKE ? AND after_text LIKE '%\"returning\":true%'");
+			$q->execute(array($user, '{"candidate":"' . $candidate . '"%'));
+
+			return (int) $q->fetchColumn() > 0;
+		}
+
+		/* What has been put on their record from this application: "photo", "licence:CI", "visa". */
+		function goat_cf_since($pdo, $user, $candidate)
+		{
+			$q = $pdo->prepare("SELECT action, after_text FROM goat_web_changes WHERE action IN ('crew.file', 'crew.visa') AND state = 'done'
+			                       AND subject_id = ? AND after_text LIKE ?");
+			$q->execute(array($user, '{"candidate":"' . $candidate . '"%'));
+			$since = array();
+
+			foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $row)
+			{
+				$a = json_decode($row['after_text'], true);
+				$k = ($row['action'] === 'crew.visa') ? 'visa' : (isset($a['kind']) ? $a['kind'] : '');
+				$since[] = isset($a['type']) ? $k . ':' . $a['type'] : $k;
+			}
+
+			return array_values(array_unique($since));
 		}
 
 		/* A visa record, and the flag that rostering reads. */

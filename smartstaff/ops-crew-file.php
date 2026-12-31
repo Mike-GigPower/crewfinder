@@ -24,11 +24,12 @@
 	/* what's missing.
 	/*
 	/* POST the same way with "kind": "status" and no file. Changes nothing.
-	/*   200 {"ok":true,"photo":true,"contract":false,"licences":["CI"],"inductions":[12],
+	/*   200 {"ok":true,"photo":true,"contract":false,"licences":["CI"],"inductions":[{"id":12,"day":"2026-11-20"}],
 	/*        "visa":false,"dietary":false,"transport":false,"types":["CI",...],"venues":[{"id":12,"name":"..."}]}
 	/*   dietary and transport are whether an answer is on record, whoever gave it. visa is
 	/*   whether they're on record as a visa worker, and nothing more. The visa itself
 	/*   comes from Crew Hub, through crewhub-set-visa.php.
+	/*   "returning":false,"since":["photo","licence:CI"]   what has come from this application
 	/*   types and venues are what SmartStaff would take: published licence codes, and active
 	/*   venues that have an induction, by name.
 	/*
@@ -36,7 +37,13 @@
 	/* its image functions switched off, and lib/phpThumb (2016) can't run on it, which is why
 	/* admin-set-crew-photo.php is held on PHP 5.6. So the web GOAT makes it small first.
 	/*
-	/* NEVER REPLACES ANYTHING. What's already on the record stays as it is.
+	/* FOR SOMEBODY NEW, IT NEVER REPLACES ANYTHING but an induction by a later one. What's on
+	/* the record stays as it is.
+	/*
+	/* FOR SOMEBODY RETURNING, what they've just sent in takes over from what they left
+	/* behind, once: the photo and the contract (the old files are kept), the dietary answer,
+	/* and an induction that is older than the one sent. A licence they already have stays,
+	/* and so does a transport answer, which is theirs to change in Crew Hub.
 	/*
 	/* ONLY records made by ops-crew-create.php for that very applicant, so a mix-up can't put
 	/* one person's papers on another's record.
@@ -161,14 +168,38 @@
 
 	$photo = BASEPATH . 'images/crewpics/crewimg_' . $user . '.jpg';
 
-	/* Every venue on their record with a completion date. */
+	/* Every venue on their record with a completion date => the latest day, in Melbourne. */
 	$inducted = function () use ($pdo, $user)
 	{
-		$q = $pdo->prepare('SELECT DISTINCT venue_id FROM crew_venue_induction WHERE crew_id = ? AND complete_date > 0');
+		$q = $pdo->prepare('SELECT venue_id, MAX(complete_date) AS at FROM crew_venue_induction WHERE crew_id = ? AND complete_date > 0 GROUP BY venue_id');
 		$q->execute(array($user));
+		$days = array();
 
-		return array_map('intval', $q->fetchAll(PDO::FETCH_COLUMN));
+		foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $row)
+		{
+			$d = new DateTime('@' . (int) $row['at']);
+			$d->setTimezone(new DateTimeZone('Australia/Melbourne'));
+			$days[(int) $row['venue_id']] = $d->format('Y-m-d');
+		}
+
+		return $days;
 	};
+
+	/* The venues in this request with no induction, or an older one. */
+	$behind = function () use ($inducted, $venues, $what)
+	{
+		$days = $inducted();
+		$left = array();
+
+		foreach ($venues as $v)
+			if (!isset($days[$v]) || $days[$v] < $what['completed'])
+				$left[] = $v;
+
+		return $left;
+	};
+
+	$returning = false;   /* set once the database has said */
+	$since     = array();
 
 	$hasContract = function () use ($pdo, $user)
 	{
@@ -188,8 +219,10 @@
 		return (int) $q->fetchColumn() > 0;
 	};
 
-	$there = function () use ($kind, $what, $venues, $photo, $pdo, $user, $inducted, $hasContract, $answered)
+	$there = function () use ($kind, $what, $venues, $photo, $pdo, $user, $behind, $hasContract, $answered, &$returning, &$since)
 	{
+		if ($returning && in_array($kind, array('photo', 'contract', 'dietary'), true))
+			return in_array($kind, $since, true);
 		if ($kind === 'dietary' || $kind === 'transport')
 			return $answered('crew_' . $kind);
 		if ($kind === 'photo')
@@ -197,7 +230,7 @@
 		if ($kind === 'contract')
 			return $hasContract();
 		if ($kind === 'induction')
-			return count(array_diff($venues, $inducted())) === 0;
+			return count($behind()) === 0;
 
 		/* By its code; by what was typed only while nobody has sorted it. As admin-add-license.php. */
 		$q = $pdo->prepare('SELECT COUNT(*) FROM user_licenses WHERE `user` = ? AND (type_canonical = ? OR (type_canonical IS NULL AND type = ?))');
@@ -218,18 +251,26 @@
 		if (!goat_cf_made_for($pdo, $user, $who))
 			goat_ops_refuse(404, 'person', 'That crew record was not made from this application');
 
+		$returning = goat_cf_returning($pdo, $user, $who);
+		$since     = goat_cf_since($pdo, $user, $who);
+
 		if ($kind === 'status')
 		{
 			$q = $pdo->prepare("SELECT DISTINCT COALESCE(type_canonical, type) FROM user_licenses WHERE `user` = ? AND type <> 'Induction Certificate'");
 			$q->execute(array($user));
 			$licences = $q->fetchAll(PDO::FETCH_COLUMN);
 			$list     = array();
+			$days     = array();
+
+			foreach ($inducted() as $v => $day)
+				$days[] = array('id' => $v, 'day' => $day);
+
 
 			foreach ($pdo->query('SELECT id, venue FROM venues WHERE active = 1 AND has_induction = 1 ORDER BY venue, id')->fetchAll(PDO::FETCH_ASSOC) as $v)
 				$list[] = array('id' => (int) $v['id'], 'name' => trim(html_entity_decode((string) $v['venue'], ENT_QUOTES, 'UTF-8')));
 
 			$out = json_encode(array('ok' => true, 'photo' => is_file($photo), 'contract' => $hasContract(), 'licences' => $licences,
-			                         'inductions' => $inducted(), 'visa' => goat_cf_has_visa($pdo, $user),
+			                         'inductions' => $days, 'returning' => $returning, 'since' => $since, 'visa' => goat_cf_has_visa($pdo, $user),
 			                         'dietary' => $answered('crew_dietary'), 'transport' => $answered('crew_transport'), 'types' => $types, 'venues' => $list));
 
 			if ($out === false)
@@ -258,6 +299,8 @@
 				goat_ops_unknown('Another file is being added to this record');
 			goat_ops_refuse(409, 'busy', 'Another file is being added to this record');
 		}
+
+		$since = goat_cf_since($pdo, $user, $who);   /* again, now nobody else is adding */
 
 		if ($there())
 		{
@@ -299,7 +342,23 @@
 				throw new RuntimeException('the photo could not be copied');
 			}
 
-			if (is_file($photo) || !rename($part, $photo))
+			/* Kept under a name nobody has, as admin-set-crew-photo.php does. */
+			$old = !($returning && is_file($photo));
+
+			for ($n = 1; !$old && $n <= 100; $n++)
+			{
+				$back = BASEPATH . 'images/crewpics/crewimg_' . $user . '_' . time() . ($n > 1 ? '_' . $n : '') . '.jpg';
+				$fh   = @fopen($back, 'x');
+
+				if ($fh === false)
+					continue;
+
+				fclose($fh);
+				$old = @copy($photo, $back) && filesize($back) === filesize($photo);
+				break;
+			}
+
+			if (!$old || (!$returning && is_file($photo)) || !rename($part, $photo))
 			{
 				@unlink($part);
 				throw new RuntimeException('the photo could not be kept');
@@ -313,7 +372,7 @@
 			                  $given === null ? null : date('Y-m-d H:i:s', $given), date('Y-m-d H:i:s'), $caller['user'], $user);
 
 			$q = $pdo->prepare("UPDATE crew_dietary SET state = ?, options = ?, note = ?, consent_at = ?, updated_at = ?, updated_by = ?, updated_source = 'apply'
-			                     WHERE user_id = ? AND state = 'not_answered'");
+			                     WHERE user_id = ?" . ($returning ? '' : " AND state = 'not_answered'"));
 			$q->execute($row);
 			$q = $pdo->prepare("INSERT IGNORE INTO crew_dietary (state, options, note, consent_at, updated_at, updated_by, user_id, updated_source)
 			                    VALUES (?, ?, ?, ?, ?, ?, ?, 'apply')");
@@ -337,13 +396,20 @@
 			}
 			else if ($kind === 'contract')
 			{
-				$q = $pdo->prepare("INSERT INTO user_documents (`user`, doc_type, pdf_file, signed_at, version, created_ts) VALUES (?, 'contract', ?, ?, ?, ?)");
+				if ($returning)
+				{
+					$q = $pdo->prepare("UPDATE user_documents SET pdf_file = ?, signed_at = ?, version = ?, created_ts = ? WHERE `user` = ? AND doc_type = 'contract'");
+					$q->execute(array($kept, $what['signed_at'], $what['version'] === '' ? null : $what['version'], time(), $user));
+				}
+
+				$q = $pdo->prepare("INSERT IGNORE INTO user_documents (`user`, doc_type, pdf_file, signed_at, version, created_ts) VALUES (?, 'contract', ?, ?, ?, ?)");
 				$q->execute(array($user, $kept, $what['signed_at'], $what['version'] === '' ? null : $what['version'], time()));
 			}
 			else
 			{
 				$day  = new DateTime($what['completed'] . ' 00:00:00', new DateTimeZone('Australia/Melbourne'));
-				$left = array_diff($venues, $inducted());
+				$old  = $inducted();
+				$left = $behind();
 
 				foreach ($left as $v)
 				{
@@ -352,7 +418,7 @@
 					$q = $pdo->prepare("INSERT INTO user_licenses (`user`, venue, type, pdf_file, has_image)
 					                    SELECT ?, ?, 'Induction Certificate', ?, 0 FROM DUAL
 					                     WHERE NOT EXISTS (SELECT 1 FROM user_licenses WHERE `user` = ? AND venue = ? AND type = 'Induction Certificate')");
-					$q->execute(array($user, $v, $kept, $user, $v));
+					$q->execute(array($user, $v, $kept, $user, isset($old[$v]) ? 0 : $v));   /* 0: a newer one, so always */
 
 					$q = $pdo->prepare('DELETE FROM crew_venue_induction WHERE crew_id = ? AND venue_id = ?');
 					$q->execute(array($user, $v));
@@ -362,7 +428,25 @@
 			}
 		}
 
-		if (!$there())
+		/* What replaces something has to be looked at itself: something was there before. */
+		if ($returning && $kind === 'photo')
+			$landed = is_file($photo) && hash_file('sha256', $photo) === hash_file('sha256', $tmp);
+		else if ($returning && $kind === 'contract')
+		{
+			$q = $pdo->prepare("SELECT COUNT(*) FROM user_documents WHERE `user` = ? AND doc_type = 'contract' AND pdf_file = ?");
+			$q->execute(array($user, $kept));
+			$landed = (int) $q->fetchColumn() === 1;
+		}
+		else if ($returning && $kind === 'dietary')
+		{
+			$q = $pdo->prepare("SELECT COUNT(*) FROM crew_dietary WHERE user_id = ? AND state = ? AND updated_source = 'apply'");
+			$q->execute(array($user, $what['state']));
+			$landed = (int) $q->fetchColumn() === 1;
+		}
+		else
+			$landed = $there();
+
+		if (!$landed)
 			throw new RuntimeException('it is not on the record');
 	}
 	catch (Exception $e)

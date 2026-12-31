@@ -18,7 +18,8 @@
 	/*   stored as not known. Without a recorded VEVO check nothing is saved.
 	/*
 	/* 200 {"ok":true,"saved":true}, with "repeat":true when they have a visa record already,
-	/*   which is never changed: somebody may have corrected it.
+	/*   which is never changed: somebody may have corrected it. Somebody RETURNING is the
+	/*   exception: the visa they left behind is replaced by this one, once.
 	/* Refused, nothing saved: {"saved":false,"code":...,"error":...}
 	/*   404 person   409 busy | failed   422 file | big | vevo | characters | long
 	/* 500 without "saved": send it again.
@@ -129,7 +130,9 @@
 			goat_ops_refuse(409, 'busy', 'Another file is being added to this record');
 		}
 
-		if (goat_cf_has_visa($pdo, $user))
+		$returning = goat_cf_returning($pdo, $user, $who);
+
+		if ($returning ? in_array('visa', goat_cf_since($pdo, $user, $who), true) : goat_cf_has_visa($pdo, $user))
 		{
 			if ($seen !== null)
 				goat_ops_log_end($pdo, $caller, 'done');
@@ -160,10 +163,18 @@
 		$q = $pdo->prepare('SELECT COUNT(*) FROM user_visa WHERE `user` = ?');
 		$q->execute(array($user));
 
-		if ((int) $q->fetchColumn() === 0)
+		$has  = (int) $q->fetchColumn() > 0;
+		$row += array('user' => $user, 'work_eligibility_status' => 'working_visa', 'is_visa_worker' => 1,
+			              'visa_pdf' => ($tmp === null || ($has && !$returning)) ? null : goat_cf_keep($user, $tmp), 'updated_ts' => time());
+
+		if ($has && $returning)
 		{
-			$row += array('user' => $user, 'work_eligibility_status' => 'working_visa', 'is_visa_worker' => 1,
-			              'visa_pdf' => ($tmp === null) ? null : goat_cf_keep($user, $tmp), 'updated_ts' => time());
+			/* The old PDF stays on the server, as does the old VEVO check's. */
+			$q = $pdo->prepare('UPDATE user_visa SET `' . implode('` = ?, `', array_keys($row)) . '` = ? WHERE `user` = ?');
+			$q->execute(array_merge(array_values($row), array($user)));
+		}
+		else if (!$has)
+		{
 			$q = $pdo->prepare('INSERT INTO user_visa (`' . implode('`, `', array_keys($row)) . '`) VALUES (' . implode(', ', array_fill(0, count($row), '?')) . ')');
 			$q->execute(array_values($row));
 		}

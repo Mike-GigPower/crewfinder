@@ -1,7 +1,8 @@
 <?php
 
 	/*
-	/* Makes the crew record for one applicant, for the web GOAT's server. Read
+	/* Makes the crew record for one applicant, or takes back somebody who has worked for us
+	/* before on the record they had, for the web GOAT's server. Read
 	/* ops-write-lib.php first. GOAT 27 project doc: DESIGN-web-conversion.
 	/*
 	/* POST {"candidate": "the applicant's id in Crew Hub",
@@ -12,6 +13,15 @@
 	/*
 	/*   Every field is required, blank or not, and no other is taken. dob may be "".
 	/*   seen   crew the person was shown as possibly the same, and said aren't.
+	/*
+	/* POST {"candidate": "...", "user_id": 5925,
+	/*       "changes": {"mobile": {"from": "0400 000 000", "to": "0400 000 001"}}}
+	/*     SOMEBODY RETURNING. Changes only those details, makes them active, and sets their
+	/*     username back to their employee number, which is what the welcome email says it is.
+	/*     Their name, pay grade, stars, groups and password stay. No detail can be emptied.
+	/*     from   as ops-booking-search.php's "crew" gave it, untouched. dob is a time there.
+	/*     Refused besides those below: 404 missing   409 crew | changed | username
+	/*     Same answer as below, and the same rule: one applicant, one record, ever.
 	/*
 	/* POST {"candidate": "...", "find": true}
 	/*     -> {"ok":true,"id":10400,"ein":6400}, or id and ein null when they have none from
@@ -76,11 +86,19 @@
 	/* Every try for this applicant that may have made a record. */
 	function goat_cc_tries($pdo, $action, $who)
 	{
-		$q = $pdo->prepare("SELECT id, subject_id, before_text, state FROM goat_web_changes
+		$q = $pdo->prepare("SELECT id, subject_id, before_text, after_text, state FROM goat_web_changes
 		                     WHERE action = ? AND state <> 'refused' AND after_text LIKE ? ORDER BY id");
 		$q->execute(array($action, '{"candidate":"' . $who . '"%'));
 
-		return $q->fetchAll(PDO::FETCH_ASSOC);
+		$rows = $q->fetchAll(PDO::FETCH_ASSOC);
+
+		/* Taking somebody back that broke off part way counts for nothing: it is done again,
+		/* and doing it twice does no harm. It stays 'started', which is the truth. */
+		foreach ($rows as $k => $row)
+			if ($row['state'] === 'started' && strpos($row['after_text'], '"returning":true') !== false)
+				unset($rows[$k]);
+
+		return $rows;
 	}
 
 	/* The record an earlier try made, or null. By its id once the log has it: choosing a
@@ -115,6 +133,173 @@
 	function goat_cc_answer($made, $repeat)
 	{
 		die(json_encode(array('ok' => true, 'saved' => true, 'id' => $made['id'], 'ein' => $made['ein']) + ($repeat ? array('repeat' => true) : array())));
+	}
+
+	/* Does this row hold what was asked for? $to is column => value. Text byte for byte. */
+	function goat_cc_holds($row, $to)
+	{
+		foreach ($to as $name => $value)
+			if ($row === false || (string) $row[$name] !== (string) $value)
+				return false;
+
+		return true;
+	}
+
+	/* Somebody returning. Always ends the request. */
+	function goat_cc_take_back($caller, $action, $who, $body, $labels)
+	{
+		$user = $body['user_id'];
+		$ask  = isset($body['changes']) ? $body['changes'] : null;
+
+		if (count($body) !== 3 || !is_int($user) || $user <= 0 || !is_array($ask) || count(array_diff_key($ask, $labels)) > 0
+		    || isset($ask['firstname']) || isset($ask['lastname']))
+			goat_ops_refuse(400, 'body', 'candidate, user_id and changes required');
+
+		$from = array();
+		$to   = array();
+
+		foreach ($ask as $name => $c)
+		{
+			if (!is_array($c) || count($c) !== 2 || !isset($c['from']) || !isset($c['to']) || !is_string($c['to'])
+			    || ($name === 'dob' ? !is_int($c['from']) : !is_string($c['from'])) || strpos($c['to'], "\0") !== false)
+				goat_ops_refuse(400, 'body', $name . ' needs a from and a to');
+
+			$from[$name] = $c['from'];
+			$to[$name]   = trim($c['to']);
+
+			if ($to[$name] === '')
+				goat_ops_refuse(400, 'body', $name . ' can\'t be emptied');
+			if (preg_match('/[\r\n\t<>]/', $to[$name]))
+				goat_ops_refuse(422, 'line', $labels[$name] . ' must be one line, without < or >');
+		}
+
+		if (isset($to['email']) && !preg_match('/^[^@\s]+@[^@\s]+\.[^@\s]+\z/', $to['email']))
+			goat_ops_refuse(422, 'email', 'An email address is needed for their welcome email');
+		if (isset($to['postcode']) && !preg_match('/^[0-9]{4}\z/', $to['postcode']))
+			goat_ops_refuse(422, 'postcode', 'A postcode has four digits');
+
+		$set   = include(goat_ops_settings_file());
+		$check = substr(hash_hmac('sha256', json_encode(array($user, $to)), $set['key_sha256']), 0, 8);
+		$after = json_encode(array('candidate' => $who, 'check' => $check, 'returning' => true));
+
+		if (isset($to['dob']))
+			$to['dob'] = goat_cc_dob($to['dob']);
+		if (array_key_exists('dob', $to) && !$to['dob'])
+			goat_ops_refuse(422, 'date', 'That is not a real date of birth');
+
+		$pdo = goat_pdo();
+
+		if ($pdo === null)
+			goat_ops_refuse(503, 'database', 'SmartStaff\'s database did not answer');
+
+		$read = 'SELECT * FROM users WHERE id = ?';
+
+		try
+		{
+			$pdo->exec("SET SESSION sql_mode = 'NO_ENGINE_SUBSTITUTION'");
+
+			$seen = goat_ops_seen($pdo, $caller, $action, $user, $after);
+			$q    = $pdo->query("SELECT GET_LOCK('goat_ops_crew_create', 10)");
+
+			if ((string) $q->fetchColumn() !== '1')
+			{
+				if ($seen !== null)
+					goat_ops_unknown('Another crew record is being made right now');
+				goat_ops_refuse(409, 'busy', 'Another crew record is being made right now');
+			}
+
+			foreach (goat_cc_tries($pdo, $action, $who) as $row)
+			{
+				$made = goat_cc_made($pdo, $row);
+
+				if ($made !== null)
+					goat_cc_answer($made, true);
+				if ($row['state'] === 'done' || (int) $row['subject_id'] > 0)
+					goat_ops_unknown('This applicant had a crew record that can\'t be found');
+			}
+
+			$q = $pdo->prepare($read);
+			$q->execute(array($user));
+			$now = $q->fetch(PDO::FETCH_ASSOC);
+			$ein = ($now === false) ? 0 : (int) $now['ein'];
+			$to += array('active' => '1', 'username' => (string) $ein);
+
+			if ($seen !== null)
+			{
+				if ($seen['state'] === 'started' && goat_cc_holds($now, $to))
+				{
+					goat_ops_log_end($pdo, $caller, 'done');
+					goat_cc_answer(array('id' => $user, 'ein' => $ein), true);
+				}
+
+				goat_ops_unknown('That try did not finish. Send it again as a new one');
+			}
+
+			if ($now === false)
+				goat_ops_refuse(404, 'missing', 'Crew member not found');
+			if ((int) $now['usergroupID'] !== 3 || $user === GOAT_OPS_PLACEHOLDER || $ein <= 0)
+				goat_ops_refuse(409, 'crew', 'That is not a crew record with an employee number');
+			if (!goat_cc_holds($now, $from))
+				goat_ops_refuse(409, 'changed', 'The details have changed since they were read');
+
+			$q = $pdo->prepare('SELECT COUNT(*) FROM users WHERE username = ? AND id <> ?');
+			$q->execute(array((string) $ein, $user));
+
+			if ((int) $q->fetchColumn() > 0)
+				goat_ops_refuse(409, 'username', 'Somebody else signs in with that employee number');
+
+			foreach ($to as $name => $words)
+				if (isset($labels[$name]) && $name !== 'dob')
+					goat_ops_fits($pdo, 'users', $name, $words, $labels[$name]);
+
+			goat_ops_log_start($pdo, $caller, $action, $user, json_encode(array('active' => (string) $now['active'] === '1', 'fields' => array_keys($from))), $after);
+		}
+		catch (PDOException $e)
+		{
+			error_log('ops-crew-create: before taking back ' . $user . ', ' . $e->getCode());
+
+			if ((string) $e->getCode() === '23000' || (isset($seen) && $seen !== null))
+				goat_ops_unknown('An earlier try could not be checked');
+
+			goat_ops_refuse(503, 'database', 'SmartStaff could not check or log this');
+		}
+
+		try
+		{
+			/* What was there is checked again inside the UPDATE, so nothing can slip in between. */
+			$where = array('id = ?', 'usergroupID = 3', 'ein = ?');
+			$args  = array($user, $ein);
+
+			foreach ($from as $name => $old)
+			{
+				$where[] = ($name === 'dob') ? "CAST(COALESCE(dob, '0') AS SIGNED) = ?" : 'BINARY CONVERT(COALESCE(`' . $name . "`, '') USING utf8mb4) = BINARY ?";
+				$args[]  = $old;
+			}
+
+			$q = $pdo->prepare('UPDATE users SET `' . implode('` = ?, `', array_keys($to)) . '` = ? WHERE ' . implode(' AND ', $where));
+			$q->execute(array_merge(array_values($to), $args));
+			$changed = $q->rowCount();   /* 0 also when nothing was different */
+
+			$q = $pdo->prepare($read);
+			$q->execute(array($user));
+
+			if (!goat_cc_holds($q->fetch(PDO::FETCH_ASSOC), $to))
+			{
+				if ($changed > 0)
+					goat_ops_unknown('The details were saved, then changed again');
+
+				goat_ops_log_end($pdo, $caller, 'refused');
+				goat_ops_refuse(409, 'changed', 'The details have changed since they were read');
+			}
+		}
+		catch (PDOException $e)
+		{
+			error_log('ops-crew-create: taking back ' . $user . ', ' . $e->getCode());
+			goat_ops_unknown('SmartStaff stopped while saving');
+		}
+
+		goat_ops_log_end($pdo, $caller, 'done');
+		goat_cc_answer(array('id' => $user, 'ein' => $ein), false);
 	}
 
 	$caller = goat_ops_write_caller();
@@ -155,6 +340,9 @@
 
 		die(json_encode(array('ok' => true, 'id' => $made ? $made['id'] : null, 'ein' => $made ? $made['ein'] : null)));
 	}
+
+	if ($isID && isset($body['user_id']))
+		goat_cc_take_back($caller, $action, $who, $body, $labels);
 
 	if (count($body) !== 3 || !$isID || !is_array($ok) || count($ok) > 200
 	    || !is_array($f) || count($f) !== count($labels) || count(array_diff_key($f, $labels)) > 0)
