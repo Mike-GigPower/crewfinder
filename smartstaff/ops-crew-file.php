@@ -83,6 +83,34 @@
 		throw new RuntimeException('the file could not be kept');
 	}
 
+	/*
+	/* The picture add-crew.php makes: a 125 x 138 JPEG, cut evenly from the middle. Done
+	/* here with GD because lib/phpThumb is from 2016 and stops PHP 8 dead, which is why
+	/* admin-set-crew-photo.php is held on PHP 5.6.
+	*/
+	function goat_cf_small($from, $to)
+	{
+		$info = @getimagesize($from);
+
+		if ($info === false || $info[0] < 1 || $info[1] < 1 || $info[0] * $info[1] > 40000000)
+			return false;
+
+		$big = ((int) $info[2] === IMAGETYPE_PNG) ? @imagecreatefrompng($from) : @imagecreatefromjpeg($from);
+
+		if (!$big)
+			return false;
+
+		$scale = min($info[0] / 125, $info[1] / 138);
+		$w     = max(1, (int) round(125 * $scale));
+		$h     = max(1, (int) round(138 * $scale));
+		$small = imagecreatetruecolor(125, 138);
+
+		imagefill($small, 0, 0, imagecolorallocate($small, 255, 255, 255));   /* behind a see-through PNG */
+
+		return imagecopyresampled($small, $big, 0, 0, (int) (($info[0] - $w) / 2), (int) (($info[1] - $h) / 2), 125, 138, $w, $h)
+		    && imagejpeg($small, $to, 80) && filesize($to) > 0;
+	}
+
 	$caller = goat_ops_write_caller();
 	$what   = isset($_POST['what']) && is_string($_POST['what']) ? json_decode($_POST['what'], true) : null;
 	$kind   = is_array($what) && isset($what['kind']) && is_string($what['kind']) ? $what['kind'] : '';
@@ -284,18 +312,10 @@
 	{
 		if ($kind === 'photo')
 		{
-			/* The same picture add-crew.php makes, finished before it gets its name. */
-			require_once(BASEPATH . 'lib/phpThumb/phpthumb.class.php');
+			/* Finished before it gets its name. */
+			$part = $photo . '.' . $caller['request'] . '.part';
 
-			$part  = $photo . '.' . $caller['request'] . '.part';
-			$thumb = new phpThumb();
-			$thumb->setParameter('config_output_format', 'jpeg');
-			$thumb->setSourceFilename($tmp);
-			$thumb->setParameter('zc', 1);
-			$thumb->setParameter('w', 125);
-			$thumb->setParameter('h', 138);
-
-			if (!$thumb->GenerateThumbnail() || !$thumb->RenderToFile($part) || !is_file($part) || filesize($part) < 1)
+			if (!goat_cf_small($tmp, $part))
 			{
 				@unlink($part);
 				goat_ops_log_end($pdo, $caller, 'refused');
