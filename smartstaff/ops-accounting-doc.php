@@ -20,14 +20,17 @@
 	/*
 	/*   - its number is 40 random characters. It's never sent to anybody, logged or printed
 	/*   - it's ended as soon as the page has answered, and again if this file is cut short
-	/*   - the address is one of the three in $goatOdPages. Those two pages can also email an
+	/*   - the address is one of the first three in $goatOdPages. Those two pages can also email an
 	/*     invoice and CLOSE A PAY WEEK: never add an address that isn't only to look
 	/*   - it goes to 'site' in the settings file, never to the address in the request, which
 	/*     whoever is asking chooses. No 'site', no documents:
 	/*
 	/*   return array('key_sha256' => '64 hex characters', 'site' => 'https://...');
 	/*
-	/* "slip" needs no sign-in: get-workslip.php is run for that crew member, as it is.
+	/* "slip" NEEDS NO SIGN-IN: get-workslip.php is fetched as Crew Hub fetches it, with the
+	/* server's own service key (goat-service-key.php), which goes nowhere else. It's fetched
+	/* and not run from here because it stays on PHP 5.6 for its PDF library (ajax/crew's
+	/* .htaccess), and this file doesn't.
 	/*
 	/* PHP 7 or later (random_bytes).
 	*/
@@ -42,7 +45,7 @@
 		die(json_encode($code === null ? array('error' => $message) : array('code' => $code, 'error' => $message)));
 	}
 
-	/* These three stand in for cohort.php's, for this request only. */
+	/* These two stand in for cohort.php's, for this request only. */
 	function goat_cohort_for_user($userID)
 	{
 		$userID = (int) $userID;
@@ -71,15 +74,6 @@
 		}
 
 		return $cohort;
-	}
-
-	/* get-workslip.php asks this first, and uses the answer for whose workslip it is. So the
-	/* gate is here: nobody gets past it to a workslip. */
-	function goat_acting_user_id()
-	{
-		goat_od_gate('payroll');
-
-		return GOAT_OD_CREW;
 	}
 
 	function goat_od_gate($area)
@@ -131,7 +125,8 @@
 	$goatOdPages = array(
 		'invoice' => array('invoicing', '/invoice.php?method=pdf&id=',            '%PDF'),
 		'wages'   => array('payroll',   '/workslips.php?action=getworkslips&id=', 'Pay category external ID,'),
-		'print'   => array('payroll',   '/workslips.php?action=print&id=',        'WORKSLIP')
+		'print'   => array('payroll',   '/workslips.php?action=print&id=',        'WORKSLIP'),
+		'slip'    => array('payroll',   '/ajax/crew/get-workslip.php?week_ending=', '%PDF')
 	);
 
 	if (!isset($_SERVER['REQUEST_METHOD']) || $_SERVER['REQUEST_METHOD'] !== 'POST')
@@ -159,39 +154,25 @@
 	$goatOdId   = (is_array($goatOdBody) && isset($goatOdBody['id']) && is_int($goatOdBody['id'])) ? $goatOdBody['id'] : 0;
 	$goatOdCrew = (is_array($goatOdBody) && isset($goatOdBody['crew']) && is_int($goatOdBody['crew'])) ? $goatOdBody['crew'] : 0;
 
-	if (($goatOdDoc !== 'slip' && !isset($goatOdPages[$goatOdDoc])) || $goatOdId <= 0 || $goatOdId > 4294967295 || ($goatOdDoc === 'slip') !== ($goatOdCrew > 0))
+	if (!isset($goatOdPages[$goatOdDoc]) || $goatOdId <= 0 || $goatOdId > 4294967295 || ($goatOdDoc === 'slip') !== ($goatOdCrew > 0))
 		goat_od_refuse(400, 'what', 'That is not a document this can fetch');
 
 	define('GOAT_OD_USER', (int) $goatOdWho);
-	define('GOAT_OD_CREW', $goatOdCrew);
 	$goatOdSite = $goatOdSet['site'];
 	$_GET = $_POST = $_REQUEST = $_COOKIE = array();
 	unset($goatOdSet, $goatOdKey, $goatOdBody);
 
-	/* Here and not in goat_od_gate(): the list of owners is a global in that file. */
-	include_once(dirname(__FILE__) . '/goat-db.php');
-	include_once(dirname(__FILE__) . '/accounting-access-lib.php');
-
-	/* ---- one person's workslip: the existing file, as it is ---- */
-
-	if ($goatOdDoc === 'slip')
-	{
-		$_GET['week_ending'] = (string) $goatOdId;
-		include(dirname(__FILE__) . '/get-workslip.php');
-		die();
-	}
-
-	/* ---- the three that need a sign-in ---- */
-
 	include('../../global.php');
 	include('cohort.php');
+	include_once(dirname(__FILE__) . '/goat-db.php');
+	include_once(dirname(__FILE__) . '/accounting-access-lib.php');   /* here: its list of owners is a global */
 
 	goat_od_gate($goatOdPages[$goatOdDoc][0]);
 
 	/* The old pages answer a number that doesn't exist with an empty document. */
 	$goatOdRes = mysqli_query(db::getInstance()->connection, $goatOdDoc === 'invoice'
 		? 'SELECT 1 FROM invoices WHERE id = ' . $goatOdId . ' LIMIT 1'
-		: 'SELECT 1 FROM accounting WHERE week_ending = ' . $goatOdId . ' LIMIT 1');
+		: 'SELECT 1 FROM accounting WHERE week_ending = ' . $goatOdId . ($goatOdDoc === 'slip' ? ' AND userID = ' . $goatOdCrew : '') . ' LIMIT 1');
 
 	if ($goatOdRes === false)
 		goat_od_refuse(500, null, "Couldn't check that number");
@@ -202,11 +183,24 @@
 	ignore_user_abort(true);                       /* always live to end the sign-in */
 	set_time_limit(150);
 
-	$goatOdSid = bin2hex(random_bytes(20));
-	register_shutdown_function('goat_od_sign_out', $goatOdSid);
+	if ($goatOdDoc === 'slip')
+	{
+		if (!defined('GOAT_SERVICE_KEY') || !is_string(GOAT_SERVICE_KEY) || strlen(GOAT_SERVICE_KEY) < 32)
+			goat_od_refuse(503, 'service', 'SmartStaff has no service key here');
 
-	if (!goat_od_sign_in($goatOdSid))
-		goat_od_refuse(500, 'signin', 'SmartStaff could not be signed in to');
+		$goatOdId  .= '&userID=' . $goatOdCrew;
+		$goatOdPass = 'X-Goat-Service-Key: ' . GOAT_SERVICE_KEY;
+	}
+	else
+	{
+		$goatOdSid = bin2hex(random_bytes(20));
+		register_shutdown_function('goat_od_sign_out', $goatOdSid);
+
+		if (!goat_od_sign_in($goatOdSid))
+			goat_od_refuse(500, 'signin', 'SmartStaff could not be signed in to');
+
+		$goatOdPass = 'Cookie: ' . session_name() . '=' . $goatOdSid;
+	}
 
 	$goatOdCurl = curl_init($goatOdSite . $goatOdPages[$goatOdDoc][1] . $goatOdId);
 	curl_setopt_array($goatOdCurl, array(
@@ -214,7 +208,7 @@
 		CURLOPT_FOLLOWLOCATION => false,           /* a sign-in page is a redirect: refuse it */
 		CURLOPT_CONNECTTIMEOUT => 10,
 		CURLOPT_TIMEOUT        => 110,             /* a long invoice's PDF is slow */
-		CURLOPT_COOKIE         => session_name() . '=' . $goatOdSid,
+		CURLOPT_HTTPHEADER     => array($goatOdPass),
 		CURLOPT_USERAGENT      => 'THE GOAT (web)'
 	));
 	$goatOdFile   = curl_exec($goatOdCurl);
@@ -223,7 +217,8 @@
 	$goatOdError  = curl_errno($goatOdCurl);
 	curl_close($goatOdCurl);
 
-	goat_od_sign_out($goatOdSid);
+	if ($goatOdDoc !== 'slip')
+		goat_od_sign_out($goatOdSid);
 
 	$goatOdMark = $goatOdPages[$goatOdDoc][2];
 	$goatOdAt   = is_string($goatOdFile) ? strpos($goatOdFile, $goatOdMark) : false;
@@ -235,7 +230,7 @@
 		goat_od_refuse(502, $goatOdError === CURLE_OPERATION_TIMEDOUT ? 'slow' : 'doc', 'SmartStaff did not return that document');
 	}
 
-	if ($goatOdDoc === 'invoice')
+	if ($goatOdDoc === 'invoice' || $goatOdDoc === 'slip')
 		$goatOdType = 'application/pdf';
 	elseif ($goatOdDoc === 'wages')
 		$goatOdType = 'text/plain';
