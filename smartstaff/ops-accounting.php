@@ -87,7 +87,10 @@
 		/* Pay, person by person but never by name. The file asks for more than an admin: its
 		   own list of who may see margin. The web asks for 'performance' first, so the
 		   dashboard's list counts too, as on the desktop. */
-		'margin'    => array('get-performance-cost.php', 'weeks' => '/^\d{1,3}\z/', 'inputs' => '/^1\z/')
+		'margin'    => array('get-performance-cost.php', 'weeks' => '/^\d{1,3}\z/', 'inputs' => '/^1\z/'),
+		/* One booking: its calls, who was on them, what was invoiced and what crew were paid in
+		   all. For any admin, as on the desktop: that file has no list of its own. */
+		'figures'   => array('get-booking-figures.php', 'id' => '/^[1-9]\d{0,8}\z/')
 	);
 
 	if (!isset($_SERVER['REQUEST_METHOD']) || $_SERVER['REQUEST_METHOD'] !== 'POST')
