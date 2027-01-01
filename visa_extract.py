@@ -33,7 +33,7 @@ WHY THE WHITESPACE IS COLLAPSED FIRST
 The text layer is not laid out the way the page is, and it differs by extractor.
 Observed on the reference documents:
 
-  * pypdf emits "document) numberV3278269" — label and value with NO space
+  * pypdf emits "document) numberX1234567" — label and value with NO space
   * pdfplumber puts that same value on the line ABOVE its own label
   * the label "Passport (or other travel document) number" wraps across two lines
 
@@ -258,8 +258,8 @@ def names_match(doc_name, crew_name):
 
     Deliberately forgiving: order-insensitive, case-insensitive, punctuation and
     middle names ignored, and a match on surname plus ONE given name is enough.
-    "KATOCH, Abhishek" and "Abhishek Katoch" are the same person; so are
-    "Julie (LUNA) Bobi Gallo" and "Julie Gallo".
+    "TESTER, Robin" and "Robin Tester" are the same person; so are
+    "Alex (SAM) Jo Sample" and "Alex Sample".
 
     Returns True / False, or None when there is not enough to compare — which is
     not a match and must not be reported as one.

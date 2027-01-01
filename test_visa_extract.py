@@ -30,21 +30,21 @@ VEVO_PDF  = os.path.join(FIXTURES, "vevo-check.pdf")
 
 # Flattened text as pypdf actually produces it for these documents, including
 # the two artefacts that broke the first three attempts at this parser:
-#   "document) numberV3278269"  — label and value with NO space
+#   "document) numberX1234567"  — label and value with NO space
 #   the label wrapping across a line break before flattening
 GRANT_TEXT = (
-    "Dear Abhishek KATOCH We have granted you a Temporary Graduate (subclass 485) "
+    "Dear Robin TESTER We have granted you a Temporary Graduate (subclass 485) "
     "visa on 21 August 2026. Application status Temporary Graduate (subclass 485): "
     "Granted Visa conditions 8501 - Maintain health insurance An explanation of each "
     "condition of this Temporary Graduate (subclass 485) visa is included in this "
     "letter. Visa duration and travel Date of grant 21 August 2026 Stay until "
     "21 August 2029 Must not arrive after 21 August 2029 Length of stay 21 August 2029 "
-    "Travel Multiple entries Visa summary Name Abhishek KATOCH Date of birth "
-    "07 July 1992 Visa Temporary Graduate (subclass 485) Stream Post-Higher Education "
-    "Work Date of grant 21 August 2026 Visa grant number 2009575074894 "
-    "Passport (or other travel document) numberV3278269 - 2 - "
-    "Passport (or other travel document) countryINDIA Application ID 1885725520 "
-    "Transaction reference number EGPDVWBSVP Why keep this notice?"
+    "Travel Multiple entries Visa summary Name Robin TESTER Date of birth "
+    "01 January 1990 Visa Temporary Graduate (subclass 485) Stream Post-Higher Education "
+    "Work Date of grant 21 August 2026 Visa grant number 1111111111111 "
+    "Passport (or other travel document) numberX1234567 - 2 - "
+    "Passport (or other travel document) countryFRANCE Application ID 1234567890 "
+    "Transaction reference number TESTTRN001 Why keep this notice?"
 )
 
 VEVO_TEXT = (
@@ -53,8 +53,8 @@ VEVO_TEXT = (
     "Verification Online (VEVO) Visa Details Check and is valid as at Friday "
     "August 28, 2026 14:29:05 (AEST) Canberra, Australia (GMT +1000). "
     "Visa Details Check Current visa details as per departmental records "
-    "Category selected Work entitlements Family name KATOCH Given name(s) Abhishek "
-    "Document number V3278269 Visa class / subclass VC / 485 "
+    "Category selected Work entitlements Family name TESTER Given name(s) Robin "
+    "Document number X1234567 Visa class / subclass VC / 485 "
     "Visa stream Post-Higher Education Work Visa applicant Primary "
     "Visa grant date 21 August 2026 Visa expiry date 21 August 2029 Location Onshore "
     "Work entitlement(s) The visa holder has unlimited right to work in Australia. "
@@ -73,16 +73,16 @@ class GrantNotification(unittest.TestCase):
 
     def test_values(self):
         self.assertEqual(self.f["visa_subclass"], "485")
-        self.assertEqual(self.f["visa_grant_number"], "2009575074894")
-        self.assertEqual(self.f["trn"], "EGPDVWBSVP")
+        self.assertEqual(self.f["visa_grant_number"], "1111111111111")
+        self.assertEqual(self.f["trn"], "TESTTRN001")
         self.assertEqual(self.f["visa_grant_date"], "2026-08-21")
         self.assertEqual(self.f["visa_expiry"], "2029-08-21")
         self.assertEqual(self.f["visa_conditions"], "8501 - Maintain health insurance")
 
     def test_passport_survives_the_missing_space(self):
-        # "document) numberV3278269" — the artefact that broke three attempts.
-        self.assertEqual(self.f["passport_number"], "V3278269")
-        self.assertEqual(self.f["passport_country"], "India")
+        # "document) numberX1234567" — the artefact that broke three attempts.
+        self.assertEqual(self.f["passport_number"], "X1234567")
+        self.assertEqual(self.f["passport_country"], "France")
 
     def test_conditions_never_imply_a_work_limitation(self):
         # 8501 is "maintain health insurance" and coexists with unlimited work
@@ -102,7 +102,7 @@ class GrantNotification(unittest.TestCase):
             "8501 - Maintain health insurance · 8104 - Work limited to 48 hours per fortnight")
 
     def test_holder_name(self):
-        self.assertEqual(vx._grant_holder_name(GRANT_TEXT), "Abhishek KATOCH")
+        self.assertEqual(vx._grant_holder_name(GRANT_TEXT), "Robin TESTER")
 
 
 class VevoCheck(unittest.TestCase):
@@ -117,7 +117,7 @@ class VevoCheck(unittest.TestCase):
         self.assertEqual(self.f["visa_subclass"], "485")
         self.assertEqual(self.f["visa_grant_date"], "2026-08-21")
         self.assertEqual(self.f["visa_expiry"], "2029-08-21")
-        self.assertEqual(self.f["passport_number"], "V3278269")
+        self.assertEqual(self.f["passport_number"], "X1234567")
 
     def test_unlimited_work_rights_means_no_limitation(self):
         self.assertEqual(self.f["has_work_limitation"], 0)
@@ -151,7 +151,7 @@ class VevoCheck(unittest.TestCase):
         self.assertEqual(vx.parse_vevo_check(t)["has_work_limitation"], 1)
 
     def test_holder_name(self):
-        self.assertEqual(vx._vevo_holder_name(VEVO_TEXT), "Abhishek KATOCH")
+        self.assertEqual(vx._vevo_holder_name(VEVO_TEXT), "Robin TESTER")
 
 
 class Sniffing(unittest.TestCase):
@@ -196,22 +196,22 @@ class Dates(unittest.TestCase):
 
 class NameMatching(unittest.TestCase):
     def test_order_and_case_insensitive(self):
-        self.assertTrue(vx.names_match("KATOCH, Abhishek", "Abhishek Katoch"))
-        self.assertTrue(vx.names_match("Abhishek KATOCH", "Katoch Abhishek"))
+        self.assertTrue(vx.names_match("TESTER, Robin", "Robin Tester"))
+        self.assertTrue(vx.names_match("Robin TESTER", "Tester Robin"))
 
     def test_nickname_in_brackets_ignored(self):
-        self.assertTrue(vx.names_match("Julie Bobi Gallo", "Julie (LUNA) Bobi Gallo"))
+        self.assertTrue(vx.names_match("Alex Jo Sample", "Alex (SAM) Jo Sample"))
 
     def test_different_person(self):
-        self.assertFalse(vx.names_match("Abhishek KATOCH", "Rogelio Tan"))
+        self.assertFalse(vx.names_match("Robin TESTER", "Chris Other"))
 
     def test_shared_surname_only_is_not_a_match(self):
-        # Two Tans are not the same Tan.
-        self.assertFalse(vx.names_match("Rogelio Tan", "Marcus Tan"))
+        # Two people with one surname are two people.
+        self.assertFalse(vx.names_match("Chris Other", "Pat Other"))
 
     def test_nothing_to_compare_is_not_a_match(self):
-        self.assertIsNone(vx.names_match("", "Abhishek Katoch"))
-        self.assertIsNone(vx.names_match("Abhishek Katoch", ""))
+        self.assertIsNone(vx.names_match("", "Robin Tester"))
+        self.assertIsNone(vx.names_match("Robin Tester", ""))
 
 
 class Merging(unittest.TestCase):
@@ -225,9 +225,9 @@ class Merging(unittest.TestCase):
 
     def test_grant_only_fields_survive(self):
         merged, _ = vx.merge_visa_documents(self.grant, self.vevo)
-        self.assertEqual(merged["visa_grant_number"], "2009575074894")
-        self.assertEqual(merged["trn"], "EGPDVWBSVP")
-        self.assertEqual(merged["passport_country"], "India")
+        self.assertEqual(merged["visa_grant_number"], "1111111111111")
+        self.assertEqual(merged["trn"], "TESTTRN001")
+        self.assertEqual(merged["passport_country"], "France")
         self.assertEqual(merged["visa_conditions"], "8501 - Maintain health insurance")
 
     def test_vevo_supplies_the_limitation(self):
@@ -266,7 +266,7 @@ class Merging(unittest.TestCase):
         self.assertEqual(merged["visa_subclass"], "485")
         self.assertEqual(conflicts, [])
         merged, conflicts = vx.merge_visa_documents(self.grant, None)
-        self.assertEqual(merged["trn"], "EGPDVWBSVP")
+        self.assertEqual(merged["trn"], "TESTTRN001")
         self.assertEqual(conflicts, [])
 
 
@@ -282,7 +282,7 @@ class Rejection(unittest.TestCase):
 
     def test_never_raises(self):
         for junk in (None, b"", b"%PDF-", b"%PDF-" + b"\x00" * 5000):
-            vx.extract_visa_document(junk, crew_name="Abhishek Katoch")
+            vx.extract_visa_document(junk, crew_name="Robin Tester")
 
 
 @unittest.skipUnless(os.path.exists(GRANT_PDF) and os.path.exists(VEVO_PDF),
@@ -292,9 +292,9 @@ class RealDocuments(unittest.TestCase):
 
     def setUp(self):
         with open(GRANT_PDF, "rb") as f:
-            self.grant = vx.extract_visa_document(f.read(), crew_name="Abhishek Katoch")
+            self.grant = vx.extract_visa_document(f.read(), crew_name="Robin Tester")
         with open(VEVO_PDF, "rb") as f:
-            self.vevo = vx.extract_visa_document(f.read(), crew_name="Abhishek Katoch")
+            self.vevo = vx.extract_visa_document(f.read(), crew_name="Robin Tester")
 
     def test_both_parse(self):
         self.assertTrue(self.grant["ok"], self.grant["warnings"])
@@ -314,7 +314,7 @@ class RealDocuments(unittest.TestCase):
 
     def test_name_warning_for_the_wrong_person(self):
         with open(VEVO_PDF, "rb") as f:
-            r = vx.extract_visa_document(f.read(), crew_name="Rogelio Tan")
+            r = vx.extract_visa_document(f.read(), crew_name="Chris Other")
         self.assertTrue([w for w in r["warnings"] if "doesn't match" in w])
 
     def test_merged_record_is_complete(self):
