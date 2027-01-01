@@ -6,6 +6,7 @@
 	define('SS_NO_SMARTY', true);
 	include('../../global.php');
 	include('cohort.php');
+	include_once('licence-file-lib.php');
 
 	/*
 	/* JSON response */
@@ -26,8 +27,9 @@
 	/*      data-loss path the handover flags: without it, Delete on a native
 	/*      induction row would drop it and unlink its cert.
 	/*
-	/* Licence PDFs are per-row unique {user}_{time}.pdf (not shared like induction
-	/* certs), so unlinking on delete is safe. Legacy image licences also drop their
+	/* A PDF can be shared: sorting one card into two licences gives both the same
+	/* file. licence-file-lib.php deletes it only when nothing else uses it.
+	/* Legacy image licences also drop their
 	/* two licensepics jpgs. Each unlink is guarded so a missing file never errors.
 	/*
 	/* Mirrors admin-delete-license.php, plus the ownership check and the
@@ -107,12 +109,7 @@
 	/*
 	/* clean the file(s) — after the row is gone. */
 
-	if ($rowPdf !== null && $rowPdf !== '')
-	{
-		$pdfPath = BASEPATH . 'user_uploads/' . basename($rowPdf);
-		if (is_file($pdfPath))
-			@unlink($pdfPath);
-	}
+	goat_drop_unused_pdf($rowPdf);
 
 	if ($rowHasImg == 1)
 	{

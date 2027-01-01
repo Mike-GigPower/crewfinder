@@ -6,6 +6,7 @@
 	define('SS_NO_SMARTY', true);
 	include('../../global.php');
 	include('cohort.php');
+	include_once('licence-file-lib.php');
 	include('licence-catalogue-lib.php');
 
 	/*
@@ -247,18 +248,13 @@
 
 	/*
 	/* 9. clean up the superseded files — ONLY after a clean UPDATE, and ONLY when
-	/* a new PDF replaced them. Licence PDFs are per-row unique {user}_{time}.pdf
-	/* (not shared like induction certs), so unlinking the old one is safe. Each
-	/* unlink is guarded so a missing file never errors. */
+	/* a new PDF replaced them. The old PDF can be shared by another licence sorted
+	/* from the same card: licence-file-lib.php deletes it only when nothing else
+	/* uses it. Each unlink is guarded so a missing file never errors. */
 
 	if ($savedName !== null)
 	{
-		if ($oldPdf !== null && $oldPdf !== '')
-		{
-			$oldPath = BASEPATH . 'user_uploads/' . basename($oldPdf);
-			if (is_file($oldPath))
-				@unlink($oldPath);
-		}
+		goat_drop_unused_pdf($oldPdf);
 		if ($oldHasImg == 1)
 		{
 			$img1 = BASEPATH . 'images/licensepics/licenseimg_' . $id . '.jpg';
