@@ -5,6 +5,7 @@
 
 	define('SS_NO_SMARTY', true);
 	include('../../global.php');
+	include_once('upload-name-lib.php');
 	include('cohort.php');
 	include(dirname(__FILE__) . '/goat-db.php');
 
@@ -176,11 +177,12 @@
 		@mkdir($targetdir, 0775, true);
 	}
 
-	$savedName = $user . '_' . time() . '.pdf';
+	$savedName = goat_upload_name($targetdir, $user);
 	$savedPath = $targetdir . $savedName;
 
-	if (!move_uploaded_file($_FILES['contract_pdf']['tmp_name'], $savedPath))
+	if ($savedName === false || !move_uploaded_file($_FILES['contract_pdf']['tmp_name'], $savedPath))
 	{
+		if ($savedName !== false) @unlink($savedPath);
 		goat_json_error(500, 'file write failed');
 		exit;
 	}

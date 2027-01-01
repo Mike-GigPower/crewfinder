@@ -5,6 +5,7 @@
 
 	define('SS_NO_SMARTY', true);
 	include('../../global.php');
+	include_once('upload-name-lib.php');
 	include('cohort.php');
 	include('licence-catalogue-lib.php');
 
@@ -177,11 +178,12 @@
 			@mkdir($targetdir, 0775, true);
 		}
 
-		$savedName = $user . '_' . time() . '.pdf';
+		$savedName = goat_upload_name($targetdir, $user);
 		$savedPath = $targetdir . $savedName;
 
-		if (!move_uploaded_file($_FILES['licence_pdf']['tmp_name'], $savedPath))
+		if ($savedName === false || !move_uploaded_file($_FILES['licence_pdf']['tmp_name'], $savedPath))
 		{
+			if ($savedName !== false) @unlink($savedPath);
 			http_response_code(500);
 			die('{"ok":false,"error":"file write failed"}');
 		}
