@@ -11,8 +11,10 @@
 	/*
 	/* 200 {"ok":true,"saved":true}
 	/* Refused, nothing changed: {"saved":false,"code":...,"error":...}
-	/*   404 missing   409 closed | changed   422 characters | long
+	/*   404 missing   409 changed   422 characters | long
 	/* 500 without "saved": it may have been changed.
+	/*
+	/* A CLOSED OR INVOICED BOOKING TOO: nothing prints the notes (Mike, 1 Jan 2027).
 	/*
 	/* NO OTHER FIELD, on purpose. The booking reference prints on invoices, and
 	/* closing a booking starts SmartStaff's accounting.
@@ -61,14 +63,12 @@
 		if ($seen !== null)
 			goat_ops_refuse(409, 'changed', 'This change was already refused');
 
-		$q = $pdo->prepare('SELECT status, notes FROM bookings WHERE id = ?');
+		$q = $pdo->prepare('SELECT notes FROM bookings WHERE id = ?');
 		$q->execute(array($bookingID));
 		$booking = $q->fetch(PDO::FETCH_ASSOC);
 
 		if ($booking === false)
 			goat_ops_refuse(404, 'missing', 'Booking not found');
-		if ((int) $booking['status'] !== 0)
-			goat_ops_refuse(409, 'closed', 'This booking is closed');
 		if ((string) $booking['notes'] !== $expected)
 			goat_ops_refuse(409, 'changed', 'The notes have changed since they were read');
 
@@ -118,7 +118,7 @@
 		*/
 
 		$q = $pdo->prepare("UPDATE bookings SET notes = ?
-		                     WHERE id = ? AND status = 0
+		                     WHERE id = ?
 		                       AND BINARY CONVERT(COALESCE(notes, '') USING utf8mb4) = BINARY ?");
 		$q->execute(array($notes, $bookingID, $expected));
 		$changed = $q->rowCount();   /* 0 also when the words were the same already */
