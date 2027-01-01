@@ -83,7 +83,11 @@
 		'payruns'   => array('list-pay-runs.php', 'p' => '/^\d{1,6}\z/', 'start' => '/^\d{4}-\d\d-\d\d\z/', 'end' => '/^\d{4}-\d\d-\d\d\z/'),
 		'payrun'    => array('get-pay-run.php', 'week_ending' => '/^\d{1,10}\z/', 'next' => '/^1\z/'),
 		'elsewhere' => array('get-paid-elsewhere.php', 'all' => '/^1\z/'),
-		'performance' => array('get-performance.php', 'weeks' => '/^\d{1,3}\z/')
+		'performance' => array('get-performance.php', 'weeks' => '/^\d{1,3}\z/'),
+		/* Pay, person by person but never by name. The file asks for more than an admin: its
+		   own list of who may see margin. The web asks for 'performance' first, so the
+		   dashboard's list counts too, as on the desktop. */
+		'margin'    => array('get-performance-cost.php', 'weeks' => '/^\d{1,3}\z/', 'inputs' => '/^1\z/')
 	);
 
 	if (!isset($_SERVER['REQUEST_METHOD']) || $_SERVER['REQUEST_METHOD'] !== 'POST')
