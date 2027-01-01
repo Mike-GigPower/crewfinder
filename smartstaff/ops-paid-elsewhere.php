@@ -63,9 +63,10 @@
 		if (preg_match('/[\x00-\x1f<>]/', $w))
 			goat_ops_refuse(422, 'line', 'One line each, without < or >');
 
-	if ($add && ($words['paid_by'] === '' || mb_strlen($words['paid_by'], 'UTF-8') > 40))
+	/* Characters, not bytes, and without mb_strlen(): mbstring isn't on every server. */
+	if ($add && ($words['paid_by'] === '' || preg_match_all('/./su', $words['paid_by']) > 40))
 		goat_ops_refuse(422, 'company', 'The company needs 1 to 40 characters');
-	if (mb_strlen($words['note'], 'UTF-8') > 200)
+	if (preg_match_all('/./su', $words['note']) > 200)
 		goat_ops_refuse(422, 'note', 'The note has at most 200 characters');
 
 	$action = 'paid_elsewhere.' . ($add ? 'add' : 'remove');
