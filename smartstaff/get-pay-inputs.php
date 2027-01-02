@@ -7,7 +7,8 @@
 	/*   ?week_ending=<unix int>, the pay run's number, as in get-pay-run.php
 	/*
 	/* 200 {"rows":[...], "grades":[...]}
-	/*   row:   id, user, call, grade (as paid), own (their own grade now), date, on, off,
+	/*   row:   id, user, ein (their crew number, as in the wages file), call, grade (as paid),
+	/*          own (their own grade now), date, on, off,
 	/*          break_day, break_night, holiday, tomorrow, stood (null | "pay" | "charge"),
 	/*          detail (false: only day and night hours were stored),
 	/*          stored: [{"code","seconds"}], what the wages file goes by
@@ -15,6 +16,9 @@
 	/*
 	/* NO NAMES AND NO RATES. People are users.id. The stored lines hold pay and charge rates, and
 	/* those are left out here.
+	/*
+	/* The rows come in the wages file's own order (workslips.php), so that a file made from them
+	/* can be compared with it line by line.
 	/*
 	/* on is null when the person's place on the call has gone since.
 	/*
@@ -70,14 +74,14 @@
 		/* accounting first, by its run: the other tables are then read by their own keys. */
 		$q = $pdo->prepare('
 			SELECT a.id, a.userID, a.callID, a.paygradeID, a.calculated, a.day_hours, a.night_hours,
-			       u.paygradeID AS own, c.start_date, c.is_pubhol, c.is_pubhol_tomorrow,
+			       u.paygradeID AS own, u.ein, c.start_date, c.is_pubhol, c.is_pubhol_tomorrow,
 			       m.`on` AS time_on, m.off AS time_off, m.break AS break_day, m.break_night, m.status, m.cancel_pay
 			  FROM accounting a
 			  LEFT JOIN calls c         ON c.id = a.callID
 			  LEFT JOIN users u         ON u.id = a.userID
 			  LEFT JOIN call_crew_map m ON m.crewmapID = a.callcrewmapID AND m.callID = a.callID AND m.userID = a.userID
 			 WHERE a.week_ending = ?
-			 ORDER BY a.id');
+			 ORDER BY u.lastname, a.userID, c.start_date, a.id');
 		$q->execute(array($run));
 		$rows = array();
 
@@ -101,7 +105,7 @@
 			}
 
 			$rows[] = array(
-				'id' => (int) $r['id'], 'user' => (int) $r['userID'], 'call' => (int) $r['callID'], 'grade' => $grade,
+				'id' => (int) $r['id'], 'user' => (int) $r['userID'], 'ein' => (string) $r['ein'], 'call' => (int) $r['callID'], 'grade' => $grade,
 				'own' => $r['own'] === null ? null : (int) $r['own'],
 				'date' => $r['start_date'] === null ? null : date('Y-m-d', (int) $r['start_date']),
 				'on' => $r['time_on'], 'off' => $r['time_off'], 'break_day' => $r['break_day'], 'break_night' => $r['break_night'],
