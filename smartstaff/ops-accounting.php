@@ -91,6 +91,8 @@
 		/* One booking: its calls, who was on them, what was invoiced and what crew were paid in
 		   all. For any admin, as on the desktop: that file has no list of its own. */
 		'figures'   => array('get-booking-figures.php', 'id' => '/^[1-9]\d{0,8}\z/'),
+		/* Past invoices as SmartStaff first wrote them, and as they are now. No names. */
+		'drafts'    => array('get-invoice-drafts.php', 'from' => '/^\d{4}-\d\d-\d\d\z/', 'to' => '/^\d{4}-\d\d-\d\d\z/'),
 		/* What a pay run was worked out from, or what the next would be: no names and no rates. */
 		'paycheck'  => array('get-pay-inputs.php', 'week_ending' => '/^[1-9]\d{0,9}\z/', 'next' => '/^1\z/')
 	);
